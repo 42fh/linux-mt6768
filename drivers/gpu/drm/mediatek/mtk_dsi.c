@@ -821,6 +821,14 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	mtk_dsi_set_cmd_mode(dsi);
 	rephone_native_handoff_transfer(dsi->rephone_handoff);
 
+	/*
+	 * MT6768 retains the bootloader video-mode selection after the engine
+	 * is stopped/reset. Panel preparation must use command mode before
+	 * video starts; waiting for VM_DONE here cannot complete on a parked
+	 * stream. Native handoff above has already stopped and drained it.
+	 */
+	if (dsi->driver_data->mt6768_hblank)
+		mtk_dsi_set_cmd_mode(dsi);
 	mtk_dsi_enable(dsi);
 
 	if (dsi->driver_data->has_shadow_ctl)
