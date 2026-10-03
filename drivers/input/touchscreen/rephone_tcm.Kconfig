@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-only
 config TOUCHSCREEN_REPHONE_TCM
 	tristate "Rephone TD4321 TCM touchscreen (experimental polling)"
-	depends on I2C && INPUT_TOUCHSCREEN
+	depends on I2C
 	help
-	  Board-specific support for the verified TD4321-12.0.13 firmware and
-	  report layout. Uses polling without reset or firmware programming.
+	  Support the verified TD4321-12.0.13 firmware and report layout
+	  on the Gigaset Rephone. Poll while an input consumer is open.
+	  No firmware programming or controller power management is
+	  provided. If unsure, say N.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called rephone_tcm.
