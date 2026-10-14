@@ -152,6 +152,8 @@ enum {
 };
 
 struct rt9471_chip {
+	struct gpio_desc *ce_gpio;
+	bool rephone_policy;
 	struct device *dev;
 	struct regmap *regmap;
 	struct regmap_field *rm_fields[F_MAX_FIELDS];
@@ -848,6 +850,47 @@ static const struct reg_sequence rt9471_init_regs[] = {
 	REG_SEQ0(RT9471_REG_DPDMDET, 0x31), /* BC12_EN = 0, DCP_DP_OPT = 1 */
 };
 
+/* Local Rephone test: keep CE inactive until limits and protection are ready. */
+static const struct reg_sequence rephone_rt9471_init_regs[] = {
+	REG_SEQ0(RT9471_REG_INFO, 0x80), /* Register reset, with CE inactive */
+	REG_SEQ0(RT9471_REG_TOP, 0xC0), /* Charger watchdog disabled */
+	REG_SEQ0(RT9471_REG_FUNC, 0x00), /* Charging and OTG initially disabled */
+	REG_SEQ0(RT9471_REG_IBUS, 0x0A), /* Fixed 500 mA input limit */
+	REG_SEQ0(RT9471_REG_VBUS, 0xC5), /* Stock 14 V OVP, 4.4 V MIVR */
+	REG_SEQ0(RT9471_REG_VCHG, 0x1E), /* Conservative 4.2 V charge limit */
+	REG_SEQ0(RT9471_REG_ICHG, 0x14), /* Stock 1 A charge-current ceiling */
+	REG_SEQ0(RT9471_REG_CHGTMR, 0xD0), /* 10-hour safety timer enabled */
+	REG_SEQ0(RT9471_REG_EOC, 0x32), /* Termination enabled, 200 mA */
+	REG_SEQ0(RT9471_REG_JEITA, 0xB8), /* JEITA enabled; cold/hot stop charging */
+	REG_SEQ0(RT9471_REG_DPDMDET, 0x31), /* Detection enabled after IRQ setup */
+};
+
+static int rephone_rt9471_verify(struct rt9471_chip *chip)
+{
+	static const struct reg_sequence expected[] = {
+		REG_SEQ0(RT9471_REG_IBUS, 0x0A),
+		REG_SEQ0(RT9471_REG_VCHG, 0x1E),
+		REG_SEQ0(RT9471_REG_ICHG, 0x14),
+		REG_SEQ0(RT9471_REG_CHGTMR, 0xD0),
+		REG_SEQ0(RT9471_REG_EOC, 0x32),
+		REG_SEQ0(RT9471_REG_JEITA, 0xB8),
+	};
+	unsigned int value;
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(expected); i++) {
+		ret = regmap_read(chip->regmap, expected[i].reg, &value);
+		if (ret)
+			return ret;
+		if (value != expected[i].def)
+			return dev_err_probe(chip->dev, -EIO,
+					     "Rephone limit/protection readback failed at %#x: %#x\n",
+					     expected[i].reg, value);
+	}
+
+	return 0;
+}
+
 static int rt9471_check_devinfo(struct rt9471_chip *chip)
 {
 	struct device *dev = chip->dev;
@@ -903,14 +946,20 @@ static int rt9471_probe(struct i2c_client *i2c)
 		return -ENOMEM;
 
 	chip->dev = dev;
+	chip->rephone_policy = of_machine_is_compatible("gigaset,rephone");
 	mutex_init(&chip->var_lock);
 	i2c_set_clientdata(i2c, chip);
 
 	/* Default pull charge enable gpio to make 'CHG_EN' by SW control only */
-	ce_gpio = devm_gpiod_get_optional(dev, "charge-enable", GPIOD_OUT_HIGH);
+	ce_gpio = devm_gpiod_get_optional(dev, "charge-enable",
+					  chip->rephone_policy ? GPIOD_OUT_LOW : GPIOD_OUT_HIGH);
 	if (IS_ERR(ce_gpio))
 		return dev_err_probe(dev, PTR_ERR(ce_gpio),
 				     "Failed to config charge enable gpio\n");
+
+	if (chip->rephone_policy && !ce_gpio)
+		return dev_err_probe(dev, -EINVAL, "Rephone requires charge-enable GPIO\n");
+	chip->ce_gpio = ce_gpio;
 
 	regmap = devm_regmap_init_i2c(i2c, &rt9471_regmap_config);
 	if (IS_ERR(regmap))
@@ -928,10 +977,20 @@ static int rt9471_probe(struct i2c_client *i2c)
 	if (ret)
 		return ret;
 
-	ret = regmap_register_patch(regmap, rt9471_init_regs,
-				    ARRAY_SIZE(rt9471_init_regs));
+	if (chip->rephone_policy)
+		ret = regmap_register_patch(regmap, rephone_rt9471_init_regs,
+					    ARRAY_SIZE(rephone_rt9471_init_regs));
+	else
+		ret = regmap_register_patch(regmap, rt9471_init_regs,
+					    ARRAY_SIZE(rt9471_init_regs));
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to init registers\n");
+
+	if (chip->rephone_policy) {
+		ret = rephone_rt9471_verify(chip);
+		if (ret)
+			return ret;
+	}
 
 	ret = devm_regmap_add_irq_chip(dev, regmap, i2c->irq,
 				       IRQF_TRIGGER_FALLING | IRQF_ONESHOT, 0,
@@ -951,7 +1010,17 @@ static int rt9471_probe(struct i2c_client *i2c)
 	if (ret)
 		return ret;
 
-	/* Do not enable BC1.2 port detection by default, as it interferes with USB DP/DM */
+	if (chip->rephone_policy) {
+		ret = regmap_field_write(chip->rm_fields[F_BC12_EN], 1);
+		if (ret)
+			return ret;
+		ret = regmap_field_write(chip->rm_fields[F_CHG_EN], 1);
+		if (ret)
+			return ret;
+		gpiod_set_value_cansleep(chip->ce_gpio, 1);
+		dev_info(dev, "Rephone charger: 4.2 V, 1 A, input 500 mA, JEITA and timer enabled\n");
+	}
+
 	return 0;
 }
 
@@ -963,6 +1032,8 @@ static void rt9471_shutdown(struct i2c_client *i2c)
 	 * There's no external reset pin. Do register reset to guarantee charger
 	 * function is normal after shutdown
 	 */
+	if (chip->rephone_policy)
+		gpiod_set_value_cansleep(chip->ce_gpio, 0);
 	regmap_field_write(chip->rm_fields[F_REG_RST], 1);
 }
 
