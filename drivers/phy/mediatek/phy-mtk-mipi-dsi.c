@@ -37,6 +37,29 @@ static void mtk_mipi_tx_release_ref(void *data)
 	clk_disable_unprepare(data);
 }
 
+/* Temporary native-state readback, after successful PHY power-on ownership. */
+static void mtk_mipi_tx_trace_native(struct mtk_mipi_tx *mipi_tx)
+{
+	static const u32 offsets[] = {
+		0x000c, 0x0010, 0x0028, 0x002c, 0x0030, 0x0034, 0x0038, 0x003c,
+		0x0144, 0x0244, 0x0328, 0x0344, 0x0444, 0x0544,
+	};
+	u32 codes[2][5] = {};
+	unsigned int i, pass, bank, bit;
+
+	for (pass = 0; pass < ARRAY_SIZE(codes); pass++)
+		for (bank = 0; bank < ARRAY_SIZE(codes[0]); bank++)
+			for (bit = 0; bit < 10; bit++)
+				codes[pass][bank] |=
+					(readl(mipi_tx->regs + 0x100 * (bank + 1) + bit * 4) & 1) << bit;
+	for (i = 0; i < ARRAY_SIZE(offsets); i++)
+		dev_info(mipi_tx->dev, "Native MIPI register %#x: %#x\n",
+			 offsets[i], readl(mipi_tx->regs + offsets[i]));
+	for (bank = 0; bank < ARRAY_SIZE(codes[0]); bank++)
+		dev_info(mipi_tx->dev, "Native MIPI calibration bank %u: %#x/%#x expected %#x\n",
+			 bank, codes[0][bank], codes[1][bank], mipi_tx->rt_code[bank]);
+}
+
 static int mtk_mipi_tx_power_on(struct phy *phy)
 {
 	struct mtk_mipi_tx *mipi_tx = phy_get_drvdata(phy);
@@ -54,6 +77,8 @@ static int mtk_mipi_tx_power_on(struct phy *phy)
 				    mipi_tx->inherited_ref);
 		mipi_tx->inherited_ref = NULL;
 	}
+	if (mipi_tx->driver_data->preserve_calibration)
+		mtk_mipi_tx_trace_native(mipi_tx);
 	return 0;
 }
 
@@ -114,6 +139,23 @@ static void mtk_mipi_tx_get_calibration_datal(struct mtk_mipi_tx *mipi_tx)
 	kfree(buf);
 }
 
+/* Temporary probe trace, under the retained reference; no register writes. */
+static void mtk_mipi_tx_trace_inherited(struct mtk_mipi_tx *mipi_tx)
+{
+	static const u32 offsets[] = {
+		0x000c, 0x0010, 0x0028, 0x002c, 0x0030, 0x0034, 0x0038, 0x003c,
+		0x0144, 0x0244, 0x0328, 0x0344, 0x0444, 0x0544,
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(offsets); i++)
+		dev_info(mipi_tx->dev, "Inherited MIPI register %#x: %#x\n",
+			 offsets[i], readl(mipi_tx->regs + offsets[i]));
+	for (i = 0; i < ARRAY_SIZE(mipi_tx->rt_code); i++)
+		dev_info(mipi_tx->dev, "Preserved MIPI calibration bank %u: %#x\n",
+			 i, mipi_tx->rt_code[i]);
+}
+
 static int mtk_mipi_tx_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -164,6 +206,7 @@ static int mtk_mipi_tx_probe(struct platform_device *pdev)
 		ret = mipi_tx->driver_data->read_calibration(mipi_tx);
 		if (ret)
 			return dev_err_probe(dev, ret, "Cannot preserve PHY calibration\n");
+		mtk_mipi_tx_trace_inherited(mipi_tx);
 	}
 
 	ret = of_property_read_u32(dev->of_node, "drive-strength-microamp",
