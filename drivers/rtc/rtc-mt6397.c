@@ -14,6 +14,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/reboot.h>
 #include <linux/rtc.h>
 #include <linux/mfd/mt6397/rtc.h>
 
@@ -36,6 +37,39 @@ static int mtk_rtc_write_trigger(struct mt6397_rtc *rtc)
 			"failed to write WRTGR: %d\n", ret);
 
 	return ret;
+}
+
+/* Local Rephone test: the vendor bootloader consumes PDN1 bit 13. */
+static int rephone_rtc_reboot(struct notifier_block *nb,
+			      unsigned long action, void *command)
+{
+	struct mt6397_rtc *rtc = container_of(nb, struct mt6397_rtc, reboot_nb);
+	bool fastboot = command && !strcmp(command, "bootloader");
+	unsigned int pdn1;
+	int ret;
+
+	if (action != SYS_RESTART)
+		return NOTIFY_DONE;
+
+	mutex_lock(&rtc->lock);
+	ret = regmap_update_bits(rtc->regmap, rtc->addr_base + 0x2c,
+				 BIT(13), fastboot ? BIT(13) : 0);
+	if (!ret)
+		ret = mtk_rtc_write_trigger(rtc);
+	if (!ret)
+		ret = regmap_read(rtc->regmap, rtc->addr_base + 0x2c, &pdn1);
+	if (!ret && !!(pdn1 & BIT(13)) != fastboot)
+		ret = -EIO;
+	mutex_unlock(&rtc->lock);
+
+	if (ret)
+		dev_err(rtc->rtc_dev->dev.parent, "Rephone reboot flag failed: %d\n", ret);
+	else
+		dev_info(rtc->rtc_dev->dev.parent,
+			 "Rephone reboot mode %s, PDN1=%#x\n",
+			 fastboot ? "bootloader" : "normal", pdn1);
+
+	return NOTIFY_DONE;
 }
 
 static irqreturn_t mtk_rtc_irq_handler_thread(int irq, void *data)
@@ -381,8 +415,21 @@ static int mtk_rtc_probe(struct platform_device *pdev)
 		return ret;
 
 	nvmem_cfg.priv = rtc;
+	ret = devm_rtc_nvmem_register(rtc->rtc_dev, &nvmem_cfg);
+	if (ret)
+		return ret;
 
-	return devm_rtc_nvmem_register(rtc->rtc_dev, &nvmem_cfg);
+	if (of_machine_is_compatible("gigaset,rephone") &&
+	    of_device_is_compatible(pdev->dev.of_node, "mediatek,mt6358-rtc")) {
+		rtc->reboot_nb.notifier_call = rephone_rtc_reboot;
+		ret = devm_register_reboot_notifier(&pdev->dev, &rtc->reboot_nb);
+		if (!ret)
+			dev_info(&pdev->dev, "Rephone RTC reboot-mode notifier registered\n");
+		return ret;
+	}
+
+	return 0;
+
 }
 
 #ifdef CONFIG_PM_SLEEP
