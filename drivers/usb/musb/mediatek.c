@@ -41,6 +41,10 @@
 
 #define MTK_MUSB_CLKS_NUM	3
 
+#define MTK_MUSB_SWRST		0x74
+#define MTK_MUSB_SWRST_DISUSBRESET BIT(0)
+#define MTK_MUSB_SWRST_RESET	BIT(1)
+
 struct mtk_glue {
 	struct device *dev;
 	struct musb *musb;
@@ -320,6 +324,20 @@ static int mtk_musb_init(struct musb *musb)
 	musb->is_host = false;
 	musb->isr = mtk_musb_interrupt;
 	INIT_WORK(&glue->role_work, mtk_role_work);
+
+	/* MT6768 vendor MAC reset; run before endpoints or DMA are exposed. */
+	if (of_device_is_compatible(glue->dev->of_node, "mediatek,mt6768-musb")) {
+		u16 reset;
+		unsigned int channel;
+
+		for (channel = 0; channel < 8; channel++)
+			musb_writew(musb->mregs, MUSB_HSDMA_BASE +
+				    (channel << 4) + MUSB_HSDMA_CONTROL, 0);
+		reset = musb_readw(musb->mregs, MTK_MUSB_SWRST);
+		musb_writew(musb->mregs, MTK_MUSB_SWRST,
+			    reset | MTK_MUSB_SWRST_DISUSBRESET |
+			    MTK_MUSB_SWRST_RESET);
+	}
 
 	/* Set TX/RX toggle enable */
 	musb_writew(musb->mregs, MUSB_TXTOGEN, MTK_TOGGLE_EN);
