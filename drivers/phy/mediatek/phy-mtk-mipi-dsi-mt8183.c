@@ -43,6 +43,9 @@
 
 #define RG_DSI_PLL_EN			BIT(4)
 #define RG_DSI_PLL_POSDIV		GENMASK(10, 8)
+#define RG_DSI_PLL_PREDIV		GENMASK(12, 11)
+#define RG_DSI_PLL_FRA_EN		BIT(13)
+#define RG_DSI_PLL_SSC_EN		BIT(1)
 
 static int mtk_mipi_tx_pll_enable(struct clk_hw *hw)
 {
@@ -113,15 +116,36 @@ static const struct clk_ops mtk_mipi_tx_pll_ops = {
 	.recalc_rate = mtk_mipi_tx_pll_recalc_rate,
 };
 
+static int mt6768_mipi_tx_read_calibration(struct mtk_mipi_tx *mipi_tx)
+{
+	u32 codes[2][5] = {};
+	unsigned int pass, bank, bit;
+
+	for (pass = 0; pass < ARRAY_SIZE(codes); pass++)
+		for (bank = 0; bank < ARRAY_SIZE(codes[0]); bank++)
+			for (bit = 0; bit < 10; bit++) {
+				u32 offset = MIPITX_D2P_RTCODE * (bank + 1) + bit * 4;
+
+				codes[pass][bank] |= (readl(mipi_tx->regs + offset) & 1) << bit;
+			}
+	for (bank = 0; bank < ARRAY_SIZE(codes[0]); bank++)
+		if (codes[0][bank] != codes[1][bank])
+			return -EAGAIN;
+	memcpy(mipi_tx->rt_code, codes[0], sizeof(codes[0]));
+	return 0;
+}
+
 static void mtk_mipi_tx_config_calibration_data(struct mtk_mipi_tx *mipi_tx)
 {
 	int i, j;
 
 	for (i = 0; i < 5; i++) {
-		if ((mipi_tx->rt_code[i] & 0x1f) == 0)
+		if (!mipi_tx->driver_data->preserve_calibration &&
+		    (mipi_tx->rt_code[i] & 0x1f) == 0)
 			mipi_tx->rt_code[i] |= 0x10;
 
-		if ((mipi_tx->rt_code[i] >> 5 & 0x1f) == 0)
+		if (!mipi_tx->driver_data->preserve_calibration &&
+		    (mipi_tx->rt_code[i] >> 5 & 0x1f) == 0)
 			mipi_tx->rt_code[i] |= 0x10 << 5;
 
 		for (j = 0; j < 10; j++)
@@ -172,8 +196,124 @@ static void mtk_mipi_tx_power_off_signal(struct phy *phy)
 	writel(RG_DSI_PAD_TIEL_SEL, base + MIPITX_LANE_CON);
 }
 
+/* MT6768 additions for phy-mtk-mipi-dsi-mt8183.c, after calibration helpers. */
+
+static int mt6768_mipi_tx_pll_prepare(struct clk_hw *hw)
+{
+	struct mtk_mipi_tx *mipi_tx = mtk_mipi_tx_from_clk_hw(hw);
+	void __iomem *base = mipi_tx->regs;
+	int ret;
+
+	if (mipi_tx->data_rate < 125000000 || mipi_tx->data_rate > 1600000000)
+		return -EINVAL;
+
+	/* CCF prepares parents before this callback, but has not enabled them. */
+	ret = clk_prepare_enable(mipi_tx->reference);
+	if (ret)
+		return ret;
+	if (clk_get_rate(mipi_tx->reference) != 26000000) {
+		clk_disable_unprepare(mipi_tx->reference);
+		return -EINVAL;
+	}
+
+	/* Stop an inherited PLL before changing its analog prerequisites. */
+	mtk_phy_clear_bits(base + MIPITX_PLL_CON1, RG_DSI_PLL_EN);
+	mtk_mipi_tx_config_calibration_data(mipi_tx);
+	mtk_phy_clear_bits(base + MIPITX_PLL_CON4, RG_DSI_PLL_IBIAS);
+	mtk_phy_update_bits(base + MIPITX_LANE_CON,
+			    RG_DSI_PAD_TIEL_SEL | RG_DSI_BG_CORE_EN | RG_DSI_BG_LPF_EN,
+			    RG_DSI_PAD_TIEL_SEL | RG_DSI_BG_CORE_EN);
+	usleep_range(1000, 1100);
+	mtk_phy_update_bits(base + MIPITX_LANE_CON,
+			    RG_DSI_PAD_TIEL_SEL | RG_DSI_BG_CORE_EN | RG_DSI_BG_LPF_EN,
+			    RG_DSI_BG_CORE_EN);
+
+	mtk_phy_clear_bits(base + MIPITX_D0_SW_CTL_EN, DSI_SW_CTL_EN);
+	mtk_phy_clear_bits(base + MIPITX_D1_SW_CTL_EN, DSI_SW_CTL_EN);
+	mtk_phy_clear_bits(base + MIPITX_D2_SW_CTL_EN, DSI_SW_CTL_EN);
+	mtk_phy_clear_bits(base + MIPITX_D3_SW_CTL_EN, DSI_SW_CTL_EN);
+	mtk_phy_clear_bits(base + MIPITX_CK_SW_CTL_EN, DSI_SW_CTL_EN);
+
+	mtk_phy_set_bits(base + MIPITX_PLL_PWR, AD_DSI_PLL_SDM_PWR_ON);
+	usleep_range(1000, 1100);
+	mtk_phy_clear_bits(base + MIPITX_PLL_PWR, AD_DSI_PLL_SDM_ISO_EN);
+
+	/* Retain this extra parent reference through disable and unprepare MMIO. */
+	return 0;
+}
+
+static int mt6768_mipi_tx_pll_enable(struct clk_hw *hw)
+{
+	struct mtk_mipi_tx *mipi_tx = mtk_mipi_tx_from_clk_hw(hw);
+	void __iomem *base = mipi_tx->regs;
+
+	/* Native policy uses an unmodulated clock, independent of LK's SSC state. */
+	mtk_phy_clear_bits(base + MIPITX_PLL_CON2, RG_DSI_PLL_SSC_EN);
+	mtk_phy_update_field(base + MIPITX_PLL_CON1, RG_DSI_PLL_PREDIV, 0);
+	mtk_phy_set_bits(base + MIPITX_PLL_CON1, RG_DSI_PLL_FRA_EN);
+
+	return mtk_mipi_tx_pll_enable(hw);
+}
+
+static void mt6768_mipi_tx_pll_unprepare(struct clk_hw *hw)
+{
+	struct mtk_mipi_tx *mipi_tx = mtk_mipi_tx_from_clk_hw(hw);
+	void __iomem *base = mipi_tx->regs;
+
+	/* Also unwinds a prepare whose subsequent enable failed. */
+	mtk_mipi_tx_pll_disable(hw);
+	mtk_phy_update_bits(base + MIPITX_LANE_CON,
+			    RG_DSI_PAD_TIEL_SEL | RG_DSI_BG_CORE_EN | RG_DSI_BG_LPF_EN,
+			    RG_DSI_PAD_TIEL_SEL);
+	clk_disable_unprepare(mipi_tx->reference);
+}
+
+static void mt6768_mipi_tx_power_on_signal(struct phy *phy)
+{
+	struct mtk_mipi_tx *mipi_tx = phy_get_drvdata(phy);
+	void __iomem *base = mipi_tx->regs;
+
+	/* The clock enable callback cannot sleep; settle here before host traffic. */
+	usleep_range(1000, 1100);
+	mtk_phy_update_field(base + MIPITX_VOLTAGE_SEL, RG_DSI_HSTX_LDO_REF_SEL,
+			     (mipi_tx->mipitx_drive - 3000) / 200);
+	mtk_phy_set_bits(base + MIPITX_CK_CKMODE_EN, DSI_CK_CKMODE_EN);
+}
+
+static void mt6768_mipi_tx_power_off_signal(struct phy *phy)
+{
+	struct mtk_mipi_tx *mipi_tx = phy_get_drvdata(phy);
+	void __iomem *base = mipi_tx->regs;
+
+	/* Isolate lane outputs; PLL unprepare owns bandgap shutdown afterwards. */
+	mtk_phy_set_bits(base + MIPITX_D0_SW_CTL_EN, DSI_SW_CTL_EN);
+	mtk_phy_set_bits(base + MIPITX_D1_SW_CTL_EN, DSI_SW_CTL_EN);
+	mtk_phy_set_bits(base + MIPITX_D2_SW_CTL_EN, DSI_SW_CTL_EN);
+	mtk_phy_set_bits(base + MIPITX_D3_SW_CTL_EN, DSI_SW_CTL_EN);
+	mtk_phy_set_bits(base + MIPITX_CK_SW_CTL_EN, DSI_SW_CTL_EN);
+}
+
+static const struct clk_ops mt6768_mipi_tx_pll_ops = {
+	.prepare = mt6768_mipi_tx_pll_prepare,
+	.unprepare = mt6768_mipi_tx_pll_unprepare,
+	.enable = mt6768_mipi_tx_pll_enable,
+	.disable = mtk_mipi_tx_pll_disable,
+	.determine_rate = mtk_mipi_tx_pll_determine_rate,
+	.set_rate = mtk_mipi_tx_pll_set_rate,
+	.recalc_rate = mtk_mipi_tx_pll_recalc_rate,
+};
+
 const struct mtk_mipitx_data mt8183_mipitx_data = {
 	.mipi_tx_clk_ops = &mtk_mipi_tx_pll_ops,
 	.mipi_tx_enable_signal = mtk_mipi_tx_power_on_signal,
 	.mipi_tx_disable_signal = mtk_mipi_tx_power_off_signal,
+};
+
+/* MT6768 retains the calibration initialized by its boot firmware. */
+const struct mtk_mipitx_data mt6768_mipitx_data = {
+	.mipi_tx_clk_ops = &mt6768_mipi_tx_pll_ops,
+	.mipi_tx_enable_signal = mt6768_mipi_tx_power_on_signal,
+	.mipi_tx_disable_signal = mt6768_mipi_tx_power_off_signal,
+	.preserve_calibration = true,
+	.read_calibration = mt6768_mipi_tx_read_calibration,
 };

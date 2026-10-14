@@ -16,8 +16,12 @@
 #include <linux/phy/phy.h>
 #include <linux/slab.h>
 
+struct mtk_mipi_tx;
+
 struct mtk_mipitx_data {
 	const u32 mppll_preserve;
+	bool preserve_calibration;
+	int (*read_calibration)(struct mtk_mipi_tx *mipi_tx);
 	const struct clk_ops *mipi_tx_clk_ops;
 	void (*mipi_tx_enable_signal)(struct phy *phy);
 	void (*mipi_tx_disable_signal)(struct phy *phy);
@@ -29,6 +33,8 @@ struct mtk_mipi_tx {
 	u32 data_rate;
 	u32 mipitx_drive;
 	u32 rt_code[5];
+	struct clk *reference;
+	struct clk *inherited_ref;
 	const struct mtk_mipitx_data *driver_data;
 	struct clk_hw pll_hw;
 };
@@ -42,5 +48,6 @@ unsigned long mtk_mipi_tx_pll_recalc_rate(struct clk_hw *hw,
 extern const struct mtk_mipitx_data mt2701_mipitx_data;
 extern const struct mtk_mipitx_data mt8173_mipitx_data;
 extern const struct mtk_mipitx_data mt8183_mipitx_data;
+extern const struct mtk_mipitx_data mt6768_mipitx_data;
 extern const struct mtk_mipitx_data mt8196_mipitx_data;
 #endif

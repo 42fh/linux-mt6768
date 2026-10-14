@@ -3,6 +3,8 @@
  * Copyright (c) 2015 MediaTek Inc.
  */
 
+#include <linux/io.h>
+
 #include "phy-mtk-mipi-dsi.h"
 
 inline struct mtk_mipi_tx *mtk_mipi_tx_from_clk_hw(struct clk_hw *hw)
@@ -30,6 +32,11 @@ unsigned long mtk_mipi_tx_pll_recalc_rate(struct clk_hw *hw,
 	return mipi_tx->data_rate;
 }
 
+static void mtk_mipi_tx_release_ref(void *data)
+{
+	clk_disable_unprepare(data);
+}
+
 static int mtk_mipi_tx_power_on(struct phy *phy)
 {
 	struct mtk_mipi_tx *mipi_tx = phy_get_drvdata(phy);
@@ -42,6 +49,11 @@ static int mtk_mipi_tx_power_on(struct phy *phy)
 
 	/* Enable DSI Lane LDO outputs, disable pad tie low */
 	mipi_tx->driver_data->mipi_tx_enable_signal(phy);
+	if (mipi_tx->inherited_ref) {
+		devm_release_action(mipi_tx->dev, mtk_mipi_tx_release_ref,
+				    mipi_tx->inherited_ref);
+		mipi_tx->inherited_ref = NULL;
+	}
 	return 0;
 }
 
@@ -134,6 +146,26 @@ static int mtk_mipi_tx_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(ref_clk),
 				     "Failed to get reference clock\n");
 
+	mipi_tx->dev = dev;
+	mipi_tx->reference = ref_clk;
+	if (mipi_tx->driver_data->read_calibration) {
+		/* The MT6768 efuse decoder is not yet verified. */
+		if (of_property_present(dev->of_node, "nvmem-cells"))
+			return dev_err_probe(dev, -EOPNOTSUPP,
+					     "Configured calibration cell is unsupported\n");
+		/* Retain firmware's reference until native power-on owns the PLL. */
+		ret = clk_prepare_enable(ref_clk);
+		if (ret)
+			return ret;
+		ret = devm_add_action_or_reset(dev, mtk_mipi_tx_release_ref, ref_clk);
+		if (ret)
+			return ret;
+		mipi_tx->inherited_ref = ref_clk;
+		ret = mipi_tx->driver_data->read_calibration(mipi_tx);
+		if (ret)
+			return dev_err_probe(dev, ret, "Cannot preserve PHY calibration\n");
+	}
+
 	ret = of_property_read_u32(dev->of_node, "drive-strength-microamp",
 				   &mipi_tx->mipitx_drive);
 	/* If can't get the "mipi_tx->mipitx_drive", set it default 0x8 */
@@ -173,13 +205,16 @@ static int mtk_mipi_tx_probe(struct platform_device *pdev)
 		return PTR_ERR(phy_provider);
 
 	mipi_tx->dev = dev;
+	mipi_tx->reference = ref_clk;
 
-	mtk_mipi_tx_get_calibration_datal(mipi_tx);
+	if (!mipi_tx->driver_data->read_calibration)
+		mtk_mipi_tx_get_calibration_datal(mipi_tx);
 
 	return devm_of_clk_add_hw_provider(dev, of_clk_hw_simple_get, &mipi_tx->pll_hw);
 }
 
 static const struct of_device_id mtk_mipi_tx_match[] = {
+	{ .compatible = "mediatek,mt6768-mipi-tx", .data = &mt6768_mipitx_data },
 	{ .compatible = "mediatek,mt2701-mipi-tx", .data = &mt2701_mipitx_data },
 	{ .compatible = "mediatek,mt8173-mipi-tx", .data = &mt8173_mipitx_data },
 	{ .compatible = "mediatek,mt8183-mipi-tx", .data = &mt8183_mipitx_data },
