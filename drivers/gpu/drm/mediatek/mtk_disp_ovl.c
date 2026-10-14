@@ -170,14 +170,18 @@ struct mtk_disp_ovl {
 static irqreturn_t mtk_disp_ovl_irq_handler(int irq, void *dev_id)
 {
 	struct mtk_disp_ovl *priv = dev_id;
+	u32 status;
+
+	status = readl(priv->regs + DISP_REG_OVL_INTSTA);
 
 	/* Clear frame completion interrupt */
 	writel(0x0, priv->regs + DISP_REG_OVL_INTSTA);
 
-	if (!priv->vblank_cb)
+	if (!(status & OVL_FME_CPL_INT))
 		return IRQ_NONE;
 
-	priv->vblank_cb(priv->vblank_cb_data);
+	if (priv->vblank_cb)
+		priv->vblank_cb(priv->vblank_cb_data);
 
 	return IRQ_HANDLED;
 }
