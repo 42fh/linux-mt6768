@@ -44,6 +44,14 @@ struct rephone_dsi_native {
 	u32 off_ref_count;
 	u64 off_ns;
 	u64 restored_ns;
+	bool command_attempted;
+	bool command_restored;
+	int command_result;
+	u32 command_rx[4];
+	u32 command_rx_status;
+	u32 command_ack_status;
+	u64 command_stopped_ns;
+	u64 command_restored_ns;
 };
 
 static int rephone_dsi_native_run(struct device *dev, struct rephone_dsi_native *test)
@@ -240,11 +248,180 @@ static ssize_t native_phy_state_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(native_phy_state);
 
+/* Fixed DCS power-mode read only: no panel writes, reset or DMA takeover. */
+#define REPHONE_DSI_INTEN 0x008
+#define REPHONE_DSI_MODE 0x014
+#define REPHONE_DSI_CMDQ_SIZE 0x060
+#define REPHONE_DSI_RX_DATA0 0x074
+#define REPHONE_DSI_RACK 0x084
+#define REPHONE_DSI_LCCON 0x104
+#define REPHONE_DSI_CMDQ0 0x200
+#define REPHONE_DSI_CMDQ1 0x204
+#define REPHONE_DSI_RD_READY BIT(0)
+#define REPHONE_DSI_CMD_DONE BIT(1)
+
+static int rephone_dsi_read_power_mode(struct device *dev,
+				       struct rephone_dsi_native *test)
+{
+	struct clk *reference = clk_get_parent(test->hs);
+	u32 inten, mode, lccon, size, queue0, queue1, status;
+	unsigned int i;
+	int ret, idle_ret;
+
+	if (test->command_attempted)
+		return -EALREADY;
+	if (!test->powered || test->recovering || test->result)
+		return -EINVAL;
+	if (!reference || __clk_get_enable_count(test->hs) != 1 ||
+	    __clk_get_enable_count(reference) != 2)
+		return -EBUSY;
+	for (i = 0; i < ARRAY_SIZE(rephone_dsi_offsets); i++)
+		if (readl(test->regs + rephone_dsi_offsets[i]) != test->inherited[i])
+			return -EAGAIN;
+	mode = readl(test->regs + REPHONE_DSI_MODE);
+	if ((mode & 3) != 1 || test->inherited[0] != 1)
+		return -EINVAL;
+
+	inten = readl(test->regs + REPHONE_DSI_INTEN);
+	lccon = readl(test->regs + REPHONE_DSI_LCCON);
+	size = readl(test->regs + REPHONE_DSI_CMDQ_SIZE);
+	queue0 = readl(test->regs + REPHONE_DSI_CMDQ0);
+	queue1 = readl(test->regs + REPHONE_DSI_CMDQ1);
+	test->command_attempted = true;
+	/* No IRQ handler is installed by this diagnostic: poll with IRQs masked. */
+	writel(0, test->regs + REPHONE_DSI_INTEN);
+	readl(test->regs + REPHONE_DSI_INTEN);
+	writel(0, test->regs + REPHONE_DSI_START);
+	ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
+				 !(status & REPHONE_DSI_BUSY), 100, 100000);
+	if (ret)
+		goto restore_unmodified;
+	test->command_stopped_ns = ktime_get_ns();
+	writel(mode & ~3U, test->regs + REPHONE_DSI_MODE);
+	/* Preserve all inherited clock-lane bits except HS TX enable. */
+	writel(lccon & ~BIT(0), test->regs + REPHONE_DSI_LCCON);
+	usleep_range(1000, 2000);
+	/* Vendor queue format: maximum return size 1, then DCS 0x0a with BTA. */
+	writel(0x00013700, test->regs + REPHONE_DSI_CMDQ0);
+	writel(0x000a0604, test->regs + REPHONE_DSI_CMDQ1);
+	writel(2, test->regs + REPHONE_DSI_CMDQ_SIZE);
+	status = readl(test->regs + REPHONE_DSI_INTSTA);
+	writel(status & ~(REPHONE_DSI_RD_READY | REPHONE_DSI_CMD_DONE),
+	       test->regs + REPHONE_DSI_INTSTA);
+	status = readl(test->regs + REPHONE_DSI_INTSTA);
+	if (status & (REPHONE_DSI_RD_READY | REPHONE_DSI_CMD_DONE)) {
+		ret = -EBUSY;
+		goto restore_config;
+	}
+	writel(0, test->regs + REPHONE_DSI_START);
+	writel(1, test->regs + REPHONE_DSI_START);
+	ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
+				 status & REPHONE_DSI_RD_READY, 100, 100000);
+	test->command_rx_status = status;
+	/* Capture response before BTA acknowledgement, including on timeout. */
+	for (i = 0; i < ARRAY_SIZE(test->command_rx); i++)
+		test->command_rx[i] = readl(test->regs + REPHONE_DSI_RX_DATA0 + i * 4);
+	writel(1, test->regs + REPHONE_DSI_RACK);
+	idle_ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
+				      !(status & REPHONE_DSI_BUSY), 100, 100000);
+	test->command_ack_status = status;
+	writel(0, test->regs + REPHONE_DSI_START);
+	if (idle_ret) {
+		ret = idle_ret;
+		goto recover_command;
+	}
+	if (!ret && !(status & REPHONE_DSI_CMD_DONE))
+		ret = -EIO;
+	/* A one-byte DCS short response is required, not an old RX payload. */
+	if (!ret && (test->command_rx[0] & 0xff) != 0x21)
+		ret = -EPROTO;
+	if (!ret && ((test->command_rx[0] >> 8) & 0xff) != 0x1c)
+		ret = -ENODATA;
+restore_config:
+	status = readl(test->regs + REPHONE_DSI_INTSTA);
+	writel(status & ~(REPHONE_DSI_RD_READY | REPHONE_DSI_CMD_DONE),
+	       test->regs + REPHONE_DSI_INTSTA);
+	writel(queue0, test->regs + REPHONE_DSI_CMDQ0);
+	writel(queue1, test->regs + REPHONE_DSI_CMDQ1);
+	writel(size, test->regs + REPHONE_DSI_CMDQ_SIZE);
+	writel(lccon, test->regs + REPHONE_DSI_LCCON);
+	writel(mode, test->regs + REPHONE_DSI_MODE);
+restore_unmodified:
+	writel(inten, test->regs + REPHONE_DSI_INTEN);
+	/* Verify restoration before allowing inherited video to run again. */
+	for (i = 1; i < ARRAY_SIZE(rephone_dsi_offsets); i++)
+		if (readl(test->regs + rephone_dsi_offsets[i]) != test->inherited[i]) {
+			ret = -EIO;
+			goto recover_command;
+		}
+	if (readl(test->regs + REPHONE_DSI_CMDQ_SIZE) != size ||
+	    readl(test->regs + REPHONE_DSI_CMDQ0) != queue0 ||
+	    readl(test->regs + REPHONE_DSI_CMDQ1) != queue1) {
+		ret = -EIO;
+		goto recover_command;
+	}
+	writel(0, test->regs + REPHONE_DSI_START);
+	writel(1, test->regs + REPHONE_DSI_START);
+	test->command_restored_ns = ktime_get_ns();
+	test->command_restored = true;
+	dev_info(dev, "DCS read result %d RX=%#x status=%#x ack=%#x; video restored\n",
+		 ret, test->command_rx[0], test->command_rx_status, test->command_ack_status);
+	return ret;
+
+recover_command:
+	writel(0, test->regs + REPHONE_DSI_START);
+	writel(0, test->regs + REPHONE_DSI_INTEN);
+	test->recovering = true;
+	dev_crit(dev, "DCS read restore failed %d; requesting recovery reboot\n", ret);
+	orderly_reboot();
+	return ret;
+}
+
+static ssize_t panel_power_mode_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t count)
+{
+	struct rephone_dsi_native *test = dev_get_drvdata(dev);
+	bool start;
+	int ret;
+
+	ret = kstrtobool(buf, &start);
+	if (ret || !start)
+		return -EINVAL;
+	mutex_lock(&test->lock);
+	ret = rephone_dsi_read_power_mode(dev, test);
+	if (ret != -EALREADY)
+		test->command_result = ret;
+	mutex_unlock(&test->lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(panel_power_mode);
+
+static ssize_t panel_power_mode_state_show(struct device *dev,
+					 struct device_attribute *attr, char *buf)
+{
+	struct rephone_dsi_native *test = dev_get_drvdata(dev);
+	ssize_t length;
+
+	mutex_lock(&test->lock);
+	length = sysfs_emit(buf,
+		"attempted=%u restored=%u result=%d rx0=%#x rx1=%#x rx2=%#x rx3=%#x rx_status=%#x ack_status=%#x stopped_ns=%llu restored_ns=%llu\n",
+		test->command_attempted, test->command_restored, test->command_result,
+		test->command_rx[0], test->command_rx[1], test->command_rx[2],
+		test->command_rx[3], test->command_rx_status, test->command_ack_status,
+		test->command_stopped_ns, test->command_restored_ns);
+	mutex_unlock(&test->lock);
+	return length;
+}
+static DEVICE_ATTR_RO(panel_power_mode_state);
+
 static struct attribute *rephone_dsi_native_attrs[] = {
 	&dev_attr_native_phy_test.attr,
 	&dev_attr_native_phy_state.attr,
 	&dev_attr_native_phy_cycle.attr,
 	&dev_attr_native_phy_cycle_state.attr,
+	&dev_attr_panel_power_mode.attr,
+	&dev_attr_panel_power_mode_state.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(rephone_dsi_native);
