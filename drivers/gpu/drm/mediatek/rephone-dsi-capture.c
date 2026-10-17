@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Boot-time capture plus explicit one-shot DSI pause/native PHY test. */
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/mutex.h>
+#include <linux/ktime.h>
 #include <linux/phy/phy.h>
 #include <linux/reboot.h>
 #include <linux/slab.h>
@@ -34,6 +37,13 @@ struct rephone_dsi_native {
 	bool powered;
 	bool recovering;
 	int result;
+	bool cycle_attempted;
+	bool cycle_restored;
+	int cycle_result;
+	u32 off_pll_count;
+	u32 off_ref_count;
+	u64 off_ns;
+	u64 restored_ns;
 };
 
 static int rephone_dsi_native_run(struct device *dev, struct rephone_dsi_native *test)
@@ -92,6 +102,110 @@ restore_transport:
 	return ret;
 }
 
+/* Diagnostic only: no PHY register access while its reference is gated. */
+static int rephone_dsi_native_cycle(struct device *dev,
+				    struct rephone_dsi_native *test)
+{
+	struct clk *reference = clk_get_parent(test->hs);
+	u32 status;
+	unsigned int i;
+	int ret, outcome = 0;
+
+	if (test->cycle_attempted)
+		return -EALREADY;
+	if (!test->powered || test->recovering || test->result)
+		return -EINVAL;
+	if (!reference || __clk_get_enable_count(test->hs) != 1 ||
+	    __clk_get_enable_count(reference) != 2)
+		return -EBUSY;
+	for (i = 0; i < ARRAY_SIZE(rephone_dsi_offsets); i++)
+		if (readl(test->regs + rephone_dsi_offsets[i]) != test->inherited[i])
+			return -EAGAIN;
+
+	test->cycle_attempted = true;
+	writel(0, test->regs + REPHONE_DSI_START);
+	ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
+				 !(status & REPHONE_DSI_BUSY), 1000, 100000);
+	if (ret) {
+		writel(1, test->regs + REPHONE_DSI_START);
+		return ret;
+	}
+
+	ret = phy_power_off(test->phy);
+	if (ret)
+		goto recover;
+	test->powered = false;
+	/* CCF software counts only; do not inspect the powered-down PHY MMIO. */
+	test->off_pll_count = __clk_get_enable_count(test->hs);
+	test->off_ref_count = __clk_get_enable_count(reference);
+	test->off_ns = ktime_get_ns();
+	dev_info(dev, "Native PHY cycle: off counts PLL=%u reference=%u\n",
+		 test->off_pll_count, test->off_ref_count);
+	if (test->off_pll_count || test->off_ref_count)
+		outcome = -EBUSY;
+	usleep_range(20000, 21000);
+
+	/* Always try to restore our ownership, even after an unexpected off count. */
+	ret = phy_power_on(test->phy);
+	if (ret)
+		goto recover;
+	test->powered = true;
+	if (__clk_get_enable_count(test->hs) != 1 ||
+	    __clk_get_enable_count(reference) != 2) {
+		ret = -EBUSY;
+		goto recover;
+	}
+	writel(0, test->regs + REPHONE_DSI_START);
+	writel(1, test->regs + REPHONE_DSI_START);
+	test->restored_ns = ktime_get_ns();
+	test->cycle_restored = true;
+	dev_info(dev, "Native PHY cycle: retained transport restored\n");
+	return outcome;
+
+recover:
+	test->recovering = true;
+	dev_crit(dev, "Native PHY cycle failed %d; transport stopped, requesting reboot\n", ret);
+	orderly_reboot();
+	return ret;
+}
+
+static ssize_t native_phy_cycle_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	struct rephone_dsi_native *test = dev_get_drvdata(dev);
+	bool start;
+	int ret;
+
+	ret = kstrtobool(buf, &start);
+	if (ret || !start)
+		return -EINVAL;
+	mutex_lock(&test->lock);
+	ret = rephone_dsi_native_cycle(dev, test);
+	if (ret != -EALREADY)
+		test->cycle_result = ret;
+	mutex_unlock(&test->lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(native_phy_cycle);
+
+static ssize_t native_phy_cycle_state_show(struct device *dev,
+					  struct device_attribute *attr, char *buf)
+{
+	struct rephone_dsi_native *test = dev_get_drvdata(dev);
+	ssize_t length;
+
+	mutex_lock(&test->lock);
+	length = sysfs_emit(buf,
+		"attempted=%u restored=%u result=%d off_pll=%u off_ref=%u off_ns=%llu restored_ns=%llu\n",
+		test->cycle_attempted, test->cycle_restored, test->cycle_result,
+		test->off_pll_count, test->off_ref_count,
+		test->off_ns, test->restored_ns);
+	mutex_unlock(&test->lock);
+	return length;
+}
+static DEVICE_ATTR_RO(native_phy_cycle_state);
+
 static ssize_t native_phy_test_store(struct device *dev,
 				    struct device_attribute *attr,
 				    const char *buf, size_t count)
@@ -129,6 +243,8 @@ static DEVICE_ATTR_RO(native_phy_state);
 static struct attribute *rephone_dsi_native_attrs[] = {
 	&dev_attr_native_phy_test.attr,
 	&dev_attr_native_phy_state.attr,
+	&dev_attr_native_phy_cycle.attr,
+	&dev_attr_native_phy_cycle_state.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(rephone_dsi_native);
