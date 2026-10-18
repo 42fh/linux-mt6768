@@ -632,7 +632,8 @@ static s32 mtk_dsi_wait_for_irq_done(struct mtk_dsi *dsi, u32 irq_flag,
 	struct drm_device *drm = dsi->bridge.dev;
 
 	ret = wait_event_timeout(dsi->irq_wait_queue,
-				 dsi->irq_data & irq_flag, jiffies);
+				 (READ_ONCE(dsi->irq_data) & irq_flag) == irq_flag,
+				 jiffies);
 	if (ret == 0) {
 		drm_warn(drm, "Wait DSI IRQ(0x%08x) Timeout\n", irq_flag);
 
@@ -640,7 +641,7 @@ static s32 mtk_dsi_wait_for_irq_done(struct mtk_dsi *dsi, u32 irq_flag,
 		mtk_dsi_reset_engine(dsi);
 	}
 
-	return ret;
+	return ret < 0 ? ret : (ret == 0 ? -ETIME : 0);
 }
 
 static irqreturn_t mtk_dsi_irq(int irq, void *dev_id)
@@ -667,16 +668,17 @@ static irqreturn_t mtk_dsi_irq(int irq, void *dev_id)
 
 static s32 mtk_dsi_switch_to_cmd_mode(struct mtk_dsi *dsi, u8 irq_flag, u32 t)
 {
+	struct drm_device *drm = dsi->bridge.dev;
+	int ret;
+
 	mtk_dsi_irq_data_clear(dsi, irq_flag);
 	mtk_dsi_set_cmd_mode(dsi);
-	struct drm_device *drm = dsi->bridge.dev;
 
-	if (!mtk_dsi_wait_for_irq_done(dsi, irq_flag, t)) {
+	ret = mtk_dsi_wait_for_irq_done(dsi, irq_flag, t);
+	if (ret)
 		drm_err(drm, "failed to switch cmd mode\n");
-		return -ETIME;
-	} else {
-		return 0;
-	}
+
+	return ret;
 }
 
 static void mtk_dsi_lane_ready(struct mtk_dsi *dsi)
@@ -1160,10 +1162,7 @@ static ssize_t mtk_dsi_host_send_cmd(struct mtk_dsi *dsi,
 	mtk_dsi_cmdq(dsi, msg);
 	mtk_dsi_start(dsi);
 
-	if (!mtk_dsi_wait_for_irq_done(dsi, flag, 2000))
-		return -ETIME;
-	else
-		return 0;
+	return mtk_dsi_wait_for_irq_done(dsi, flag, 2000);
 }
 
 static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
