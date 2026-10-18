@@ -143,6 +143,13 @@ static const unsigned int mt8173_mtk_ddp_ext[] = {
 	DDP_COMPONENT_DPI0,
 };
 
+static const unsigned int mt6768_mtk_ddp_main[] = {
+	DDP_COMPONENT_OVL0,
+	DDP_COMPONENT_OVL_2L0,
+	DDP_COMPONENT_RDMA0,
+	DDP_COMPONENT_DSI0,
+};
+
 static const unsigned int mt8183_mtk_ddp_main[] = {
 	DDP_COMPONENT_OVL0,
 	DDP_COMPONENT_OVL_2L0,
@@ -262,8 +269,8 @@ static const struct mtk_mmsys_driver_data mt2712_mmsys_driver_data = {
 };
 
 static const struct mtk_mmsys_driver_data mt6768_mmsys_driver_data = {
-	.main_path = mt8183_mtk_ddp_main,
-	.main_len = ARRAY_SIZE(mt8183_mtk_ddp_main),
+	.main_path = mt6768_mtk_ddp_main,
+	.main_len = ARRAY_SIZE(mt6768_mtk_ddp_main),
 	.mmsys_dev_num = 1,
 };
 
