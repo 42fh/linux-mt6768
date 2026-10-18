@@ -888,8 +888,10 @@ static void mtk_dsi_bridge_atomic_pre_enable(struct drm_bridge *bridge,
 	int ret;
 
 	ret = mtk_dsi_poweron(dsi);
-	if (ret < 0)
+	if (ret < 0) {
 		drm_err(drm, "failed to power on dsi\n");
+		return;
+	}
 
 	mtk_dsi_lane_ready(dsi);
 	if (!(dsi->mode_flags & MIPI_DSI_MODE_LPM))
@@ -1214,6 +1216,10 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 		return ret;
 
 	mutex_lock(&dsi->transfer_lock);
+	if (dsi->refcount <= 0) {
+		mutex_unlock(&dsi->transfer_lock);
+		return -EHOSTDOWN;
+	}
 	dsi_mode = readl(dsi->regs + DSI_MODE_CTRL);
 	if (dsi_mode & MODE) {
 		mtk_dsi_stop(dsi);
