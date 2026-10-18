@@ -6,16 +6,17 @@
 
 struct gpio_desc;
 struct mipi_dsi_device;
-struct regulator_bulk_data;
+struct regulator;
 
 struct rephone_td4321 {
 	struct mipi_dsi_device *dsi;
 	struct gpio_desc *reset;
-	struct regulator_bulk_data *supplies;
-	unsigned int num_supplies;
+	struct regulator *vsp;
+	struct regulator *vsn;
 	/* Cleanup may fail independently of the command error returned to DRM. */
 	int cleanup_error;
-	bool supplies_enabled;
+	bool vsp_enabled;
+	bool vsn_enabled;
 	bool prepared;
 };
 

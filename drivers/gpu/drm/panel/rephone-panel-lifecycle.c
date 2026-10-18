@@ -7,6 +7,27 @@
 #include "rephone-panel-commands.h"
 #include "rephone-panel-lifecycle.h"
 
+/* Match the vendor TPS65132 path: VSP, 1 ms, VSN; reverse on release. */
+static int rephone_td4321_disable_bias(struct rephone_td4321 *ctx)
+{
+	int ret;
+
+	if (ctx->vsn_enabled) {
+		ret = regulator_disable(ctx->vsn);
+		if (ret)
+			return ret;
+		ctx->vsn_enabled = false;
+		msleep(1);
+	}
+	if (ctx->vsp_enabled) {
+		ret = regulator_disable(ctx->vsp);
+		if (ret)
+			return ret;
+		ctx->vsp_enabled = false;
+	}
+	return 0;
+}
+
 /* The reset descriptor must use GPIO_ACTIVE_LOW: logical 1 asserts reset. */
 int rephone_td4321_prepare(struct rephone_td4321 *ctx)
 {
@@ -14,13 +35,19 @@ int rephone_td4321_prepare(struct rephone_td4321 *ctx)
 
 	if (ctx->prepared)
 		return 0;
-	if (ctx->supplies_enabled)
+	if (ctx->vsp_enabled || ctx->vsn_enabled)
 		return -EBUSY;
 
-	ret = regulator_bulk_enable(ctx->num_supplies, ctx->supplies);
+	ctx->cleanup_error = 0;
+	ret = regulator_enable(ctx->vsp);
 	if (ret)
 		return ret;
-	ctx->supplies_enabled = true;
+	ctx->vsp_enabled = true;
+	msleep(1);
+	ret = regulator_enable(ctx->vsn);
+	if (ret)
+		goto disable_bias;
+	ctx->vsn_enabled = true;
 	msleep(10);
 	gpiod_set_value_cansleep(ctx->reset, 0);
 	msleep(10);
@@ -32,33 +59,30 @@ int rephone_td4321_prepare(struct rephone_td4321 *ctx)
 	ret = rephone_td4321_init_commands(ctx->dsi);
 	if (ret) {
 		gpiod_set_value_cansleep(ctx->reset, 1);
-		ctx->cleanup_error = regulator_bulk_disable(ctx->num_supplies,
-						    ctx->supplies);
-		if (!ctx->cleanup_error)
-			ctx->supplies_enabled = false;
-		return ret;
+		goto disable_bias;
 	}
 	ctx->prepared = true;
 	return 0;
+
+disable_bias:
+	ctx->cleanup_error = rephone_td4321_disable_bias(ctx);
+	return ret;
 }
 
 int rephone_td4321_unprepare(struct rephone_td4321 *ctx)
 {
-	int command_ret, supply_ret;
+	int command_ret = 0;
 
-	if (!ctx->supplies_enabled)
+	if (!ctx->vsp_enabled && !ctx->vsn_enabled)
 		return 0;
 
-	/* Even a failed sleep command must not skip power cleanup. */
-	command_ret = ctx->prepared ?
-		rephone_td4321_suspend_commands(ctx->dsi) : 0;
-	supply_ret = regulator_bulk_disable(ctx->num_supplies, ctx->supplies);
-	ctx->cleanup_error = supply_ret;
+	/* Even a failed sleep command must not skip ordered power cleanup. */
+	if (ctx->prepared)
+		command_ret = rephone_td4321_suspend_commands(ctx->dsi);
+	ctx->cleanup_error = rephone_td4321_disable_bias(ctx);
 	msleep(10);
 	gpiod_set_value_cansleep(ctx->reset, 1);
 	msleep(10);
 	ctx->prepared = false;
-	if (!supply_ret)
-		ctx->supplies_enabled = false;
-	return command_ret ? command_ret : supply_ret;
+	return command_ret ? command_ret : ctx->cleanup_error;
 }
