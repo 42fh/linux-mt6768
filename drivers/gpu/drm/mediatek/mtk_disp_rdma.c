@@ -17,6 +17,7 @@
 #include "mtk_ddp_comp.h"
 #include "mtk_disp_drv.h"
 #include "mtk_drm_drv.h"
+#include "rephone-scanout-observe.h"
 
 #define DISP_REG_RDMA_INT_ENABLE		0x0000
 #define DISP_REG_RDMA_INT_STATUS		0x0004
@@ -360,6 +361,13 @@ static int mtk_disp_rdma_probe(struct platform_device *pdev)
 
 	pm_runtime_enable(dev);
 
+	ret = rephone_scanout_observe_init(dev, priv->clk, priv->regs,
+					  0, DISP_RDMA_MEM_START_ADDR);
+	if (ret) {
+		pm_runtime_disable(dev);
+		return dev_err_probe(dev, ret, "Failed to prepare scanout observer\n");
+	}
+
 	ret = component_add(dev, &mtk_disp_rdma_component_ops);
 	if (ret) {
 		pm_runtime_disable(dev);
@@ -426,6 +434,7 @@ struct platform_driver mtk_disp_rdma_driver = {
 	.remove		= mtk_disp_rdma_remove,
 	.driver		= {
 		.name	= "mediatek-disp-rdma",
+		.suppress_bind_attrs = IS_ENABLED(CONFIG_DRM_REPHONE_LARB_OBSERVE),
 		.of_match_table = mtk_disp_rdma_driver_dt_match,
 	},
 };
