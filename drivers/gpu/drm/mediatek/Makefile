@@ -31,3 +31,4 @@ obj-$(CONFIG_DRM_MEDIATEK_DP) += mtk_dp.o
 
 # Temporary inherited DSI timing capture.
 obj-y += rephone-dsi-capture.o
+obj-$(CONFIG_DRM_REPHONE_LARB_OBSERVE) += rephone-larb-observe.o

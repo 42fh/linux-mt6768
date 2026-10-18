@@ -32,6 +32,16 @@ config DRM_REPHONE_PANEL_INIT_TEST
 	  inherited display configuration and owner-coordinated observation.
 	  Does not enable native DRM modesetting, timing or display DMA takeover.
 
+config DRM_REPHONE_LARB_OBSERVE
+	bool "Rephone inherited SMI/display-route observation diagnostic"
+	depends on DRM_MEDIATEK=y && MFD_SYSCON=y
+	help
+	  Temporary default-off owning-driver observation of disabled display larb0.
+	  Requires an explicit diagnostic DT compatible and disabled Linux IOMMU.
+	  Holds display power and six clocks, then exposes root-only register reads.
+	  Does not program routes, QoS, memory ports or start native display DMA.
+	  Remove only by returning to the preserved baseline through reboot.
+
 config DRM_MEDIATEK_DP
 	tristate "DRM DPTX Support for MediaTek SoCs"
 	depends on DRM_MEDIATEK
