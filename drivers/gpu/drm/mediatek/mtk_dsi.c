@@ -8,6 +8,8 @@
 #include <linux/component.h>
 #include <linux/iopoll.h>
 #include <linux/irq.h>
+#include <linux/mutex.h>
+#include <linux/spinlock.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/phy/phy.h>
@@ -225,6 +227,9 @@ struct mtk_dsi {
 	int refcount;
 	bool enabled;
 	bool lanes_ready;
+	struct mutex transfer_lock;
+	spinlock_t irq_lock;
+	u8 rx_data[16];
 	u32 irq_data;
 	wait_queue_head_t irq_wait_queue;
 	const struct mtk_dsi_driver_data *driver_data;
@@ -614,14 +619,13 @@ static void mtk_dsi_set_interrupt_enable(struct mtk_dsi *dsi)
 	writel(inten, dsi->regs + DSI_INTEN);
 }
 
-static void mtk_dsi_irq_data_set(struct mtk_dsi *dsi, u32 irq_bit)
-{
-	dsi->irq_data |= irq_bit;
-}
-
 static void mtk_dsi_irq_data_clear(struct mtk_dsi *dsi, u32 irq_bit)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&dsi->irq_lock, flags);
 	dsi->irq_data &= ~irq_bit;
+	spin_unlock_irqrestore(&dsi->irq_lock, flags);
 }
 
 static s32 mtk_dsi_wait_for_irq_done(struct mtk_dsi *dsi, u32 irq_flag,
@@ -647,22 +651,28 @@ static s32 mtk_dsi_wait_for_irq_done(struct mtk_dsi *dsi, u32 irq_flag,
 static irqreturn_t mtk_dsi_irq(int irq, void *dev_id)
 {
 	struct mtk_dsi *dsi = dev_id;
-	u32 status, tmp;
-	u32 flag = LPRX_RD_RDY_INT_FLAG | CMD_DONE_INT_FLAG | VM_DONE_INT_FLAG;
+	unsigned long flags;
+	u32 status;
+	unsigned int i;
+	u32 mask = LPRX_RD_RDY_INT_FLAG | CMD_DONE_INT_FLAG | VM_DONE_INT_FLAG;
 
-	status = readl(dsi->regs + DSI_INTSTA) & flag;
+	status = readl(dsi->regs + DSI_INTSTA) & mask;
+	if (!status)
+		return IRQ_NONE;
 
-	if (status) {
-		do {
-			mtk_dsi_mask(dsi, DSI_RACK, RACK, RACK);
-			tmp = readl(dsi->regs + DSI_INTSTA);
-		} while (tmp & DSI_BUSY);
-
-		mtk_dsi_mask(dsi, DSI_INTSTA, status, 0);
-		mtk_dsi_irq_data_set(dsi, status);
-		wake_up(&dsi->irq_wait_queue);
+	spin_lock_irqsave(&dsi->irq_lock, flags);
+	if (status & LPRX_RD_RDY_INT_FLAG) {
+		/* Preserve the reply before releasing the bus turnaround. */
+		for (i = 0; i < sizeof(dsi->rx_data); i++)
+			dsi->rx_data[i] = readb(dsi->regs + DSI_RX_DATA0 + i);
+		mtk_dsi_mask(dsi, DSI_RACK, RACK, RACK);
 	}
+	mtk_dsi_mask(dsi, DSI_INTSTA, status, 0);
+	dsi->irq_data |= status;
+	spin_unlock_irqrestore(&dsi->irq_lock, flags);
+	wake_up(&dsi->irq_wait_queue);
 
+	/* Command completion is a separate IRQ; never spin on BUSY here. */
 	return IRQ_HANDLED;
 }
 
@@ -1170,17 +1180,19 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 {
 	struct mtk_dsi *dsi = host_to_dsi(host);
 	struct drm_device *drm = dsi->bridge.dev;
-	ssize_t recv_cnt;
+	ssize_t recv_cnt = 0;
 	u8 read_data[16];
 	void *src_addr;
 	u8 irq_flag = CMD_DONE_INT_FLAG;
 	u32 dsi_mode;
-	int ret, i;
+	unsigned long flags;
+	int ret, restore_ret;
 
 	ret = mtk_dsi_validate_msg(msg);
 	if (ret)
 		return ret;
 
+	mutex_lock(&dsi->transfer_lock);
 	dsi_mode = readl(dsi->regs + DSI_MODE_CTRL);
 	if (dsi_mode & MODE) {
 		mtk_dsi_stop(dsi);
@@ -1203,14 +1215,9 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 		goto restore_dsi_mode;
 	}
 
-	if (!msg->rx_buf) {
-		drm_err(drm, "dsi receive buffer size may be NULL\n");
-		ret = -EINVAL;
-		goto restore_dsi_mode;
-	}
-
-	for (i = 0; i < 16; i++)
-		*(read_data + i) = readb(dsi->regs + DSI_RX_DATA0 + i);
+	spin_lock_irqsave(&dsi->irq_lock, flags);
+	memcpy(read_data, dsi->rx_data, sizeof(read_data));
+	spin_unlock_irqrestore(&dsi->irq_lock, flags);
 
 	recv_cnt = mtk_dsi_recv_cnt(read_data[0], read_data);
 
@@ -1233,10 +1240,17 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 
 restore_dsi_mode:
 	if (dsi_mode & MODE) {
-		mtk_dsi_set_mode(dsi);
-		mtk_dsi_start(dsi);
+		restore_ret = mtk_dsi_wait_for_idle(dsi);
+		if (restore_ret) {
+			if (!ret)
+				ret = restore_ret;
+		} else {
+			writel(dsi_mode, dsi->regs + DSI_MODE_CTRL);
+			mtk_dsi_start(dsi);
+		}
 	}
 
+	mutex_unlock(&dsi->transfer_lock);
 	return ret < 0 ? ret : recv_cnt;
 }
 
@@ -1287,6 +1301,8 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	if (irq_num < 0)
 		return irq_num;
 
+	mutex_init(&dsi->transfer_lock);
+	spin_lock_init(&dsi->irq_lock);
 	init_waitqueue_head(&dsi->irq_wait_queue);
 
 	platform_set_drvdata(pdev, dsi);
