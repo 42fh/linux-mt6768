@@ -167,9 +167,6 @@
 	(type == MIPI_DSI_GENERIC_READ_REQUEST_2_PARAM) || \
 	(type == MIPI_DSI_DCS_READ))
 
-#define MTK_DSI_IS_LONG_RESP(type) \
-	(((type) == MIPI_DSI_RX_GENERIC_LONG_READ_RESPONSE) || \
-	((type) == MIPI_DSI_RX_DCS_LONG_READ_RESPONSE))
 
 struct mtk_phy_timing {
 	u32 lpx;
@@ -1084,27 +1081,47 @@ static int mtk_dsi_wait_for_idle(struct mtk_dsi *dsi)
 	return ret;
 }
 
-static u32 mtk_dsi_recv_cnt(u8 type, u8 *read_data)
+static ssize_t mtk_dsi_read_response(const struct mipi_dsi_msg *msg,
+				     const u8 *read_data)
 {
-	switch (type) {
+	size_t count, offset;
+	bool dcs;
+
+	switch (read_data[0]) {
 	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_1BYTE:
 	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE:
-		return 1;
+		count = 1;
+		offset = 1;
+		break;
 	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_2BYTE:
 	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_2BYTE:
-		return 2;
+		count = 2;
+		offset = 1;
+		break;
 	case MIPI_DSI_RX_GENERIC_LONG_READ_RESPONSE:
 	case MIPI_DSI_RX_DCS_LONG_READ_RESPONSE:
-		return read_data[1] + read_data[2] * 16;
-	case MIPI_DSI_RX_ACKNOWLEDGE_AND_ERROR_REPORT:
-		DRM_INFO("type is 0x02, try again\n");
+		count = read_data[1] | (read_data[2] << 8);
+		offset = 4;
+		/* Preserve the controller's existing ten-byte receive limit. */
+		if (count > 10)
+			count = 10;
 		break;
 	default:
-		DRM_INFO("type(0x%x) not recognized\n", type);
-		break;
+		/* ACK/error and unknown replies are not successful empty reads. */
+		return -EPROTO;
 	}
 
-	return 0;
+	dcs = read_data[0] == MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE ||
+	      read_data[0] == MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_2BYTE ||
+	      read_data[0] == MIPI_DSI_RX_DCS_LONG_READ_RESPONSE;
+	if (dcs != (msg->type == MIPI_DSI_DCS_READ))
+		return -EPROTO;
+
+	if (count > msg->rx_len)
+		count = msg->rx_len;
+	memcpy(msg->rx_buf, read_data + offset, count);
+
+	return count;
 }
 
 static int mtk_dsi_validate_msg(const struct mipi_dsi_msg *msg)
@@ -1182,7 +1199,6 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	struct drm_device *drm = dsi->bridge.dev;
 	ssize_t recv_cnt = 0;
 	u8 read_data[16];
-	void *src_addr;
 	u8 irq_flag = CMD_DONE_INT_FLAG;
 	u32 dsi_mode;
 	unsigned long flags;
@@ -1219,21 +1235,11 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	memcpy(read_data, dsi->rx_data, sizeof(read_data));
 	spin_unlock_irqrestore(&dsi->irq_lock, flags);
 
-	recv_cnt = mtk_dsi_recv_cnt(read_data[0], read_data);
-
-	if (MTK_DSI_IS_LONG_RESP(read_data[0]))
-		src_addr = &read_data[4];
-	else
-		src_addr = &read_data[1];
-
-	if (recv_cnt > 10)
-		recv_cnt = 10;
-
-	if (recv_cnt > msg->rx_len)
-		recv_cnt = msg->rx_len;
-
-	if (recv_cnt)
-		memcpy(msg->rx_buf, src_addr, recv_cnt);
+	recv_cnt = mtk_dsi_read_response(msg, read_data);
+	if (recv_cnt < 0) {
+		ret = recv_cnt;
+		goto restore_dsi_mode;
+	}
 
 	drm_info(drm, "dsi get %zd byte data for packet type(0x%x)\n",
 		 recv_cnt, msg->type);
