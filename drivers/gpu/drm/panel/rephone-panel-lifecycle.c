@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/delay.h>
 #include <linux/errno.h>
+#include <linux/module.h>
 #include <linux/gpio/consumer.h>
 #include <linux/regulator/consumer.h>
 
@@ -69,6 +70,8 @@ disable_bias:
 	return ret;
 }
 
+EXPORT_SYMBOL_GPL(rephone_td4321_prepare);
+
 int rephone_td4321_unprepare(struct rephone_td4321 *ctx)
 {
 	int command_ret = 0;
@@ -86,3 +89,8 @@ int rephone_td4321_unprepare(struct rephone_td4321 *ctx)
 	ctx->prepared = false;
 	return command_ret ? command_ret : ctx->cleanup_error;
 }
+
+EXPORT_SYMBOL_GPL(rephone_td4321_unprepare);
+
+MODULE_DESCRIPTION("Rephone TD4321 command and ordered bias lifecycle support");
+MODULE_LICENSE("GPL");

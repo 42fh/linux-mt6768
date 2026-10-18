@@ -150,4 +150,6 @@ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
 obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
 
 obj-$(CONFIG_DRM_PANEL_REPHONE_TD4321) += panel-rephone-td4321.o
-panel-rephone-td4321-y := panel-rephone-td4321-core.o rephone-panel-commands.o rephone-panel-lifecycle.o
+panel-rephone-td4321-y := panel-rephone-td4321-core.o
+obj-$(CONFIG_DRM_PANEL_REPHONE_TD4321_SUPPORT) += rephone-td4321-support.o
+rephone-td4321-support-y := rephone-panel-commands.o rephone-panel-lifecycle.o

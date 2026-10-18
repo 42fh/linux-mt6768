@@ -71,9 +71,14 @@ config DRM_PANEL_AUO_A030JTN01
 	  Say Y here to enable support for the AUO A030JTN01 320x480 3.0" panel
 	  as found in the YLM RS-97 handheld gaming console.
 
+config DRM_PANEL_REPHONE_TD4321_SUPPORT
+	tristate
+	depends on DRM_MIPI_DSI
+
 config DRM_PANEL_REPHONE_TD4321
 	tristate "Rephone AUO TD4321 panel (experimental)"
 	depends on OF && DRM_MIPI_DSI && BACKLIGHT_CLASS_DEVICE
+	select DRM_PANEL_REPHONE_TD4321_SUPPORT
 	select VIDEOMODE_HELPERS
 	help
 	  Support the Rephone AUO TD4321 display assembly using its vendor
