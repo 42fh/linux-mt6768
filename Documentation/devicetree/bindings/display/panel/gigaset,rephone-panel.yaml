@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/gigaset,rephone-panel.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Gigaset Rephone AUO TD4321 display assembly
+
+maintainers:
+  - 42fh <telefax-coeval-2m@icloud.com>
+
+description: |
+  Local bring-up description of the 1080x2340 four-lane RGB888 sync-pulse
+  display assembly identified by Rephone boot firmware as TD4321 AUO.
+  Timing is explicit because native timing policy remains under validation.
+  Logic power must remain available independently of the two bias supplies;
+  complete logic-rail sequencing is not described by this draft binding.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    const: gigaset,rephone-panel
+
+  reg:
+    const: 0
+
+  vsp-supply:
+    description: Positive panel bias supply
+
+  vsn-supply:
+    description: Negative panel bias supply
+
+  reset-gpios:
+    maxItems: 1
+    description: Active-low panel reset
+
+  width-mm:
+    const: 67
+
+  height-mm:
+    const: 145
+
+  backlight: true
+  port: true
+  panel-timing: true
+
+required:
+  - compatible
+  - reg
+  - vsp-supply
+  - vsn-supply
+  - reset-gpios
+  - width-mm
+  - height-mm
+  - backlight
+  - port
+  - panel-timing
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "gigaset,rephone-panel";
+            reg = <0>;
+            vsp-supply = <&display_bias_pos>;
+            vsn-supply = <&display_bias_neg>;
+            reset-gpios = <&pio 45 GPIO_ACTIVE_LOW>;
+            width-mm = <67>;
+            height-mm = <145>;
+            backlight = <&backlight>;
+
+            /* Schema fixture only; this is not a verified native mode. */
+            panel-timing {
+                clock-frequency = <161095000>;
+                hactive = <1080>;
+                hfront-porch = <17>;
+                hsync-len = <8>;
+                hback-porch = <10>;
+                vactive = <2340>;
+                vfront-porch = <4>;
+                vsync-len = <4>;
+                vback-porch = <60>;
+            };
+
+            port {
+                endpoint {
+                    remote-endpoint = <&dsi_out>;
+                };
+            };
+        };
+    };
+...
