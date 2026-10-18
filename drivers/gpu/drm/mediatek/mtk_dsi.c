@@ -621,6 +621,8 @@ static void mtk_dsi_irq_data_clear(struct mtk_dsi *dsi, u32 irq_bit)
 	unsigned long flags;
 
 	spin_lock_irqsave(&dsi->irq_lock, flags);
+	/* Discard latched completion alongside its software copy. */
+	mtk_dsi_mask(dsi, DSI_INTSTA, irq_bit, 0);
 	dsi->irq_data &= ~irq_bit;
 	spin_unlock_irqrestore(&dsi->irq_lock, flags);
 }
@@ -653,11 +655,14 @@ static irqreturn_t mtk_dsi_irq(int irq, void *dev_id)
 	unsigned int i;
 	u32 mask = LPRX_RD_RDY_INT_FLAG | CMD_DONE_INT_FLAG | VM_DONE_INT_FLAG;
 
-	status = readl(dsi->regs + DSI_INTSTA) & mask;
-	if (!status)
-		return IRQ_NONE;
-
+	/* Serialize the status snapshot with completion clearing. */
 	spin_lock_irqsave(&dsi->irq_lock, flags);
+	status = readl(dsi->regs + DSI_INTSTA) & mask;
+	if (!status) {
+		spin_unlock_irqrestore(&dsi->irq_lock, flags);
+		return IRQ_NONE;
+	}
+
 	if (status & LPRX_RD_RDY_INT_FLAG) {
 		/* Preserve the reply before releasing the bus turnaround. */
 		for (i = 0; i < sizeof(dsi->rx_data); i++)
