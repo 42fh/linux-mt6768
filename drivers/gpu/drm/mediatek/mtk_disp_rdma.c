@@ -80,6 +80,7 @@ struct mtk_disp_rdma_data {
  * @data: local driver data
  */
 struct mtk_disp_rdma {
+	struct rephone_scanout_observe *rephone_observer;
 	struct clk			*clk;
 	void __iomem			*regs;
 	struct cmdq_client_reg		cmdq_reg;
@@ -88,6 +89,16 @@ struct mtk_disp_rdma {
 	void				*vblank_cb_data;
 	u32				fifo_size;
 };
+
+#ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+int mtk_rdma_rephone_operation(struct device *dev, enum rephone_scanout_operation op,
+			      struct rephone_scanout_context *context)
+{
+	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
+
+	return rephone_scanout_operation(dev, rdma->rephone_observer, op, context);
+}
+#endif
 
 static irqreturn_t mtk_disp_rdma_irq_handler(int irq, void *dev_id)
 {
@@ -362,7 +373,7 @@ static int mtk_disp_rdma_probe(struct platform_device *pdev)
 	pm_runtime_enable(dev);
 
 	ret = rephone_scanout_observe_init(dev, priv->clk, priv->regs,
-					  0, DISP_RDMA_MEM_START_ADDR);
+					  0, DISP_RDMA_MEM_START_ADDR, &priv->rephone_observer);
 	if (ret) {
 		pm_runtime_disable(dev);
 		return dev_err_probe(dev, ret, "Failed to prepare scanout observer\n");

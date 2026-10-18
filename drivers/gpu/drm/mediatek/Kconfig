@@ -42,6 +42,15 @@ config DRM_REPHONE_LARB_OBSERVE
 	  Does not program routes, QoS, memory ports or start native display DMA.
 	  Remove only by returning to the preserved baseline through reboot.
 
+config DRM_REPHONE_SCANOUT_CYCLE
+	bool "Rephone inherited scanout stop/restore diagnostic"
+	depends on DRM_REPHONE_LARB_OBSERVE=y
+	help
+	  Private default-off diagnostic. Requires a separate DT opt-in and explicit
+	  owner-coordinated trigger. Stops and restores the measured inherited
+	  pipeline through its owners, with bounded polls and recovery on failure.
+	  Does not change routes, IOMMU translation, framebuffer addresses or PHY.
+
 config DRM_MEDIATEK_DP
 	tristate "DRM DPTX Support for MediaTek SoCs"
 	depends on DRM_MEDIATEK

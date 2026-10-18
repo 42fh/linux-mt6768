@@ -159,6 +159,7 @@ struct mtk_disp_ovl_data {
  * @data: platform data
  */
 struct mtk_disp_ovl {
+	struct rephone_scanout_observe *rephone_observer;
 	struct drm_crtc			*crtc;
 	struct clk			*clk;
 	void __iomem			*regs;
@@ -167,6 +168,16 @@ struct mtk_disp_ovl {
 	void				(*vblank_cb)(void *data);
 	void				*vblank_cb_data;
 };
+
+#ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+int mtk_ovl_rephone_operation(struct device *dev, enum rephone_scanout_operation op,
+			     struct rephone_scanout_context *context)
+{
+	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+
+	return rephone_scanout_operation(dev, ovl->rephone_observer, op, context);
+}
+#endif
 
 static irqreturn_t mtk_disp_ovl_irq_handler(int irq, void *dev_id)
 {
@@ -650,7 +661,8 @@ static int mtk_disp_ovl_probe(struct platform_device *pdev)
 	pm_runtime_enable(dev);
 
 	ret = rephone_scanout_observe_init(dev, priv->clk, priv->regs,
-					  priv->data->layer_nr, priv->data->addr);
+					  priv->data->layer_nr, priv->data->addr,
+					  &priv->rephone_observer);
 	if (ret) {
 		pm_runtime_disable(dev);
 		return dev_err_probe(dev, ret, "Failed to prepare scanout observer\n");

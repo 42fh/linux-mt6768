@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef __REPHONE_SCANOUT_CYCLE_H
+#define __REPHONE_SCANOUT_CYCLE_H
+
+/* Private, builtin diagnostic interface; no generic display ABI. */
+enum rephone_scanout_operation {
+	REPHONE_SCANOUT_CAPTURE,
+	REPHONE_SCANOUT_STOP_MEMORY,
+	REPHONE_SCANOUT_STOP_ENGINE,
+	REPHONE_SCANOUT_RESTORE_ENGINE,
+	REPHONE_SCANOUT_RESTORE_MEMORY,
+	REPHONE_SCANOUT_VERIFY,
+};
+
+struct rephone_scanout_context {
+	u32 enable, source, ext, datapath, roi, size1;
+	u32 addr[4], pitch[4], rdma_enable[4];
+	u32 sta, flow, debug[4], counters[4];
+	unsigned int layers;
+	bool captured;
+	bool memory_changed, engine_changed;
+};
+
+struct rephone_scanout_cycle_test {
+	bool attempted, restored, drained;
+	int result, stage;
+	u32 larb_before, larb_stopped, larb_after;
+	u64 stopped_ns, restored_ns;
+	struct rephone_scanout_context before[3], stopped[3], after[3];
+};
+
+int mtk_ovl_rephone_operation(struct device *dev, enum rephone_scanout_operation op,
+			     struct rephone_scanout_context *context);
+int mtk_rdma_rephone_operation(struct device *dev, enum rephone_scanout_operation op,
+			      struct rephone_scanout_context *context);
+int rephone_larb_cycle_status(struct device *dev, u32 *status);
+
+#endif

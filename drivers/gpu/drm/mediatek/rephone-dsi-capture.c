@@ -12,8 +12,10 @@
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include "rephone-scanout-cycle.h"
 
 #ifdef CONFIG_DRM_REPHONE_PANEL_INIT_TEST
 #include <linux/gpio/consumer.h>
@@ -55,6 +57,9 @@ static const u32 rephone_dsi_offsets[] = {
 #define REPHONE_DSI_BUSY BIT(31)
 
 struct rephone_dsi_native {
+#ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+	struct rephone_scanout_cycle_test scanout;
+#endif
 	struct rephone_dsi_panel_init *panel;
 	void __iomem *regs;
 	struct clk *hs;
@@ -81,6 +86,10 @@ struct rephone_dsi_native {
 	u64 command_stopped_ns;
 	u64 command_restored_ns;
 };
+
+#ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+#include "rephone-scanout-cycle-test.h"
+#endif
 
 static int rephone_dsi_native_run(struct device *dev, struct rephone_dsi_native *test)
 {
@@ -791,6 +800,10 @@ static DEVICE_ATTR_RO(panel_init_state);
 #endif
 
 static struct attribute *rephone_dsi_native_attrs[] = {
+#ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+	&dev_attr_scanout_cycle_test.attr,
+	&dev_attr_scanout_cycle_state.attr,
+#endif
 	&dev_attr_native_phy_test.attr,
 	&dev_attr_native_phy_state.attr,
 	&dev_attr_native_phy_cycle.attr,

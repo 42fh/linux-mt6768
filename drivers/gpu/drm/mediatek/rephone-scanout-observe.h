@@ -5,10 +5,12 @@
 
 #include <linux/clk.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/ktime.h>
 #include <linux/of_address.h>
 #include <linux/pm_runtime.h>
 #include <linux/slab.h>
+#include "rephone-scanout-cycle.h"
 
 struct rephone_scanout_observe {
 	struct device_attribute attribute;
@@ -25,7 +27,7 @@ static ssize_t rephone_scanout_state_show(struct device *dev,
 {
 	struct rephone_scanout_observe *s =
 		container_of(attr, struct rephone_scanout_observe, attribute);
-	static const u32 ovl_offsets[] = { 0xc, 0x20, 0x24, 0x2c, 0x230, 0x234, 0x240, 0x324 };
+	static const u32 ovl_offsets[] = { 0, 0xc, 0x20, 0x24, 0x2c, 0x230, 0x234, 0x240, 0x324 };
 	static const u32 rdma_offsets[] = {
 		0x10, 0x14, 0x18, 0x24, 0x2c, 0x40, 0xf00, 0xf0, 0xf4, 0xf8, 0xfc,
 	};
@@ -73,9 +75,118 @@ static void rephone_scanout_put_runtime(void *data)
 	pm_runtime_put_sync(data);
 }
 
+static inline int rephone_scanout_operation(struct device *dev,
+		struct rephone_scanout_observe *s, enum rephone_scanout_operation op,
+		struct rephone_scanout_context *c)
+{
+	u32 value, debug;
+	unsigned int i;
+	int ret;
+
+	if (!s || !s->ready || !pm_runtime_active(dev))
+		return -EHOSTDOWN;
+	if (s->layers != 0 && s->layers != 2 && s->layers != 4)
+		return -EINVAL;
+	if (op == REPHONE_SCANOUT_CAPTURE) {
+		memset(c, 0, sizeof(*c));
+		c->layers = s->layers;
+		c->enable = readl(s->regs + (s->layers ? 0xc : 0x10));
+		if (s->layers) {
+			c->source = readl(s->regs + 0x2c);
+			c->ext = readl(s->regs + 0x324);
+			c->datapath = readl(s->regs + 0x24);
+			c->roi = readl(s->regs + 0x20);
+			c->sta = readl(s->regs);
+			c->flow = readl(s->regs + 0x240);
+			for (i = 0; i < s->layers; i++) {
+				c->addr[i] = readl(s->regs + 0xf40 + 0x20 * i);
+				c->pitch[i] = readl(s->regs + 0x44 + 0x20 * i);
+				/* Upper FIFO_USED_SZ bits are status, never replayed. */
+				c->rdma_enable[i] = readl(s->regs + 0xc0 + 0x20 * i) & 1;
+				c->debug[i] = readl(s->regs + 0x24c + 4 * i);
+			}
+		} else {
+			c->roi = readl(s->regs + 0x14);
+			c->size1 = readl(s->regs + 0x18);
+			c->addr[0] = readl(s->regs + 0xf00);
+			c->pitch[0] = readl(s->regs + 0x2c);
+			for (i = 0; i < 4; i++)
+				c->counters[i] = readl(s->regs + 0xf0 + 4 * i);
+		}
+		c->captured = true;
+		return 0;
+	}
+	if (!c->captured || c->layers != s->layers)
+		return -EINVAL;
+	if (op == REPHONE_SCANOUT_STOP_MEMORY || op == REPHONE_SCANOUT_RESTORE_MEMORY) {
+		if (s->layers != 4 || c->source != 1 || c->ext || !c->rdma_enable[0])
+			return -EINVAL;
+		/* This diagnostic only supports the measured bit0-only configuration. */
+		value = readl(s->regs + 0xc0);
+		if (value & ~(GENMASK(27, 16) | BIT(0)))
+			return -EAGAIN;
+		if (op == REPHONE_SCANOUT_RESTORE_MEMORY) {
+			writel(1, s->regs + 0xc0);
+			writel(c->source, s->regs + 0x2c);
+			return 0;
+		}
+		c->memory_changed = true;
+		writel(0, s->regs + 0x2c);
+		writel(0, s->regs + 0xc0);
+		if (readl(s->regs + 0x2c) || (readl(s->regs + 0xc0) & 1))
+			return -EIO;
+		/* Both an owning-layer idle flag and no SMI busy/request are required. */
+		ret = readl_poll_timeout(s->regs, value, value & BIT(1), 100, 100000);
+		if (ret)
+			return ret;
+		return readl_poll_timeout(s->regs + 0x24c, debug,
+				 !(debug & (BIT(30) | BIT(31))), 100, 100000);
+	}
+	if (op == REPHONE_SCANOUT_STOP_ENGINE || op == REPHONE_SCANOUT_RESTORE_ENGINE) {
+		/* Require the original engine configuration, without replaying RO state. */
+		if ((s->layers && c->enable != 1) ||
+		    (!s->layers && (c->enable & ~GENMASK(12, 8)) != 1))
+			return -EINVAL;
+		if (op == REPHONE_SCANOUT_STOP_ENGINE)
+			c->engine_changed = true;
+		writel(op == REPHONE_SCANOUT_RESTORE_ENGINE ? 1 : 0,
+		       s->regs + (s->layers ? 0xc : 0x10));
+		if (op == REPHONE_SCANOUT_RESTORE_ENGINE)
+			return 0;
+		if (readl(s->regs + (s->layers ? 0xc : 0x10)) & 1)
+			return -EIO;
+		if (s->layers)
+			return readl_poll_timeout(s->regs + 0x240, value,
+				(value & 0x3ff) == 1 || (value & 0x3ff) == 2, 100, 100000);
+		return readl_poll_timeout(s->regs + 0x10, value,
+				 !(value & BIT(12)), 100, 100000);
+	}
+	if (op != REPHONE_SCANOUT_VERIFY)
+		return -EINVAL;
+	value = readl(s->regs + (s->layers ? 0xc : 0x10));
+	if (s->layers) {
+		if (value != c->enable || readl(s->regs + 0x2c) != c->source ||
+		    readl(s->regs + 0x324) != c->ext ||
+		    readl(s->regs + 0x24) != c->datapath || readl(s->regs + 0x20) != c->roi)
+			return -EIO;
+		for (i = 0; i < s->layers; i++)
+			if (readl(s->regs + 0xf40 + 0x20 * i) != c->addr[i] ||
+			    readl(s->regs + 0x44 + 0x20 * i) != c->pitch[i] ||
+			    (readl(s->regs + 0xc0 + 0x20 * i) & 1) != c->rdma_enable[i])
+				return -EIO;
+	} else if ((value & ~GENMASK(12, 8)) != (c->enable & ~GENMASK(12, 8)) ||
+		   readl(s->regs + 0xf00) != c->addr[0] ||
+		   readl(s->regs + 0x2c) != c->pitch[0] ||
+		   readl(s->regs + 0x14) != c->roi || readl(s->regs + 0x18) != c->size1) {
+		return -EIO;
+	}
+	return 0;
+}
+
 static int rephone_scanout_observe_init(struct device *dev, struct clk *clk,
 				       void __iomem *regs, unsigned int layers,
-				       unsigned int addr)
+				       unsigned int addr,
+				       struct rephone_scanout_observe **out)
 {
 	struct rephone_scanout_observe *s;
 	struct device_node *node;
@@ -139,6 +250,7 @@ static int rephone_scanout_observe_init(struct device *dev, struct clk *clk,
 	ret = devm_device_add_group(dev, &s->group);
 	if (ret)
 		return ret;
+	*out = s;
 	dev_info(dev, "Scanout observer ready; power/clock retained, no snapshot requested\n");
 	return 0;
 }

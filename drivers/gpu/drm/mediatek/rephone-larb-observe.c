@@ -11,12 +11,30 @@
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
+#include "rephone-scanout-cycle.h"
 
 struct rephone_larb_observe {
 	void __iomem *regs;
 	struct regmap *mmsys;
 	struct clk_bulk_data clocks[6];
 };
+
+#ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+int rephone_larb_cycle_status(struct device *dev, u32 *status)
+{
+	struct rephone_larb_observe *s = dev_get_drvdata(dev);
+	unsigned int i;
+
+	if (!s || !pm_runtime_active(dev))
+		return -EHOSTDOWN;
+	/* Refuse changed display translation; no port configuration writes. */
+	for (i = 0; i < 3; i++)
+		if (readl(s->regs + 0x380 + 4 * i) & 1)
+			return -EAGAIN;
+	*status = readl(s->regs);
+	return 0;
+}
+#endif
 
 static const u32 rephone_route_offsets[] = {
 	0xf30, 0xf3c, 0xf40, 0xf48, 0xf4c, 0xf50,
