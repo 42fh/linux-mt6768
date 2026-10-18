@@ -1093,9 +1093,22 @@ static u32 mtk_dsi_recv_cnt(u8 type, u8 *read_data)
 	return 0;
 }
 
+static int mtk_dsi_validate_msg(const struct mipi_dsi_msg *msg)
+{
+	/* One header word plus payload must fit the six-bit queue size. */
+	if (msg->tx_len > (CMDQ_SIZE - 1) * sizeof(u32))
+		return -EMSGSIZE;
+	if (msg->tx_len && !msg->tx_buf)
+		return -EINVAL;
+	if (MTK_DSI_HOST_IS_READ(msg->type) && (!msg->rx_buf || !msg->rx_len))
+		return -EINVAL;
+
+	return 0;
+}
+
 static void mtk_dsi_cmdq(struct mtk_dsi *dsi, const struct mipi_dsi_msg *msg)
 {
-	const char *tx_buf = msg->tx_buf;
+	const u8 *tx_buf = msg->tx_buf;
 	u8 config, cmdq_size, cmdq_off, type = msg->type;
 	u32 reg_val, cmdq_mask, i;
 	u32 reg_cmdq_off = dsi->driver_data->reg_cmdq_off;
@@ -1123,7 +1136,7 @@ static void mtk_dsi_cmdq(struct mtk_dsi *dsi, const struct mipi_dsi_msg *msg)
 	for (i = 0; i < msg->tx_len; i++)
 		mtk_dsi_mask(dsi, (reg_cmdq_off + cmdq_off + i) & (~0x3U),
 			     (0xffUL << (((i + cmdq_off) & 3U) * 8U)),
-			     tx_buf[i] << (((i + cmdq_off) & 3U) * 8U));
+			     (u32)tx_buf[i] << (((i + cmdq_off) & 3U) * 8U));
 
 	mtk_dsi_mask(dsi, reg_cmdq_off, cmdq_mask, reg_val);
 	mtk_dsi_mask(dsi, DSI_CMDQ_SIZE, CMDQ_SIZE, cmdq_size);
@@ -1158,6 +1171,10 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	u8 irq_flag = CMD_DONE_INT_FLAG;
 	u32 dsi_mode;
 	int ret, i;
+
+	ret = mtk_dsi_validate_msg(msg);
+	if (ret)
+		return ret;
 
 	dsi_mode = readl(dsi->regs + DSI_MODE_CTRL);
 	if (dsi_mode & MODE) {
@@ -1206,8 +1223,8 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	if (recv_cnt)
 		memcpy(msg->rx_buf, src_addr, recv_cnt);
 
-	drm_info(drm, "dsi get %zd byte data from the panel address(0x%x)\n",
-		 recv_cnt, *((u8 *)(msg->tx_buf)));
+	drm_info(drm, "dsi get %zd byte data for packet type(0x%x)\n",
+		 recv_cnt, msg->type);
 
 restore_dsi_mode:
 	if (dsi_mode & MODE) {
