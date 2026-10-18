@@ -1054,7 +1054,7 @@ static int mtk_dsi_host_detach(struct mipi_dsi_host *host,
 	return 0;
 }
 
-static void mtk_dsi_wait_for_idle(struct mtk_dsi *dsi)
+static int mtk_dsi_wait_for_idle(struct mtk_dsi *dsi)
 {
 	int ret;
 	u32 val;
@@ -1068,6 +1068,8 @@ static void mtk_dsi_wait_for_idle(struct mtk_dsi *dsi)
 		mtk_dsi_enable(dsi);
 		mtk_dsi_reset_engine(dsi);
 	}
+
+	return ret;
 }
 
 static u32 mtk_dsi_recv_cnt(u8 type, u8 *read_data)
@@ -1149,7 +1151,11 @@ static void mtk_dsi_cmdq(struct mtk_dsi *dsi, const struct mipi_dsi_msg *msg)
 static ssize_t mtk_dsi_host_send_cmd(struct mtk_dsi *dsi,
 				     const struct mipi_dsi_msg *msg, u8 flag)
 {
-	mtk_dsi_wait_for_idle(dsi);
+	int ret;
+
+	ret = mtk_dsi_wait_for_idle(dsi);
+	if (ret)
+		return ret;
 	mtk_dsi_irq_data_clear(dsi, flag);
 	mtk_dsi_cmdq(dsi, msg);
 	mtk_dsi_start(dsi);
