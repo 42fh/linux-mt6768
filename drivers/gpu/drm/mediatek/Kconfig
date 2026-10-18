@@ -22,6 +22,16 @@ config DRM_MEDIATEK
 	  This driver provides kernel mode setting and
 	  buffer management to userspace.
 
+config DRM_REPHONE_PANEL_INIT_TEST
+	bool "Rephone inherited-transport panel init diagnostic"
+	depends on DRM_MEDIATEK=y && DRM_MIPI_DSI=y && DRM_PANEL=y
+	select DRM_PANEL_REPHONE_TD4321_SUPPORT
+	help
+	  Temporary default-off one-shot panel reset/initialization diagnostic.
+	  Requires an explicit test DT opt-in, retained native PHY ownership,
+	  inherited display configuration and owner-coordinated observation.
+	  Does not enable native DRM modesetting, timing or display DMA takeover.
+
 config DRM_MEDIATEK_DP
 	tristate "DRM DPTX Support for MediaTek SoCs"
 	depends on DRM_MEDIATEK

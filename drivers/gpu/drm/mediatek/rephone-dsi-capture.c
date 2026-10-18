@@ -15,6 +15,33 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 
+#ifdef CONFIG_DRM_REPHONE_PANEL_INIT_TEST
+#include <linux/gpio/consumer.h>
+#include <linux/regulator/consumer.h>
+#include <drm/drm_mipi_dsi.h>
+#include <video/mipi_display.h>
+#include "../panel/rephone-panel-lifecycle.h"
+
+struct rephone_dsi_panel_init {
+	struct rephone_dsi_native *owner;
+	struct mipi_dsi_host host;
+	struct rephone_td4321 lifecycle;
+	bool active;
+	bool attempted;
+	bool restored;
+	int result;
+	u32 packets;
+	u32 bytes;
+	u32 last_type;
+	u32 last_command;
+	u32 last_length;
+	u32 last_status;
+	u64 deadline_ns;
+	u64 stopped_ns;
+	u64 restored_ns;
+};
+#endif
+
 static const u32 rephone_dsi_offsets[] = {
 	0x000, 0x008, 0x010, 0x014, 0x018, 0x01c,
 	0x020, 0x024, 0x028, 0x02c, 0x030, 0x038,
@@ -28,6 +55,7 @@ static const u32 rephone_dsi_offsets[] = {
 #define REPHONE_DSI_BUSY BIT(31)
 
 struct rephone_dsi_native {
+	struct rephone_dsi_panel_init *panel;
 	void __iomem *regs;
 	struct clk *hs;
 	struct phy *phy;
@@ -415,6 +443,353 @@ static ssize_t panel_power_mode_state_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(panel_power_mode_state);
 
+#ifdef CONFIG_DRM_REPHONE_PANEL_INIT_TEST
+/* Temporary VC0 write-only host; it never programs clocks, timing or DMA. */
+#define REPHONE_PANEL_QUEUE_WORDS 47
+#define REPHONE_PANEL_PACKETS 51
+#define REPHONE_PANEL_BYTES 1610
+
+static ssize_t rephone_dsi_panel_transfer(struct mipi_dsi_host *host,
+					 const struct mipi_dsi_msg *msg)
+{
+	struct rephone_dsi_panel_init *panel =
+		container_of(host, struct rephone_dsi_panel_init, host);
+	struct rephone_dsi_native *test = panel->owner;
+	struct mipi_dsi_packet packet;
+	u32 queue[REPHONE_PANEL_QUEUE_WORDS] = {};
+	u32 status;
+	unsigned int i, words;
+	int ret;
+	u64 start;
+
+	if (!READ_ONCE(panel->active))
+		return -EPERM;
+	lockdep_assert_held(&test->lock);
+	if (ktime_get_ns() >= panel->deadline_ns)
+		return -ETIMEDOUT;
+	if (msg->channel || !msg->tx_buf || !msg->tx_len || msg->tx_len > 183 ||
+	    msg->rx_len || msg->flags != MIPI_DSI_MSG_USE_LPM)
+		return -EINVAL;
+	switch (msg->type) {
+	case MIPI_DSI_GENERIC_SHORT_WRITE_1_PARAM:
+	case MIPI_DSI_DCS_SHORT_WRITE:
+		if (msg->tx_len != 1)
+			return -EINVAL;
+		break;
+	case MIPI_DSI_GENERIC_SHORT_WRITE_2_PARAM:
+	case MIPI_DSI_DCS_SHORT_WRITE_PARAM:
+		if (msg->tx_len != 2)
+			return -EINVAL;
+		break;
+	case MIPI_DSI_GENERIC_LONG_WRITE:
+	case MIPI_DSI_DCS_LONG_WRITE:
+		if (msg->tx_len <= 2)
+			return -EINVAL;
+		break;
+	default:
+		return -EOPNOTSUPP;
+	}
+	if (panel->packets >= REPHONE_PANEL_PACKETS)
+		return -E2BIG;
+	ret = mipi_dsi_create_packet(&packet, msg);
+	if (ret)
+		return ret;
+	if ((readl(test->regs + REPHONE_DSI_MODE) & 3) ||
+	    readl(test->regs + REPHONE_DSI_INTEN) ||
+	    (readl(test->regs + REPHONE_DSI_LCCON) & BIT(0)))
+		return -EAGAIN;
+
+	words = 1;
+	queue[0] = (u32)packet.header[0] << 8;
+	if (packet.payload_length) {
+		words += DIV_ROUND_UP(packet.payload_length, 4);
+		if (words > ARRAY_SIZE(queue))
+			return -EMSGSIZE;
+		queue[0] |= (packet.payload_length << 16) | 2;
+		for (i = 0; i < packet.payload_length; i++)
+			queue[1 + i / 4] |= (u32)packet.payload[i] << ((i % 4) * 8);
+	} else {
+		queue[0] |= (u32)packet.header[1] << 16 |
+			    (u32)packet.header[2] << 24;
+	}
+
+	panel->last_type = msg->type;
+	panel->last_command = *(const u8 *)msg->tx_buf;
+	panel->last_length = msg->tx_len;
+	start = ktime_get_ns();
+	ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
+				 !(status & REPHONE_DSI_BUSY), 100, 100000);
+	panel->last_status = status;
+	if (ret)
+		return ret;
+	writel(status & ~(REPHONE_DSI_CMD_DONE | REPHONE_DSI_RD_READY),
+	       test->regs + REPHONE_DSI_INTSTA);
+	status = readl(test->regs + REPHONE_DSI_INTSTA);
+	panel->last_status = status;
+	if (status & (REPHONE_DSI_CMD_DONE | REPHONE_DSI_RD_READY))
+		return -EBUSY;
+	for (i = 0; i < words; i++)
+		writel(queue[i], test->regs + REPHONE_DSI_CMDQ0 + i * 4);
+	writel(words, test->regs + REPHONE_DSI_CMDQ_SIZE);
+	writel(0, test->regs + REPHONE_DSI_START);
+	writel(1, test->regs + REPHONE_DSI_START);
+	ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
+				 (status & REPHONE_DSI_CMD_DONE) &&
+				 !(status & REPHONE_DSI_BUSY), 100, 100000);
+	panel->last_status = status;
+	writel(0, test->regs + REPHONE_DSI_START);
+	if (!ret && (status & REPHONE_DSI_RD_READY))
+		ret = -EPROTO;
+	dev_info(host->dev,
+		 "Panel packet %u type=%#x command=%#x length=%u status=%#x result=%d elapsed_ns=%llu\n",
+		 panel->packets + 1, panel->last_type, panel->last_command,
+		 panel->last_length, status, ret, ktime_get_ns() - start);
+	if (ret)
+		return ret;
+	panel->packets++;
+	panel->bytes += msg->tx_len;
+	return msg->tx_len;
+}
+
+static int rephone_dsi_panel_attach(struct mipi_dsi_host *host,
+				    struct mipi_dsi_device *dsi)
+{
+	return dsi->channel == 0 && dsi->lanes == 4 &&
+	       dsi->format == MIPI_DSI_FMT_RGB888 ? 0 : -EINVAL;
+}
+
+static int rephone_dsi_panel_detach(struct mipi_dsi_host *host,
+				    struct mipi_dsi_device *dsi)
+{
+	return 0;
+}
+
+static const struct mipi_dsi_host_ops rephone_dsi_panel_ops = {
+	.attach = rephone_dsi_panel_attach,
+	.detach = rephone_dsi_panel_detach,
+	.transfer = rephone_dsi_panel_transfer,
+};
+
+static void rephone_dsi_panel_host_unregister(void *data)
+{
+	mipi_dsi_host_unregister(data);
+}
+
+static int rephone_dsi_panel_init_probe(struct device *dev,
+					struct rephone_dsi_native *test)
+{
+	const struct mipi_dsi_device_info info = { .type = "rephone-init-test" };
+	struct rephone_dsi_panel_init *panel;
+	int ret;
+
+	if (!of_property_read_bool(dev->of_node, "gigaset,panel-init-test"))
+		return 0;
+	if (!of_find_property(dev->of_node, "panel-vsp-supply", NULL) ||
+	    !of_find_property(dev->of_node, "panel-vsn-supply", NULL))
+		return -EINVAL;
+	panel = devm_kzalloc(dev, sizeof(*panel), GFP_KERNEL);
+	if (!panel)
+		return -ENOMEM;
+	panel->owner = test;
+	panel->lifecycle.vsp = devm_regulator_get(dev, "panel-vsp");
+	if (IS_ERR(panel->lifecycle.vsp))
+		return PTR_ERR(panel->lifecycle.vsp);
+	panel->lifecycle.vsn = devm_regulator_get(dev, "panel-vsn");
+	if (IS_ERR(panel->lifecycle.vsn))
+		return PTR_ERR(panel->lifecycle.vsn);
+	panel->lifecycle.reset = devm_gpiod_get(dev, "panel-reset", GPIOD_ASIS);
+	if (IS_ERR(panel->lifecycle.reset))
+		return PTR_ERR(panel->lifecycle.reset);
+	if (!gpiod_is_active_low(panel->lifecycle.reset) ||
+	    gpiod_get_direction(panel->lifecycle.reset) != 0 ||
+	    gpiod_get_value_cansleep(panel->lifecycle.reset) != 0)
+		return -EINVAL;
+	panel->host.dev = dev;
+	panel->host.ops = &rephone_dsi_panel_ops;
+	ret = mipi_dsi_host_register(&panel->host);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(dev, rephone_dsi_panel_host_unregister,
+				       &panel->host);
+	if (ret)
+		return ret;
+	panel->lifecycle.dsi = devm_mipi_dsi_device_register_full(dev, &panel->host, &info);
+	if (IS_ERR(panel->lifecycle.dsi))
+		return PTR_ERR(panel->lifecycle.dsi);
+	panel->lifecycle.dsi->lanes = 4;
+	panel->lifecycle.dsi->format = MIPI_DSI_FMT_RGB888;
+	panel->lifecycle.dsi->mode_flags = MIPI_DSI_MODE_LPM;
+	ret = devm_mipi_dsi_attach(dev, panel->lifecycle.dsi);
+	if (ret)
+		return ret;
+	test->panel = panel;
+	dev_info(dev, "Panel init diagnostic ready; reset and supplies remain unchanged\n");
+	return 0;
+}
+
+static int rephone_dsi_panel_init_run(struct device *dev,
+				      struct rephone_dsi_native *test)
+{
+	struct rephone_dsi_panel_init *panel = test->panel;
+	struct clk *reference = clk_get_parent(test->hs);
+	u32 saved_queue[REPHONE_PANEL_QUEUE_WORDS];
+	u32 inten, mode, lccon, size, status;
+	unsigned int i;
+	int ret;
+
+	if (!panel)
+		return -ENODEV;
+	if (panel->attempted)
+		return -EALREADY;
+	if (!test->powered || test->recovering || test->result ||
+	    test->cycle_attempted || test->command_attempted)
+		return -EINVAL;
+	if (!reference || __clk_get_enable_count(test->hs) != 1 ||
+	    __clk_get_enable_count(reference) != 2)
+		return -EBUSY;
+	if (regulator_get_voltage(panel->lifecycle.vsp) != 5500000 ||
+	    regulator_get_voltage(panel->lifecycle.vsn) != 5500000 ||
+	    regulator_is_enabled(panel->lifecycle.vsp) != 1 ||
+	    regulator_is_enabled(panel->lifecycle.vsn) != 1 ||
+	    gpiod_get_direction(panel->lifecycle.reset) != 0 ||
+	    gpiod_get_value_cansleep(panel->lifecycle.reset) != 0)
+		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(rephone_dsi_offsets); i++)
+		if (readl(test->regs + rephone_dsi_offsets[i]) != test->inherited[i])
+			return -EAGAIN;
+	mode = readl(test->regs + REPHONE_DSI_MODE);
+	if ((mode & 3) != 1 || test->inherited[0] != 1)
+		return -EINVAL;
+	inten = readl(test->regs + REPHONE_DSI_INTEN);
+	lccon = readl(test->regs + REPHONE_DSI_LCCON);
+	size = readl(test->regs + REPHONE_DSI_CMDQ_SIZE);
+	for (i = 0; i < ARRAY_SIZE(saved_queue); i++)
+		saved_queue[i] = readl(test->regs + REPHONE_DSI_CMDQ0 + i * 4);
+	panel->attempted = true;
+	writel(0, test->regs + REPHONE_DSI_INTEN);
+	readl(test->regs + REPHONE_DSI_INTEN);
+	writel(0, test->regs + REPHONE_DSI_START);
+	ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
+				 !(status & REPHONE_DSI_BUSY), 100, 100000);
+	if (ret)
+		goto restore;
+	panel->stopped_ns = ktime_get_ns();
+	writel(mode & ~3U, test->regs + REPHONE_DSI_MODE);
+	writel(lccon & ~BIT(0), test->regs + REPHONE_DSI_LCCON);
+	usleep_range(1000, 2000);
+	panel->deadline_ns = ktime_get_ns() + 8ULL * NSEC_PER_SEC;
+	panel->active = true;
+	ret = rephone_td4321_prepare(&panel->lifecycle);
+	panel->active = false;
+	if (ret)
+		goto recover;
+	if (ktime_get_ns() >= panel->deadline_ns) {
+		ret = -ETIMEDOUT;
+		goto recover;
+	}
+	if (panel->packets != REPHONE_PANEL_PACKETS || panel->bytes != REPHONE_PANEL_BYTES) {
+		ret = -EIO;
+		goto recover;
+	}
+	ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
+				 !(status & REPHONE_DSI_BUSY), 100, 100000);
+	if (ret)
+		goto recover;
+restore:
+	status = readl(test->regs + REPHONE_DSI_INTSTA);
+	writel(status & ~(REPHONE_DSI_RD_READY | REPHONE_DSI_CMD_DONE),
+	       test->regs + REPHONE_DSI_INTSTA);
+	for (i = 0; i < ARRAY_SIZE(saved_queue); i++)
+		writel(saved_queue[i], test->regs + REPHONE_DSI_CMDQ0 + i * 4);
+	writel(size, test->regs + REPHONE_DSI_CMDQ_SIZE);
+	writel(lccon, test->regs + REPHONE_DSI_LCCON);
+	writel(mode, test->regs + REPHONE_DSI_MODE);
+	writel(inten, test->regs + REPHONE_DSI_INTEN);
+	for (i = 1; i < ARRAY_SIZE(rephone_dsi_offsets); i++)
+		if (readl(test->regs + rephone_dsi_offsets[i]) != test->inherited[i]) {
+			ret = -EIO;
+			goto recover;
+		}
+	if (readl(test->regs + REPHONE_DSI_CMDQ_SIZE) != size) {
+		ret = -EIO;
+		goto recover;
+	}
+	for (i = 0; i < ARRAY_SIZE(saved_queue); i++)
+		if (readl(test->regs + REPHONE_DSI_CMDQ0 + i * 4) != saved_queue[i]) {
+			ret = -EIO;
+			goto recover;
+		}
+	writel(0, test->regs + REPHONE_DSI_START);
+	writel(1, test->regs + REPHONE_DSI_START);
+	if (ret) {
+		panel->restored = true;
+		panel->restored_ns = ktime_get_ns();
+		return ret; /* Stop timeout before any reset/init: original transport restored. */
+	}
+	ret = rephone_dsi_read_power_mode(dev, test);
+	test->command_result = ret;
+	if (ret)
+		goto recover;
+	panel->restored_ns = ktime_get_ns();
+	panel->restored = true;
+	dev_info(dev, "Panel reset/init passed: %u packets %u bytes, fresh power mode %#x; video restored\n",
+		 panel->packets, panel->bytes, test->command_rx[0]);
+	/* Retain references while the newly initialized panel supplies scanout. */
+	return 0;
+recover:
+	panel->active = false;
+	writel(0, test->regs + REPHONE_DSI_START);
+	writel(0, test->regs + REPHONE_DSI_INTEN);
+	dev_crit(dev, "Panel init failed %d at packet %u command %#x status %#x; recovery reboot\n",
+		 ret, panel->packets + 1, panel->last_command, panel->last_status);
+	if (!test->recovering) {
+		test->recovering = true;
+		orderly_reboot();
+	}
+	return ret;
+}
+
+static ssize_t panel_init_test_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	struct rephone_dsi_native *test = dev_get_drvdata(dev);
+	bool start;
+	int ret;
+
+	ret = kstrtobool(buf, &start);
+	if (ret || !start)
+		return -EINVAL;
+	mutex_lock(&test->lock);
+	ret = rephone_dsi_panel_init_run(dev, test);
+	if (test->panel && ret != -EALREADY)
+		test->panel->result = ret;
+	mutex_unlock(&test->lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(panel_init_test);
+
+static ssize_t panel_init_state_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	struct rephone_dsi_native *test = dev_get_drvdata(dev);
+	struct rephone_dsi_panel_init *panel = test->panel;
+	ssize_t length;
+
+	if (!panel)
+		return sysfs_emit(buf, "ready=0\n");
+	mutex_lock(&test->lock);
+	length = sysfs_emit(buf,
+		"ready=1 attempted=%u restored=%u prepared=%u result=%d packets=%u bytes=%u last_type=%#x last_command=%#x last_length=%u last_status=%#x stopped_ns=%llu restored_ns=%llu\n",
+		panel->attempted, panel->restored, panel->lifecycle.prepared, panel->result,
+		panel->packets, panel->bytes, panel->last_type, panel->last_command,
+		panel->last_length, panel->last_status, panel->stopped_ns, panel->restored_ns);
+	mutex_unlock(&test->lock);
+	return length;
+}
+static DEVICE_ATTR_RO(panel_init_state);
+#endif
+
 static struct attribute *rephone_dsi_native_attrs[] = {
 	&dev_attr_native_phy_test.attr,
 	&dev_attr_native_phy_state.attr,
@@ -422,6 +797,10 @@ static struct attribute *rephone_dsi_native_attrs[] = {
 	&dev_attr_native_phy_cycle_state.attr,
 	&dev_attr_panel_power_mode.attr,
 	&dev_attr_panel_power_mode_state.attr,
+#ifdef CONFIG_DRM_REPHONE_PANEL_INIT_TEST
+	&dev_attr_panel_init_test.attr,
+	&dev_attr_panel_init_state.attr,
+#endif
 	NULL,
 };
 ATTRIBUTE_GROUPS(rephone_dsi_native);
@@ -499,6 +878,12 @@ static int rephone_dsi_capture_probe(struct platform_device *pdev)
 	for (i = 0; i < ARRAY_SIZE(rephone_dsi_offsets); i++)
 		dev_info(dev, "Inherited DSI register %#x: %#x\n",
 			 rephone_dsi_offsets[i], first[i]);
+
+#ifdef CONFIG_DRM_REPHONE_PANEL_INIT_TEST
+	ret = rephone_dsi_panel_init_probe(dev, test);
+	if (ret)
+		dev_warn(dev, "Panel init diagnostic unavailable: %d; retaining capture clocks\n", ret);
+#endif
 
 	return 0;
 }
