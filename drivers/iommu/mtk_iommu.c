@@ -296,8 +296,6 @@ struct mtk_iommu_domain {
 
 	struct mtk_iommu_bank_data	*bank;
 	struct iommu_domain		domain;
-
-	struct mutex			mutex; /* Protect "data" in this structure */
 };
 
 static int mtk_iommu_bind(struct device *dev)
@@ -423,6 +421,11 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 	u32 tmp;
 
 	for_each_m4u(data, head) {
+		curbank = &data->bank[bank->id];
+		/* Reserved mappings can precede the first hardware attachment. */
+		if (!smp_load_acquire(&curbank->m4u_dom))
+			continue;
+
 		/*
 		 * To avoid resume the iommu device frequently when the iommu device
 		 * is not active, it doesn't always call pm_runtime_get here, then tlb
@@ -445,7 +448,6 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 				continue;
 		}
 
-		curbank = &data->bank[bank->id];
 		base = curbank->base;
 
 		spin_lock_irqsave(&curbank->tlb_lock, flags);
@@ -733,13 +735,29 @@ share_pgtable:
 
 static struct iommu_domain *mtk_iommu_domain_alloc_paging(struct device *dev)
 {
+	struct mtk_iommu_data *data = dev_iommu_priv_get(dev), *frstdata;
 	struct mtk_iommu_domain *dom;
+	unsigned int bankid;
+	int region_id, ret;
+
+	region_id = mtk_iommu_get_iova_region_id(dev, data->plat_data);
+	if (region_id < 0)
+		return ERR_PTR(region_id);
+	bankid = mtk_iommu_get_bank_id(dev, data->plat_data);
 
 	dom = kzalloc_obj(*dom);
 	if (!dom)
 		return NULL;
-	mutex_init(&dom->mutex);
 	dom->domain.pgsize_bitmap = SZ_4K | SZ_64K | SZ_1M | SZ_16M;
+	frstdata = mtk_iommu_get_frst_data(data->hw_list);
+	mutex_lock(&frstdata->mutex);
+	ret = mtk_iommu_domain_finalise(dom, frstdata, region_id);
+	mutex_unlock(&frstdata->mutex);
+	if (ret) {
+		kfree(dom);
+		return ERR_PTR(ret);
+	}
+	dom->bank = &data->bank[bankid];
 
 	return &dom->domain;
 }
@@ -768,21 +786,16 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 		return region_id;
 
 	bankid = mtk_iommu_get_bank_id(dev, data->plat_data);
-	mutex_lock(&dom->mutex);
-	if (!dom->bank) {
-		/* Data is in the frstdata in sharing pgtable case. */
-		frstdata = mtk_iommu_get_frst_data(hw_list);
-
-		mutex_lock(&frstdata->mutex);
-		ret = mtk_iommu_domain_finalise(dom, frstdata, region_id);
-		mutex_unlock(&frstdata->mutex);
-		if (ret) {
-			mutex_unlock(&dom->mutex);
-			return ret;
-		}
-		dom->bank = &data->bank[bankid];
-	}
-	mutex_unlock(&dom->mutex);
+	/* Preparation fixed the table, bank and aperture before any mapping. */
+	frstdata = mtk_iommu_get_frst_data(hw_list);
+	if (dom->pgtable != frstdata->share_pgtable ||
+	    dom->bank->id != bankid ||
+	    dom->domain.geometry.aperture_start !=
+		data->plat_data->iova_region[region_id].iova_base ||
+	    dom->domain.geometry.aperture_end !=
+		data->plat_data->iova_region[region_id].iova_base +
+		data->plat_data->iova_region[region_id].size - 1)
+		return -EINVAL;
 
 	mutex_lock(&data->mutex);
 	bank = &data->bank[bankid];
@@ -798,8 +811,10 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 			pm_runtime_put(m4udev);
 			goto err_unlock;
 		}
-		bank->m4u_dom = dom;
 		writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
+		/* Publish only after HW setup; invalidate pre-attachment mappings. */
+		smp_store_release(&bank->m4u_dom, dom);
+		mtk_iommu_tlb_flush_all(data);
 
 		pm_runtime_put(m4udev);
 	}
@@ -869,9 +884,21 @@ static size_t mtk_iommu_unmap(struct iommu_domain *domain,
 static void mtk_iommu_flush_iotlb_all(struct iommu_domain *domain)
 {
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
+	struct mtk_iommu_data *data;
+	bool check_pm_status;
 
-	if (dom->bank)
-		mtk_iommu_tlb_flush_all(dom->bank->parent_data);
+	for_each_m4u(data, dom->bank->parent_data->hw_list) {
+		/* Pair with first-attach publication after the PT-base write. */
+		if (!smp_load_acquire(&data->bank[dom->bank->id].m4u_dom))
+			continue;
+
+		check_pm_status = !MTK_IOMMU_HAS_FLAG(data->plat_data, PM_CLK_AO);
+		if (check_pm_status && pm_runtime_get_if_in_use(data->dev) <= 0)
+			continue;
+		mtk_iommu_tlb_flush_all(data);
+		if (check_pm_status)
+			pm_runtime_put(data->dev);
+	}
 }
 
 static void mtk_iommu_iotlb_sync(struct iommu_domain *domain,
