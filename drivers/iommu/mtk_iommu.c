@@ -25,6 +25,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
+#include <linux/refcount.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/soc/mediatek/infracfg.h>
@@ -254,6 +255,12 @@ struct mtk_iommu_bank_data {
 	struct mtk_iommu_domain		*m4u_dom; /* Each bank has a domain */
 };
 
+struct mtk_iommu_pgtable {
+	struct io_pgtable_cfg		cfg;
+	struct io_pgtable_ops		*iop;
+	refcount_t			refs;
+};
+
 struct mtk_iommu_data {
 	struct device			*dev;
 	struct clk			*bclk;
@@ -267,7 +274,7 @@ struct mtk_iommu_data {
 	struct device			*smicomm_dev;
 
 	struct mtk_iommu_bank_data	*bank;
-	struct mtk_iommu_domain		*share_dom;
+	struct mtk_iommu_pgtable		*share_pgtable;
 
 	struct regmap			*pericfg;
 	struct mutex			mutex; /* Protect m4u_group/m4u_dom above */
@@ -285,6 +292,7 @@ struct mtk_iommu_data {
 struct mtk_iommu_domain {
 	struct io_pgtable_cfg		cfg;
 	struct io_pgtable_ops		*iop;
+	struct mtk_iommu_pgtable		*pgtable;
 
 	struct mtk_iommu_bank_data	*bank;
 	struct iommu_domain		domain;
@@ -652,22 +660,34 @@ static int mtk_iommu_config(struct mtk_iommu_data *data, struct device *dev,
 	return ret;
 }
 
+static void mtk_iommu_pgtable_put(struct mtk_iommu_pgtable *pgtable)
+{
+	if (!pgtable || !refcount_dec_and_test(&pgtable->refs))
+		return;
+
+	free_io_pgtable_ops(pgtable->iop);
+	put_device(pgtable->cfg.iommu_dev);
+	kfree(pgtable);
+}
+
 static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 				     struct mtk_iommu_data *data,
 				     unsigned int region_id)
 {
-	struct mtk_iommu_domain	*share_dom = data->share_dom;
+	struct mtk_iommu_pgtable *pgtable = data->share_pgtable;
 	const struct mtk_iommu_iova_region *region;
 
-	/* Share pgtable when 2 MM IOMMU share the pgtable or one IOMMU use multiple iova ranges */
-	if (share_dom) {
-		dom->iop = share_dom->iop;
-		dom->cfg = share_dom->cfg;
-		dom->domain.pgsize_bitmap = share_dom->domain.pgsize_bitmap;
-		goto update_iova_region;
-	}
+	lockdep_assert_held(&data->mutex);
 
-	dom->cfg = (struct io_pgtable_cfg) {
+	/* Share pgtable when 2 MM IOMMU share the pgtable or one IOMMU use multiple iova ranges */
+	if (pgtable)
+		goto share_pgtable;
+
+	pgtable = kzalloc_obj(*pgtable);
+	if (!pgtable)
+		return -ENOMEM;
+
+	pgtable->cfg = (struct io_pgtable_cfg) {
 		.quirks = IO_PGTABLE_QUIRK_ARM_NS |
 			IO_PGTABLE_QUIRK_NO_PERMS |
 			IO_PGTABLE_QUIRK_ARM_MTK_EXT,
@@ -677,22 +697,32 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 	};
 
 	if (MTK_IOMMU_HAS_FLAG(data->plat_data, PGTABLE_PA_35_EN))
-		dom->cfg.quirks |= IO_PGTABLE_QUIRK_ARM_MTK_TTBR_EXT;
+		pgtable->cfg.quirks |= IO_PGTABLE_QUIRK_ARM_MTK_TTBR_EXT;
 
 	if (MTK_IOMMU_HAS_FLAG(data->plat_data, HAS_4GB_MODE))
-		dom->cfg.oas = data->enable_4GB ? 33 : 32;
+		pgtable->cfg.oas = data->enable_4GB ? 33 : 32;
 	else
-		dom->cfg.oas = 35;
+		pgtable->cfg.oas = 35;
 
-	dom->iop = alloc_io_pgtable_ops(ARM_V7S, &dom->cfg, data);
-	if (!dom->iop) {
+	pgtable->iop = alloc_io_pgtable_ops(ARM_V7S, &pgtable->cfg, data);
+	if (!pgtable->iop) {
 		dev_err(data->dev, "Failed to alloc io pgtable\n");
+		kfree(pgtable);
 		return -ENOMEM;
 	}
 
-	data->share_dom = dom;
+	/* The cache owns one reference independently of any paging domain. */
+	get_device(pgtable->cfg.iommu_dev);
+	refcount_set(&pgtable->refs, 1);
+	data->share_pgtable = pgtable;
 
-update_iova_region:
+share_pgtable:
+	refcount_inc(&pgtable->refs);
+	dom->pgtable = pgtable;
+	dom->iop = pgtable->iop;
+	dom->cfg = pgtable->cfg;
+	dom->domain.pgsize_bitmap = pgtable->cfg.pgsize_bitmap;
+
 	/* Update the iova region for this domain */
 	region = data->plat_data->iova_region + region_id;
 	dom->domain.geometry.aperture_start = region->iova_base;
@@ -716,6 +746,9 @@ static struct iommu_domain *mtk_iommu_domain_alloc_paging(struct device *dev)
 
 static void mtk_iommu_domain_free(struct iommu_domain *domain)
 {
+	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
+
+	mtk_iommu_pgtable_put(dom->pgtable);
 	kfree(to_mtk_domain(domain));
 }
 
@@ -1450,6 +1483,7 @@ out_device_unregister:
 out_sysfs_remove:
 	iommu_device_sysfs_remove(&data->iommu);
 out_list_del:
+	mtk_iommu_pgtable_put(data->share_pgtable);
 	list_del(&data->list);
 	if (MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
 		device_link_remove(data->smicomm_dev, dev);
@@ -1487,6 +1521,7 @@ static void mtk_iommu_remove(struct platform_device *pdev)
 			continue;
 		devm_free_irq(&pdev->dev, bank->irq, bank);
 	}
+	mtk_iommu_pgtable_put(data->share_pgtable);
 }
 
 static int __maybe_unused mtk_iommu_runtime_suspend(struct device *dev)
