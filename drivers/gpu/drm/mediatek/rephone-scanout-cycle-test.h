@@ -62,9 +62,10 @@ static int rephone_cycle_quiet(struct device *larb, u32 *status)
 	return -ETIMEDOUT;
 }
 
-static int rephone_dsi_scanout_cycle(struct device *dev, struct rephone_dsi_native *test)
+static int rephone_dsi_scanout_transition(struct device *dev, struct rephone_dsi_native *test,
+		struct rephone_scanout_cycle_test *cycle, u32 expected_address,
+		struct rephone_scanout_buffer *buffer)
 {
-	struct rephone_scanout_cycle_test *cycle = &test->scanout;
 	struct rephone_scanout_context running;
 	struct device *engines[3] = {}, *larb = NULL;
 	static const u32 addresses[] = { 0x1400b000, 0x1400c000, 0x1400d000 };
@@ -117,7 +118,7 @@ static int rephone_dsi_scanout_cycle(struct device *dev, struct rephone_dsi_nati
 	if (cycle->before[0].layers != 4 || cycle->before[1].layers != 2 ||
 	    cycle->before[2].layers || cycle->before[0].source != 1 ||
 	    cycle->before[1].source || cycle->before[0].ext || cycle->before[1].ext ||
-	    cycle->before[0].addr[0] != 0x7cfb0000 || cycle->before[0].pitch[0] != 4352 ||
+	    cycle->before[0].addr[0] != expected_address || cycle->before[0].pitch[0] != 4352 ||
 	    cycle->before[0].roi != 0x09240438 || cycle->before[1].roi != 0x09240438 ||
 	    cycle->before[0].enable != 1 || cycle->before[1].enable != 1 ||
 	    (cycle->before[2].enable & ~GENMASK(12, 8)) != 1 ||
@@ -155,6 +156,15 @@ static int rephone_dsi_scanout_cycle(struct device *dev, struct rephone_dsi_nati
 	cycle->drained = true;
 	cycle->stopped_ns = ktime_get_ns();
 	cycle->stage = 8;
+	if (buffer) {
+		ret = mtk_ovl_rephone_set_buffer(engines[0], &cycle->before[0], buffer);
+		if (ret && buffer->touched)
+			goto recover;
+		if (ret)
+			goto restore;
+		/* Verification now expects the new address; original is held by caller. */
+		cycle->before[0].addr[0] = buffer->address;
+	}
 	usleep_range(20000, 21000);
 restore:
 	result = ret;
@@ -227,12 +237,18 @@ recover:
 	dev_crit(dev, "Scanout restoration failed=%d stage=%d; recovery reboot\n", ret, cycle->stage);
 	orderly_reboot();
 out:
+	cycle->result = ret;
 	for (i = 0; i < 3; i++)
 		if (engines[i])
 			put_device(engines[i]);
 	if (larb)
 		put_device(larb);
 	return ret;
+}
+
+static int rephone_dsi_scanout_cycle(struct device *dev, struct rephone_dsi_native *test)
+{
+	return rephone_dsi_scanout_transition(dev, test, &test->scanout, 0x7cfb0000, NULL);
 }
 
 static ssize_t scanout_cycle_test_store(struct device *dev, struct device_attribute *attr,

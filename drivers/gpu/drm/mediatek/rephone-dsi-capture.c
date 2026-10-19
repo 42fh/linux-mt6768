@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Boot-time capture plus explicit one-shot DSI pause/native PHY test. */
+#include <linux/mm.h>
+#include <linux/of_address.h>
+#include <linux/dma-map-ops.h>
+#include <linux/dma-mapping.h>
+#include <linux/iommu.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/delay.h>
@@ -57,6 +62,9 @@ static const u32 rephone_dsi_offsets[] = {
 #define REPHONE_DSI_BUSY BIT(31)
 
 struct rephone_dsi_native {
+#ifdef CONFIG_DRM_REPHONE_DMA_SCANOUT_TEST
+	struct rephone_dma_scanout_test dma_scanout;
+#endif
 #ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
 	struct rephone_scanout_cycle_test scanout;
 #endif
@@ -89,6 +97,9 @@ struct rephone_dsi_native {
 
 #ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
 #include "rephone-scanout-cycle-test.h"
+#endif
+#ifdef CONFIG_DRM_REPHONE_DMA_SCANOUT_TEST
+#include "rephone-dma-scanout-test.h"
 #endif
 
 static int rephone_dsi_native_run(struct device *dev, struct rephone_dsi_native *test)
@@ -800,6 +811,10 @@ static DEVICE_ATTR_RO(panel_init_state);
 #endif
 
 static struct attribute *rephone_dsi_native_attrs[] = {
+#ifdef CONFIG_DRM_REPHONE_DMA_SCANOUT_TEST
+	&dev_attr_dma_scanout_test.attr,
+	&dev_attr_dma_scanout_state.attr,
+#endif
 #ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
 	&dev_attr_scanout_cycle_test.attr,
 	&dev_attr_scanout_cycle_state.attr,

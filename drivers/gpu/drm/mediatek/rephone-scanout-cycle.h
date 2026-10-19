@@ -37,6 +37,17 @@ struct rephone_scanout_buffer {
 	bool touched;
 };
 
+#ifdef CONFIG_DRM_REPHONE_DMA_SCANOUT_TEST
+struct rephone_dma_scanout_test {
+	struct rephone_scanout_cycle_test cycles[2];
+	struct rephone_scanout_buffer submit, restore;
+	struct device *owner;
+	void *cpu;
+	bool attempted, allocated, shown, restored, freed, retained;
+	int result;
+};
+#endif
+
 int mtk_ovl_rephone_set_buffer(struct device *dev, struct rephone_scanout_context *context,
 			     struct rephone_scanout_buffer *buffer);
 int mtk_ovl_rephone_operation(struct device *dev, enum rephone_scanout_operation op,
