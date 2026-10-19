@@ -15,7 +15,7 @@ enum rephone_scanout_operation {
 struct rephone_scanout_context {
 	u32 enable, source, ext, datapath, roi, size1;
 	u32 addr[4], pitch[4], rdma_enable[4];
-	u32 con[4], src_size[4], offset[4], clip[4];
+	u32 con[4], src_size[4], offset[4], clip[4], tile[4];
 	u32 sta, flow, debug[4], counters[4];
 	unsigned int layers;
 	bool captured;
@@ -30,6 +30,15 @@ struct rephone_scanout_cycle_test {
 	struct rephone_scanout_context before[3], stopped[3], after[3];
 };
 
+/* Caller retains allocation until a later guarded drain and restore complete. */
+struct rephone_scanout_buffer {
+	u64 address, size;
+	/* Sticky: a later rejected operation must not erase prior exposure. */
+	bool touched;
+};
+
+int mtk_ovl_rephone_set_buffer(struct device *dev, struct rephone_scanout_context *context,
+			     struct rephone_scanout_buffer *buffer);
 int mtk_ovl_rephone_operation(struct device *dev, enum rephone_scanout_operation op,
 			     struct rephone_scanout_context *context);
 int mtk_rdma_rephone_operation(struct device *dev, enum rephone_scanout_operation op,

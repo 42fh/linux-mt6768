@@ -20,6 +20,7 @@
 #include "mtk_disp_drv.h"
 #include "mtk_drm_drv.h"
 #include "rephone-scanout-observe.h"
+#include "rephone-scanout-buffer.h"
 
 #define DISP_REG_OVL_INTEN			0x0004
 #define OVL_FME_CPL_INT					BIT(1)
@@ -170,6 +171,15 @@ struct mtk_disp_ovl {
 };
 
 #ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+int mtk_ovl_rephone_set_buffer(struct device *dev, struct rephone_scanout_context *context,
+			     struct rephone_scanout_buffer *buffer)
+{
+	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+
+	return rephone_scanout_set_buffer(dev, ovl ? ovl->rephone_observer : NULL,
+					 context, buffer);
+}
+
 int mtk_ovl_rephone_operation(struct device *dev, enum rephone_scanout_operation op,
 			     struct rephone_scanout_context *context)
 {
