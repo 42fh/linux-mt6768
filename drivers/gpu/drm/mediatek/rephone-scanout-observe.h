@@ -33,7 +33,7 @@ static ssize_t rephone_scanout_state_show(struct device *dev,
 	static const u32 rdma_offsets[] = {
 		0x10, 0x14, 0x18, 0x24, 0x2c, 0x40, 0xf00, 0xf0, 0xf4, 0xf8, 0xfc,
 	};
-	u32 values[ARRAY_SIZE(rdma_offsets)], layer[4][5];
+	u32 values[ARRAY_SIZE(rdma_offsets)], layer[4][8];
 	const u32 *offsets = s->layers ? ovl_offsets : rdma_offsets;
 	unsigned int count = s->layers ? ARRAY_SIZE(ovl_offsets) : ARRAY_SIZE(rdma_offsets);
 	u64 before, after;
@@ -54,6 +54,9 @@ static ssize_t rephone_scanout_state_show(struct device *dev,
 		layer[i][2] = readl(s->regs + 0xf40 + 0x20 * i);
 		layer[i][3] = readl(s->regs + 0xc0 + 0x20 * i);
 		layer[i][4] = readl(s->regs + 0x24c + 4 * i);
+		layer[i][5] = readl(s->regs + 0x38 + 0x20 * i);
+		layer[i][6] = readl(s->regs + 0x3c + 0x20 * i);
+		layer[i][7] = readl(s->regs + 0x4c + 0x20 * i);
 	}
 	after = ktime_get_ns();
 	len += sysfs_emit_at(buf, len, "before_ns=%llu after_ns=%llu layers=%u\n",
@@ -62,8 +65,9 @@ static ssize_t rephone_scanout_state_show(struct device *dev,
 		len += sysfs_emit_at(buf, len, "reg[%#x]=%#x\n", offsets[i], values[i]);
 	for (i = 0; i < s->layers; i++)
 		len += sysfs_emit_at(buf, len,
-			"layer[%u] con=%#x pitch=%#x addr=%#x rdma_ctrl=%#x debug=%#x\n",
-			i, layer[i][0], layer[i][1], layer[i][2], layer[i][3], layer[i][4]);
+			"layer[%u] con=%#x pitch=%#x addr=%#x rdma_ctrl=%#x debug=%#x src_size=%#x offset=%#x clip=%#x\n",
+			i, layer[i][0], layer[i][1], layer[i][2], layer[i][3], layer[i][4],
+			layer[i][5], layer[i][6], layer[i][7]);
 	return len;
 }
 
@@ -103,6 +107,10 @@ static inline int rephone_scanout_operation(struct device *dev,
 			for (i = 0; i < s->layers; i++) {
 				c->addr[i] = readl(s->regs + 0xf40 + 0x20 * i);
 				c->pitch[i] = readl(s->regs + 0x44 + 0x20 * i);
+				c->con[i] = readl(s->regs + 0x30 + 0x20 * i);
+				c->src_size[i] = readl(s->regs + 0x38 + 0x20 * i);
+				c->offset[i] = readl(s->regs + 0x3c + 0x20 * i);
+				c->clip[i] = readl(s->regs + 0x4c + 0x20 * i);
 				/* Upper FIFO_USED_SZ bits are status, never replayed. */
 				c->rdma_enable[i] = readl(s->regs + 0xc0 + 0x20 * i) & 1;
 				c->debug[i] = readl(s->regs + 0x24c + 4 * i);
@@ -174,6 +182,10 @@ static inline int rephone_scanout_operation(struct device *dev,
 		for (i = 0; i < s->layers; i++)
 			if (readl(s->regs + 0xf40 + 0x20 * i) != c->addr[i] ||
 			    readl(s->regs + 0x44 + 0x20 * i) != c->pitch[i] ||
+			    readl(s->regs + 0x30 + 0x20 * i) != c->con[i] ||
+			    readl(s->regs + 0x38 + 0x20 * i) != c->src_size[i] ||
+			    readl(s->regs + 0x3c + 0x20 * i) != c->offset[i] ||
+			    readl(s->regs + 0x4c + 0x20 * i) != c->clip[i] ||
 			    (readl(s->regs + 0xc0 + 0x20 * i) & 1) != c->rdma_enable[i])
 				return -EIO;
 	} else if ((value & ~GENMASK(12, 8)) != (c->enable & ~GENMASK(12, 8)) ||

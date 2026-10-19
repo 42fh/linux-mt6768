@@ -15,6 +15,7 @@ enum rephone_scanout_operation {
 struct rephone_scanout_context {
 	u32 enable, source, ext, datapath, roi, size1;
 	u32 addr[4], pitch[4], rdma_enable[4];
+	u32 con[4], src_size[4], offset[4], clip[4];
 	u32 sta, flow, debug[4], counters[4];
 	unsigned int layers;
 	bool captured;
