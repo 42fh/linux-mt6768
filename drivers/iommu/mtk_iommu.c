@@ -26,6 +26,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/refcount.h>
+#include <linux/rcupdate.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/soc/mediatek/infracfg.h>
@@ -252,7 +253,9 @@ struct mtk_iommu_bank_data {
 	struct device			*parent_dev;
 	struct mtk_iommu_data		*parent_data;
 	spinlock_t			tlb_lock; /* lock for tlb range flush */
-	struct mtk_iommu_domain		*m4u_dom; /* Each bank has a domain */
+	struct mtk_iommu_pgtable		*pgtable; /* Hardware owns a reference */
+	struct mtk_iommu_domain __rcu	*fault_domain;
+	struct hlist_node		domain_node;
 };
 
 struct mtk_iommu_pgtable {
@@ -277,7 +280,7 @@ struct mtk_iommu_data {
 	struct mtk_iommu_pgtable		*share_pgtable;
 
 	struct regmap			*pericfg;
-	struct mutex			mutex; /* Protect m4u_group/m4u_dom above */
+	struct mutex			mutex; /* Protect m4u_group/bank activation */
 
 	/*
 	 * In the sharing pgtable case, list data->list to the global list like m4ulist.
@@ -296,7 +299,11 @@ struct mtk_iommu_domain {
 
 	struct mtk_iommu_bank_data	*bank;
 	struct iommu_domain		domain;
+	struct hlist_head		fault_banks;
 };
+
+/* Protect reporter membership; IRQ readers use RCU for domain lifetime. */
+static DEFINE_SPINLOCK(mtk_iommu_domain_lock);
 
 static int mtk_iommu_bind(struct device *dev)
 {
@@ -422,8 +429,8 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 
 	for_each_m4u(data, head) {
 		curbank = &data->bank[bank->id];
-		/* Reserved mappings can precede the first hardware attachment. */
-		if (!smp_load_acquire(&curbank->m4u_dom))
+		/* Pair with release-publication after hardware and PT-base setup. */
+		if (!smp_load_acquire(&curbank->pgtable))
 			continue;
 
 		/*
@@ -478,11 +485,25 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 	}
 }
 
+static bool mtk_iommu_report_fault(struct mtk_iommu_bank_data *bank,
+				 unsigned long iova, bool write)
+{
+	struct mtk_iommu_domain *dom;
+	bool handled = false;
+
+	rcu_read_lock();
+	dom = rcu_dereference(bank->fault_domain);
+	if (dom)
+		handled = !report_iommu_fault(&dom->domain, bank->parent_dev, iova,
+					     write ? IOMMU_FAULT_WRITE : IOMMU_FAULT_READ);
+	rcu_read_unlock();
+	return handled;
+}
+
 static irqreturn_t mtk_iommu_isr(int irq, void *dev_id)
 {
 	struct mtk_iommu_bank_data *bank = dev_id;
 	struct mtk_iommu_data *data = bank->parent_data;
-	struct mtk_iommu_domain *dom = bank->m4u_dom;
 	unsigned int fault_larb = MTK_INVALID_LARBID, fault_port = 0, sub_comm = 0;
 	u32 int_state, regval, va34_32, pa34_32;
 	const struct mtk_iommu_plat_data *plat_data = data->plat_data;
@@ -530,8 +551,7 @@ static irqreturn_t mtk_iommu_isr(int irq, void *dev_id)
 		fault_larb = data->plat_data->larbid_remap[fault_larb][sub_comm];
 	}
 
-	if (!dom || report_iommu_fault(&dom->domain, bank->parent_dev, fault_iova,
-			       write ? IOMMU_FAULT_WRITE : IOMMU_FAULT_READ)) {
+	if (!mtk_iommu_report_fault(bank, fault_iova, write)) {
 		dev_err_ratelimited(
 			bank->parent_dev,
 			"fault type=0x%x iova=0x%llx pa=0x%llx master=0x%x(larb=%d port=%d) layer=%d %s\n",
@@ -765,9 +785,55 @@ static struct iommu_domain *mtk_iommu_domain_alloc_paging(struct device *dev)
 static void mtk_iommu_domain_free(struct iommu_domain *domain)
 {
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
+	struct mtk_iommu_bank_data *bank;
+	struct hlist_node *next;
+	unsigned long flags;
+
+	spin_lock_irqsave(&mtk_iommu_domain_lock, flags);
+	hlist_for_each_entry_safe(bank, next, &dom->fault_banks, domain_node) {
+		rcu_assign_pointer(bank->fault_domain, NULL);
+		hlist_del_init(&bank->domain_node);
+	}
+	spin_unlock_irqrestore(&mtk_iommu_domain_lock, flags);
+	/* Finish any fault report that acquired this domain before unlinking. */
+	synchronize_rcu();
 
 	mtk_iommu_pgtable_put(dom->pgtable);
 	kfree(to_mtk_domain(domain));
+}
+
+static void mtk_iommu_bank_set_domain(struct mtk_iommu_bank_data *bank,
+				     struct mtk_iommu_domain *dom)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&mtk_iommu_domain_lock, flags);
+	if (!rcu_access_pointer(bank->fault_domain)) {
+		hlist_add_head(&bank->domain_node, &dom->fault_banks);
+		rcu_assign_pointer(bank->fault_domain, dom);
+	}
+	spin_unlock_irqrestore(&mtk_iommu_domain_lock, flags);
+}
+
+static void mtk_iommu_bank_forget_domain(struct mtk_iommu_bank_data *bank)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&mtk_iommu_domain_lock, flags);
+	rcu_assign_pointer(bank->fault_domain, NULL);
+	hlist_del_init(&bank->domain_node);
+	spin_unlock_irqrestore(&mtk_iommu_domain_lock, flags);
+}
+
+static void mtk_iommu_bank_release(struct mtk_iommu_bank_data *bank)
+{
+	if (!bank->pgtable)
+		return;
+
+	devm_free_irq(bank->parent_dev, bank->irq, bank);
+	mtk_iommu_bank_forget_domain(bank);
+	/* No proven walker-stop sequence: preserve its table allocation. */
+	dev_warn(bank->parent_dev, "Retaining bank %u page table on removal\n", bank->id);
 }
 
 static int mtk_iommu_attach_device(struct iommu_domain *domain,
@@ -799,7 +865,11 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 
 	mutex_lock(&data->mutex);
 	bank = &data->bank[bankid];
-	if (!bank->m4u_dom) { /* Initialize the M4U HW for each a BANK */
+	if (bank->pgtable && bank->pgtable != dom->pgtable) {
+		ret = -EINVAL;
+		goto err_unlock;
+	}
+	if (!bank->pgtable) { /* Initialize the M4U HW for each bank. */
 		ret = pm_runtime_resume_and_get(m4udev);
 		if (ret < 0) {
 			dev_err(m4udev, "pm get fail(%d) in attach.\n", ret);
@@ -812,12 +882,14 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 			goto err_unlock;
 		}
 		writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
-		/* Publish only after HW setup; invalidate pre-attachment mappings. */
-		smp_store_release(&bank->m4u_dom, dom);
+		refcount_inc(&dom->pgtable->refs);
+		/* Publish the retained table only after HW and PT-base setup. */
+		smp_store_release(&bank->pgtable, dom->pgtable);
 		mtk_iommu_tlb_flush_all(data);
 
 		pm_runtime_put(m4udev);
 	}
+	mtk_iommu_bank_set_domain(bank, dom);
 	mutex_unlock(&data->mutex);
 
 	if (region_id > 0) {
@@ -888,8 +960,8 @@ static void mtk_iommu_flush_iotlb_all(struct iommu_domain *domain)
 	bool check_pm_status;
 
 	for_each_m4u(data, dom->bank->parent_data->hw_list) {
-		/* Pair with first-attach publication after the PT-base write. */
-		if (!smp_load_acquire(&data->bank[dom->bank->id].m4u_dom))
+		/* Pair with publication of the retained table after PT-base setup. */
+		if (!smp_load_acquire(&data->bank[dom->bank->id].pgtable))
 			continue;
 
 		check_pm_status = !MTK_IOMMU_HAS_FLAG(data->plat_data, PM_CLK_AO);
@@ -1435,7 +1507,9 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 		bank = &data->bank[i];
 		bank->id = i;
 		bank->base = base + i * MTK_IOMMU_BANK_SZ;
-		bank->m4u_dom = NULL;
+		bank->pgtable = NULL;
+		RCU_INIT_POINTER(bank->fault_domain, NULL);
+		INIT_HLIST_NODE(&bank->domain_node);
 
 		bank->irq = platform_get_irq(pdev, i);
 		if (bank->irq < 0)
@@ -1510,6 +1584,9 @@ out_device_unregister:
 out_sysfs_remove:
 	iommu_device_sysfs_remove(&data->iommu);
 out_list_del:
+	for (i = 0; i < data->plat_data->banks_num; i++)
+		if (data->plat_data->banks_enable[i])
+			mtk_iommu_bank_release(&data->bank[i]);
 	mtk_iommu_pgtable_put(data->share_pgtable);
 	list_del(&data->list);
 	if (MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
@@ -1526,7 +1603,6 @@ out_runtime_disable:
 static void mtk_iommu_remove(struct platform_device *pdev)
 {
 	struct mtk_iommu_data *data = platform_get_drvdata(pdev);
-	struct mtk_iommu_bank_data *bank;
 	int i;
 
 	iommu_device_sysfs_remove(&data->iommu);
@@ -1543,10 +1619,9 @@ static void mtk_iommu_remove(struct platform_device *pdev)
 	}
 	pm_runtime_disable(&pdev->dev);
 	for (i = 0; i < data->plat_data->banks_num; i++) {
-		bank = &data->bank[i];
-		if (!bank->m4u_dom)
+		if (!data->plat_data->banks_enable[i])
 			continue;
-		devm_free_irq(&pdev->dev, bank->irq, bank);
+		mtk_iommu_bank_release(&data->bank[i]);
 	}
 	mtk_iommu_pgtable_put(data->share_pgtable);
 }
@@ -1580,7 +1655,7 @@ static int __maybe_unused mtk_iommu_runtime_resume(struct device *dev)
 {
 	struct mtk_iommu_data *data = dev_get_drvdata(dev);
 	struct mtk_iommu_suspend_reg *reg = &data->reg;
-	struct mtk_iommu_domain *m4u_dom;
+	struct mtk_iommu_pgtable *pgtable;
 	void __iomem *base;
 	int ret, i = 0;
 
@@ -1604,14 +1679,16 @@ static int __maybe_unused mtk_iommu_runtime_resume(struct device *dev)
 	writel_relaxed(reg->ctrl_reg, base + REG_MMU_CTRL_REG);
 	writel_relaxed(reg->vld_pa_rng, base + REG_MMU_VLD_PA_RNG);
 	do {
-		m4u_dom = data->bank[i].m4u_dom;
-		if (!data->plat_data->banks_enable[i] || !m4u_dom)
+		if (!data->plat_data->banks_enable[i])
+			continue;
+		pgtable = data->bank[i].pgtable;
+		if (!pgtable)
 			continue;
 		base = data->bank[i].base;
 		writel_relaxed(reg->int_control[i], base + REG_MMU_INT_CONTROL0);
 		writel_relaxed(reg->int_main_control[i], base + REG_MMU_INT_MAIN_CONTROL);
 		writel_relaxed(reg->ivrp_paddr[i], base + REG_MMU_IVRP_PADDR);
-		writel(m4u_dom->cfg.arm_v7s_cfg.ttbr, base + REG_MMU_PT_BASE_ADDR);
+		writel(pgtable->cfg.arm_v7s_cfg.ttbr, base + REG_MMU_PT_BASE_ADDR);
 	} while (++i < data->plat_data->banks_num);
 
 	/*
