@@ -235,34 +235,45 @@ void of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
 		end = maps + size / sizeof(__be32);
 
 		while (maps < end) {
+			int prot = IOMMU_READ | IOMMU_WRITE;
+			struct iommu_resv_region *region;
+			enum iommu_resv_type type;
 			struct device_node *np;
+			phys_addr_t iova;
+			size_t length;
+			bool is_target;
 			u32 phandle;
 
 			phandle = be32_to_cpup(maps++);
 			np = of_find_node_by_phandle(phandle);
-
-			if (np == dev->of_node) {
-				int prot = IOMMU_READ | IOMMU_WRITE;
-				struct iommu_resv_region *region;
-				enum iommu_resv_type type;
-				phys_addr_t iova;
-				size_t length;
-
-				if (of_dma_is_coherent(dev->of_node))
-					prot |= IOMMU_CACHE;
-
-				maps = of_translate_dma_region(np, maps, &iova, &length);
-				if (length == 0) {
-					dev_warn(dev, "Cannot reserve IOVA region of 0 size\n");
-					continue;
-				}
-				type = iommu_resv_region_get_type(dev, &phys, iova, length);
-
-				region = iommu_alloc_resv_region(iova, length, prot, type,
-								 GFP_KERNEL);
-				if (region)
-					list_add_tail(&region->list, list);
+			if (!np) {
+				dev_warn(dev, "Invalid iommu-addresses phandle\n");
+				break;
 			}
+
+			is_target = np == dev->of_node;
+			maps = of_translate_dma_region(np, maps, &iova, &length);
+			of_node_put(np);
+			if (!maps) {
+				dev_warn(dev, "Cannot translate iommu-addresses region\n");
+				break;
+			}
+			if (!is_target)
+				continue;
+
+			if (of_dma_is_coherent(dev->of_node))
+				prot |= IOMMU_CACHE;
+
+			if (length == 0) {
+				dev_warn(dev, "Cannot reserve IOVA region of 0 size\n");
+				continue;
+			}
+			type = iommu_resv_region_get_type(dev, &phys, iova, length);
+
+			region = iommu_alloc_resv_region(iova, length, prot, type,
+							 GFP_KERNEL);
+			if (region)
+				list_add_tail(&region->list, list);
 		}
 	}
 #endif
