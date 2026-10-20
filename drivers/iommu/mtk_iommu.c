@@ -202,13 +202,22 @@ struct mtk_iommu_suspend_reg {
 	u32			ivrp_paddr[MTK_IOMMU_BANK_MAX];
 };
 
+struct mtk_iommu_shared {
+	struct mutex mutex;
+	struct mtk_iommu_pgtable *pgtable;
+	struct iommu_group *groups[MTK_IOMMU_GROUP_MAX];
+	const struct mtk_iommu_plat_data *plat_data;
+	unsigned int users;
+	bool enable_4GB;
+};
+
 struct mtk_iommu_plat_data {
 	enum mtk_iommu_plat	m4u_plat;
 	u32			flags;
 	u32			inv_sel_reg;
 
 	char			*pericfg_comp_str;
-	struct list_head	*hw_list;
+	struct mtk_iommu_shared *shared;
 
 	/*
 	 * The IOMMU HW may support 16GB iova. In order to balance the IOVA ranges,
@@ -274,7 +283,6 @@ struct mtk_iommu_data {
 	struct clk			*bclk;
 	phys_addr_t			protect_base; /* protect memory base */
 	struct mtk_iommu_suspend_reg	reg;
-	struct iommu_group		*m4u_group[MTK_IOMMU_GROUP_MAX];
 	bool                            enable_4GB;
 
 	struct iommu_device		iommu;
@@ -282,18 +290,12 @@ struct mtk_iommu_data {
 	struct device			*smicomm_dev;
 
 	struct mtk_iommu_bank_data	*bank;
-	struct mtk_iommu_pgtable		*share_pgtable;
+	struct mtk_iommu_shared		*shared;
+	struct mtk_iommu_shared		local_shared;
 
 	struct regmap			*pericfg;
-	struct mutex			mutex; /* Protect m4u_group/bank activation */
+	struct mutex			mutex; /* Protect bank activation */
 
-	/*
-	 * In the sharing pgtable case, list data->list to the global list like m4ulist.
-	 * In the non-sharing pgtable case, list data->list to the itself hw_list_head.
-	 */
-	struct list_head		*hw_list;
-	struct list_head		hw_list_head;
-	struct list_head		list;
 	struct mtk_smi_larb_iommu	larb_imu[MTK_LARB_NR_MAX];
 };
 
@@ -357,11 +359,14 @@ static int mtk_iommu_hw_init(const struct mtk_iommu_data *data, unsigned int ban
  */
 #define MTK_IOMMU_4GB_MODE_REMAP_BASE	 0x140000000UL
 
-static LIST_HEAD(apulist);	/* List the apu iommu HWs */
-static LIST_HEAD(infralist);	/* List the iommu_infra HW */
-static LIST_HEAD(m4ulist);	/* List all the M4U HWs */
+#define DEFINE_MTK_IOMMU_SHARED(name) \
+	static struct mtk_iommu_shared name = { \
+		.mutex = __MUTEX_INITIALIZER(name.mutex), \
+	}
 
-#define for_each_m4u(data, head)  list_for_each_entry(data, head, list)
+DEFINE_MTK_IOMMU_SHARED(apu_shared);
+DEFINE_MTK_IOMMU_SHARED(infra_shared);
+DEFINE_MTK_IOMMU_SHARED(m4u_shared);
 
 #define MTK_IOMMU_IOVA_SZ_4G		(SZ_4G - SZ_8M) /* 8M as gap */
 
@@ -394,12 +399,6 @@ static const struct mtk_iommu_iova_region mt8192_multi_dom[MT8192_MULTI_REGION_N
 	{ .iova_base = 0x244000000ULL,	.size = 0x4000000},	/* CCU1 */
 	#endif
 };
-
-/* If 2 M4U share a domain(use the same hwlist), Put the corresponding info in first data.*/
-static struct mtk_iommu_data *mtk_iommu_get_frst_data(struct list_head *hwlist)
-{
-	return list_first_entry(hwlist, struct mtk_iommu_data, list);
-}
 
 static struct mtk_iommu_domain *to_mtk_domain(struct iommu_domain *dom)
 {
@@ -698,14 +697,74 @@ static void mtk_iommu_pgtable_put(struct mtk_iommu_pgtable *pgtable)
 	kfree(pgtable);
 }
 
+static int mtk_iommu_shared_get(struct mtk_iommu_data *data)
+{
+	struct mtk_iommu_shared *shared;
+
+	if (MTK_IOMMU_HAS_FLAG(data->plat_data, SHARE_PGTABLE)) {
+		shared = data->plat_data->shared;
+		if (!shared)
+			return -EINVAL;
+	} else {
+		shared = &data->local_shared;
+		mutex_init(&shared->mutex);
+	}
+	mutex_lock(&shared->mutex);
+	if (shared->users && shared->enable_4GB != data->enable_4GB) {
+		mutex_unlock(&shared->mutex);
+		return -EINVAL;
+	}
+	if (!shared->users) {
+		shared->plat_data = data->plat_data;
+		shared->enable_4GB = data->enable_4GB;
+	}
+	shared->users++;
+	data->shared = shared;
+	mutex_unlock(&shared->mutex);
+	return 0;
+}
+
+static void mtk_iommu_shared_put(struct mtk_iommu_data *data)
+{
+	struct mtk_iommu_shared *shared = data->shared;
+	struct iommu_group *groups[MTK_IOMMU_GROUP_MAX] = {};
+	struct mtk_iommu_pgtable *pgtable = NULL;
+	unsigned int i;
+
+	mutex_lock(&shared->mutex);
+	if (WARN_ON(!shared->users)) {
+		mutex_unlock(&shared->mutex);
+		return;
+	}
+	if (!--shared->users) {
+		pgtable = shared->pgtable;
+		shared->pgtable = NULL;
+		shared->plat_data = NULL;
+		for (i = 0; i < MTK_IOMMU_GROUP_MAX; i++) {
+			groups[i] = shared->groups[i];
+			shared->groups[i] = NULL;
+		}
+	}
+	data->shared = NULL;
+	mutex_unlock(&shared->mutex);
+	/* Group release can free a domain; keep it outside the shared cache lock. */
+	for (i = 0; i < MTK_IOMMU_GROUP_MAX; i++)
+		if (groups[i])
+			iommu_group_put(groups[i]);
+	mtk_iommu_pgtable_put(pgtable);
+}
+
 static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 				     struct mtk_iommu_data *data,
 				     unsigned int region_id)
 {
-	struct mtk_iommu_pgtable *pgtable = data->share_pgtable;
+	struct mtk_iommu_pgtable *pgtable = data->shared->pgtable;
 	const struct mtk_iommu_iova_region *region;
+	const struct mtk_iommu_plat_data *plat_data = data->shared->plat_data;
 
-	lockdep_assert_held(&data->mutex);
+	lockdep_assert_held(&data->shared->mutex);
+	if (region_id >= plat_data->iova_region_nr)
+		return -EINVAL;
 
 	/* Share pgtable when 2 MM IOMMU share the pgtable or one IOMMU use multiple iova ranges */
 	if (pgtable)
@@ -721,14 +780,14 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 			IO_PGTABLE_QUIRK_NO_PERMS |
 			IO_PGTABLE_QUIRK_ARM_MTK_EXT,
 		.pgsize_bitmap = dom->domain.pgsize_bitmap,
-		.ias = MTK_IOMMU_HAS_FLAG(data->plat_data, IOVA_34_EN) ? 34 : 32,
+		.ias = MTK_IOMMU_HAS_FLAG(plat_data, IOVA_34_EN) ? 34 : 32,
 		.iommu_dev = data->dev,
 	};
 
-	if (MTK_IOMMU_HAS_FLAG(data->plat_data, PGTABLE_PA_35_EN))
+	if (MTK_IOMMU_HAS_FLAG(plat_data, PGTABLE_PA_35_EN))
 		pgtable->cfg.quirks |= IO_PGTABLE_QUIRK_ARM_MTK_TTBR_EXT;
 
-	if (MTK_IOMMU_HAS_FLAG(data->plat_data, HAS_4GB_MODE))
+	if (MTK_IOMMU_HAS_FLAG(plat_data, HAS_4GB_MODE))
 		pgtable->cfg.oas = data->enable_4GB ? 33 : 32;
 	else
 		pgtable->cfg.oas = 35;
@@ -743,7 +802,7 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 	/* The cache owns one reference independently of any paging domain. */
 	get_device(pgtable->cfg.iommu_dev);
 	refcount_set(&pgtable->refs, 1);
-	data->share_pgtable = pgtable;
+	data->shared->pgtable = pgtable;
 
 share_pgtable:
 	refcount_inc(&pgtable->refs);
@@ -753,7 +812,7 @@ share_pgtable:
 	dom->domain.pgsize_bitmap = pgtable->cfg.pgsize_bitmap;
 
 	/* Update the iova region for this domain */
-	region = data->plat_data->iova_region + region_id;
+	region = plat_data->iova_region + region_id;
 	dom->domain.geometry.aperture_start = region->iova_base;
 	dom->domain.geometry.aperture_end = region->iova_base + region->size - 1;
 	dom->domain.geometry.force_aperture = true;
@@ -762,7 +821,7 @@ share_pgtable:
 
 static struct iommu_domain *mtk_iommu_domain_alloc_paging(struct device *dev)
 {
-	struct mtk_iommu_data *data = dev_iommu_priv_get(dev), *frstdata;
+	struct mtk_iommu_data *data = dev_iommu_priv_get(dev);
 	struct mtk_iommu_domain *dom;
 	unsigned int bankid;
 	int region_id, ret;
@@ -776,10 +835,9 @@ static struct iommu_domain *mtk_iommu_domain_alloc_paging(struct device *dev)
 	if (!dom)
 		return NULL;
 	dom->domain.pgsize_bitmap = SZ_4K | SZ_64K | SZ_1M | SZ_16M;
-	frstdata = mtk_iommu_get_frst_data(data->hw_list);
-	mutex_lock(&frstdata->mutex);
-	ret = mtk_iommu_domain_finalise(dom, frstdata, region_id);
-	mutex_unlock(&frstdata->mutex);
+	mutex_lock(&data->shared->mutex);
+	ret = mtk_iommu_domain_finalise(dom, data, region_id);
+	mutex_unlock(&data->shared->mutex);
 	if (ret) {
 		kfree(dom);
 		return ERR_PTR(ret);
@@ -900,9 +958,8 @@ out:
 static int mtk_iommu_attach_device(struct iommu_domain *domain,
 				   struct device *dev, struct iommu_domain *old)
 {
-	struct mtk_iommu_data *data = dev_iommu_priv_get(dev), *frstdata;
+	struct mtk_iommu_data *data = dev_iommu_priv_get(dev);
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
-	struct list_head *hw_list = data->hw_list;
 	struct device *m4udev = data->dev;
 	struct mtk_iommu_bank_data *bank;
 	unsigned int bankid;
@@ -915,8 +972,7 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 
 	bankid = mtk_iommu_get_bank_id(dev, data->plat_data);
 	/* Preparation fixed the table, bank and aperture before any mapping. */
-	frstdata = mtk_iommu_get_frst_data(hw_list);
-	if (dom->pgtable != frstdata->share_pgtable ||
+	if (dom->pgtable != data->shared->pgtable ||
 	    dom->pgtable->enable_4GB != data->enable_4GB ||
 	    dom->bankid != bankid ||
 	    dom->domain.geometry.aperture_start !=
@@ -1182,29 +1238,28 @@ static int mtk_iommu_get_group_id(struct device *dev, const struct mtk_iommu_pla
 
 static struct iommu_group *mtk_iommu_device_group(struct device *dev)
 {
-	struct mtk_iommu_data *c_data = dev_iommu_priv_get(dev), *data;
-	struct list_head *hw_list = c_data->hw_list;
+	struct mtk_iommu_data *data = dev_iommu_priv_get(dev);
+	struct mtk_iommu_shared *shared = data->shared;
 	struct iommu_group *group;
 	int groupid;
 
-	data = mtk_iommu_get_frst_data(hw_list);
-	if (!data)
-		return ERR_PTR(-ENODEV);
-
-	groupid = mtk_iommu_get_group_id(dev, data->plat_data);
+	groupid = mtk_iommu_get_group_id(dev, shared->plat_data);
 	if (groupid < 0)
 		return ERR_PTR(groupid);
+	if (groupid >= MTK_IOMMU_GROUP_MAX)
+		return ERR_PTR(-EINVAL);
 
-	mutex_lock(&data->mutex);
-	group = data->m4u_group[groupid];
+	mutex_lock(&shared->mutex);
+	group = shared->groups[groupid];
 	if (!group) {
 		group = iommu_group_alloc();
 		if (!IS_ERR(group))
-			data->m4u_group[groupid] = group;
-	} else {
-		iommu_group_ref_get(group);
+			shared->groups[groupid] = group;
 	}
-	mutex_unlock(&data->mutex);
+	/* The cache keeps the allocation reference; return a separate reference. */
+	if (!IS_ERR(group))
+		iommu_group_ref_get(group);
+	mutex_unlock(&shared->mutex);
 	return group;
 }
 
@@ -1630,19 +1685,14 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, data);
 	mutex_init(&data->mutex);
 
-	if (MTK_IOMMU_HAS_FLAG(data->plat_data, SHARE_PGTABLE)) {
-		list_add_tail(&data->list, data->plat_data->hw_list);
-		data->hw_list = data->plat_data->hw_list;
-	} else {
-		INIT_LIST_HEAD(&data->hw_list_head);
-		list_add_tail(&data->list, &data->hw_list_head);
-		data->hw_list = &data->hw_list_head;
-	}
+	ret = mtk_iommu_shared_get(data);
+	if (ret)
+		goto out_release_larbs;
 
 	ret = iommu_device_sysfs_add(&data->iommu, dev, NULL,
 				     "mtk-iommu.%pa", &ioaddr);
 	if (ret)
-		goto out_list_del;
+		goto out_shared_put;
 
 	ret = iommu_device_register(&data->iommu, &mtk_iommu_ops, dev);
 	if (ret)
@@ -1659,12 +1709,12 @@ out_device_unregister:
 	iommu_device_unregister(&data->iommu);
 out_sysfs_remove:
 	iommu_device_sysfs_remove(&data->iommu);
-out_list_del:
+out_shared_put:
 	for (i = 0; i < data->plat_data->banks_num; i++)
 		if (data->plat_data->banks_enable[i])
 			mtk_iommu_bank_release(&data->bank[i]);
-	mtk_iommu_pgtable_put(data->share_pgtable);
-	list_del(&data->list);
+	mtk_iommu_shared_put(data);
+out_release_larbs:
 	if (MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
 		device_link_remove(data->smicomm_dev, dev);
 
@@ -1690,8 +1740,6 @@ static void mtk_iommu_remove(struct platform_device *pdev)
 		mtk_iommu_bank_release(&data->bank[i]);
 	}
 
-	list_del(&data->list);
-
 	if (MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
 		device_link_remove(data->smicomm_dev, &pdev->dev);
 		component_master_del(&pdev->dev, &mtk_iommu_com_ops);
@@ -1700,7 +1748,7 @@ static void mtk_iommu_remove(struct platform_device *pdev)
 			put_device(data->larb_imu[i].dev);
 	}
 	pm_runtime_disable(&pdev->dev);
-	mtk_iommu_pgtable_put(data->share_pgtable);
+	mtk_iommu_shared_put(data);
 }
 
 static int __maybe_unused mtk_iommu_runtime_suspend(struct device *dev)
@@ -1787,7 +1835,7 @@ static const struct mtk_iommu_plat_data mt2712_data = {
 	.m4u_plat     = M4U_MT2712,
 	.flags        = HAS_4GB_MODE | HAS_BCLK | HAS_VLD_PA_RNG | SHARE_PGTABLE |
 			MTK_IOMMU_TYPE_MM,
-	.hw_list      = &m4ulist,
+	.shared      = &m4u_shared,
 	.inv_sel_reg  = REG_MMU_INV_SEL_GEN1,
 	.iova_region  = single_domain,
 	.banks_num    = 1,
@@ -1800,7 +1848,8 @@ static const struct mtk_iommu_plat_data mt6768_data = {
 	.m4u_plat      = M4U_MT6768,
 	.flags         = HAS_SUB_COMM_2BITS | OUT_ORDER_WR_EN | WR_THROT_EN |
 			 SHARE_PGTABLE | MTK_IOMMU_TYPE_MM | PGTABLE_PA_35_EN,
-	.hw_list       = &m4ulist,
+	.shared        = &m4u_shared,
+
 	.inv_sel_reg   = REG_MMU_INV_SEL_GEN1,
 	.banks_num     = 1,
 	.banks_enable  = {true},
@@ -1952,7 +2001,7 @@ static const struct mtk_iommu_plat_data mt8188_data_vdo = {
 	.flags          = HAS_BCLK | HAS_SUB_COMM_3BITS | OUT_ORDER_WR_EN |
 			  WR_THROT_EN | IOVA_34_EN | SHARE_PGTABLE |
 			  PGTABLE_PA_35_EN | MTK_IOMMU_TYPE_MM,
-	.hw_list        = &m4ulist,
+	.shared        = &m4u_shared,
 	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,
 	.banks_num      = 1,
 	.banks_enable   = {true},
@@ -1969,7 +2018,7 @@ static const struct mtk_iommu_plat_data mt8188_data_vpp = {
 	.flags          = HAS_BCLK | HAS_SUB_COMM_3BITS | OUT_ORDER_WR_EN |
 			  WR_THROT_EN | IOVA_34_EN | SHARE_PGTABLE |
 			  PGTABLE_PA_35_EN | MTK_IOMMU_TYPE_MM,
-	.hw_list        = &m4ulist,
+	.shared        = &m4u_shared,
 	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,
 	.banks_num      = 1,
 	.banks_enable   = {true},
@@ -1993,7 +2042,7 @@ static const struct mtk_iommu_plat_data mt8189_data_apu = {
 	.m4u_plat       = M4U_MT8189,
 	.flags          = IOVA_34_EN | DCM_DISABLE |
 			  MTK_IOMMU_TYPE_APU | PGTABLE_PA_35_EN,
-	.hw_list        = &apulist,
+	.shared        = &apu_shared,
 	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,
 	.banks_num	= 1,
 	.banks_enable	= {true},
@@ -2007,7 +2056,7 @@ static const struct mtk_iommu_plat_data mt8189_data_infra = {
 	.m4u_plat	= M4U_MT8189,
 	.flags		= WR_THROT_EN | DCM_DISABLE | MTK_IOMMU_TYPE_INFRA |
 			  CFG_IFA_MASTER_IN_ATF | SHARE_PGTABLE | PGTABLE_PA_35_EN,
-	.hw_list	= &infralist,
+	.shared	= &infra_shared,
 	.banks_num	= 1,
 	.banks_enable	= {true},
 	.inv_sel_reg	= REG_MMU_INV_SEL_GEN2,
@@ -2030,7 +2079,7 @@ static const struct mtk_iommu_plat_data mt8189_data_mm = {
 	.flags		= HAS_BCLK | HAS_SUB_COMM_3BITS | OUT_ORDER_WR_EN |
 			  WR_THROT_EN | IOVA_34_EN | MTK_IOMMU_TYPE_MM |
 			  PGTABLE_PA_35_EN | DL_WITH_MULTI_LARB,
-	.hw_list	= &m4ulist,
+	.shared	= &m4u_shared,
 	.inv_sel_reg	= REG_MMU_INV_SEL_GEN2,
 	.banks_num	= 5,
 	.banks_enable	= {true, false, false, false, false},
@@ -2090,7 +2139,7 @@ static const struct mtk_iommu_plat_data mt8195_data_vdo = {
 	.m4u_plat	= M4U_MT8195,
 	.flags          = HAS_BCLK | HAS_SUB_COMM_2BITS | OUT_ORDER_WR_EN |
 			  WR_THROT_EN | IOVA_34_EN | SHARE_PGTABLE | MTK_IOMMU_TYPE_MM,
-	.hw_list        = &m4ulist,
+	.shared        = &m4u_shared,
 	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,
 	.banks_num      = 1,
 	.banks_enable   = {true},
@@ -2105,7 +2154,7 @@ static const struct mtk_iommu_plat_data mt8195_data_vpp = {
 	.m4u_plat	= M4U_MT8195,
 	.flags          = HAS_BCLK | HAS_SUB_COMM_3BITS | OUT_ORDER_WR_EN |
 			  WR_THROT_EN | IOVA_34_EN | SHARE_PGTABLE | MTK_IOMMU_TYPE_MM,
-	.hw_list        = &m4ulist,
+	.shared        = &m4u_shared,
 	.inv_sel_reg    = REG_MMU_INV_SEL_GEN2,
 	.banks_num      = 1,
 	.banks_enable   = {true},
