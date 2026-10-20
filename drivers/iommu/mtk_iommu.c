@@ -263,6 +263,7 @@ struct mtk_iommu_pgtable {
 	struct io_pgtable_cfg		cfg;
 	struct io_pgtable_ops		*iop;
 	refcount_t			refs;
+	bool				enable_4GB;
 };
 
 struct mtk_iommu_data {
@@ -709,6 +710,7 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 	pgtable = kzalloc_obj(*pgtable);
 	if (!pgtable)
 		return -ENOMEM;
+	pgtable->enable_4GB = data->enable_4GB;
 
 	pgtable->cfg = (struct io_pgtable_cfg) {
 		.quirks = IO_PGTABLE_QUIRK_ARM_NS |
@@ -903,6 +905,7 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 	/* Preparation fixed the table, bank and aperture before any mapping. */
 	frstdata = mtk_iommu_get_frst_data(hw_list);
 	if (dom->pgtable != frstdata->share_pgtable ||
+	    dom->pgtable->enable_4GB != data->enable_4GB ||
 	    dom->bank->id != bankid ||
 	    dom->domain.geometry.aperture_start !=
 		data->plat_data->iova_region[region_id].iova_base ||
@@ -989,7 +992,7 @@ static int mtk_iommu_map(struct iommu_domain *domain, unsigned long iova,
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
 
 	/* The "4GB mode" M4U physically can not use the lower remap of Dram. */
-	if (dom->bank->parent_data->enable_4GB)
+	if (dom->pgtable->enable_4GB)
 		paddr |= BIT_ULL(32);
 
 	/* Synchronize with the tlb_lock */
@@ -1052,7 +1055,7 @@ static phys_addr_t mtk_iommu_iova_to_phys(struct iommu_domain *domain,
 
 	pa = dom->iop->iova_to_phys(dom->iop, iova);
 	if (IS_ENABLED(CONFIG_PHYS_ADDR_T_64BIT) &&
-	    dom->bank->parent_data->enable_4GB &&
+	    dom->pgtable->enable_4GB &&
 	    pa >= MTK_IOMMU_4GB_MODE_REMAP_BASE)
 		pa &= ~BIT_ULL(32);
 
