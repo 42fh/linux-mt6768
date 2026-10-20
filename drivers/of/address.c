@@ -649,12 +649,14 @@ EXPORT_SYMBOL(of_translate_dma_address);
  * of_translate_dma_region - Translate device tree address and size tuple
  * @dev: device tree node for which to translate
  * @prop: pointer into array of cells
+ * @end: pointer past the last available cell
  * @start: return value for the start of the DMA range
  * @length: return value for the length of the DMA range
  *
  * Returns a pointer to the cell immediately following the translated DMA region.
  */
 const __be32 *of_translate_dma_region(struct device_node *dev, const __be32 *prop,
+				      const __be32 *end,
 				      phys_addr_t *start, size_t *length)
 {
 	struct device_node *parent __free(device_node) = __of_get_dma_parent(dev);
@@ -666,12 +668,16 @@ const __be32 *of_translate_dma_region(struct device_node *dev, const __be32 *pro
 
 	na = of_bus_n_addr_cells(parent);
 	ns = of_bus_n_size_cells(parent);
+	if (!OF_CHECK_COUNTS(na, ns) || end - prop < na || end - prop - na < ns)
+		return NULL;
 
 	address = of_translate_dma_address(dev, prop);
 	if (address == OF_BAD_ADDR)
 		return NULL;
 
 	size = of_read_number(prop + na, ns);
+	if ((phys_addr_t)address != address || (size_t)size != size)
+		return NULL;
 
 	if (start)
 		*start = address;

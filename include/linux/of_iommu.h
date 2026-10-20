@@ -11,7 +11,7 @@ struct iommu_ops;
 extern int of_iommu_configure(struct device *dev, struct device_node *master_np,
 			      const u32 *id);
 
-extern void of_iommu_get_resv_regions(struct device *dev,
+extern int of_iommu_get_resv_regions(struct device *dev,
 				      struct list_head *list);
 
 #else
@@ -23,9 +23,10 @@ static inline int of_iommu_configure(struct device *dev,
 	return -ENODEV;
 }
 
-static inline void of_iommu_get_resv_regions(struct device *dev,
+static inline int of_iommu_get_resv_regions(struct device *dev,
 					     struct list_head *list)
 {
+	return 0;
 }
 
 #endif	/* CONFIG_OF_IOMMU */

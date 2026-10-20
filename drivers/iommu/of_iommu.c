@@ -200,8 +200,11 @@ iommu_resv_region_get_type(struct device *dev,
  * device tree bindings on how to use these:
  *
  *   Documentation/devicetree/bindings/reserved-memory/reserved-memory.txt
+ *
+ * Return: zero on success, or an error for malformed data or allocation failure.
+ * The caller must release the list, including entries collected before an error.
  */
-void of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
+int of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
 {
 #if IS_ENABLED(CONFIG_OF_ADDRESS)
 	struct of_phandle_iterator it;
@@ -224,7 +227,7 @@ void of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
 			if (err < 0) {
 				dev_err(dev, "failed to parse memory region %pOF: %d\n",
 					it.node, err);
-				continue;
+				goto put_node;
 			}
 		}
 
@@ -232,6 +235,10 @@ void of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
 		if (!maps)
 			continue;
 
+		if (size <= 0 || size % sizeof(__be32)) {
+			err = -EINVAL;
+			goto put_node;
+		}
 		end = maps + size / sizeof(__be32);
 
 		while (maps < end) {
@@ -248,15 +255,17 @@ void of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
 			np = of_find_node_by_phandle(phandle);
 			if (!np) {
 				dev_warn(dev, "Invalid iommu-addresses phandle\n");
-				break;
+				err = -EINVAL;
+				goto put_node;
 			}
 
 			is_target = np == dev->of_node;
-			maps = of_translate_dma_region(np, maps, &iova, &length);
+			maps = of_translate_dma_region(np, maps, end, &iova, &length);
 			of_node_put(np);
 			if (!maps) {
 				dev_warn(dev, "Cannot translate iommu-addresses region\n");
-				break;
+				err = -EINVAL;
+				goto put_node;
 			}
 			if (!is_target)
 				continue;
@@ -266,16 +275,31 @@ void of_iommu_get_resv_regions(struct device *dev, struct list_head *list)
 
 			if (length == 0) {
 				dev_warn(dev, "Cannot reserve IOVA region of 0 size\n");
-				continue;
+				err = -EINVAL;
+				goto put_node;
+			}
+			if (length - 1 > (phys_addr_t)~0 - iova) {
+				err = -EOVERFLOW;
+				goto put_node;
 			}
 			type = iommu_resv_region_get_type(dev, &phys, iova, length);
 
 			region = iommu_alloc_resv_region(iova, length, prot, type,
 							 GFP_KERNEL);
-			if (region)
-				list_add_tail(&region->list, list);
+			if (!region) {
+				err = -ENOMEM;
+				goto put_node;
+			}
+			list_add_tail(&region->list, list);
 		}
 	}
+	return err == -ENOENT ? 0 : err;
+
+put_node:
+	of_node_put(it.node);
+	return err;
+#else
+	return 0;
 #endif
 }
 EXPORT_SYMBOL(of_iommu_get_resv_regions);
