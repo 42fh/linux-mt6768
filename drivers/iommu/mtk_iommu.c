@@ -1305,9 +1305,20 @@ static void mtk_iommu_get_resv_regions(struct device *dev,
 	const struct mtk_iommu_iova_region *resv, *curdom;
 	struct iommu_resv_region *region;
 	int prot = IOMMU_WRITE | IOMMU_READ;
+	LIST_HEAD(of_regions);
+	int ret;
 
 	if ((int)regionid < 0)
 		return;
+	/* Publish only complete OF results; attach reparses and rejects errors. */
+	ret = of_iommu_get_resv_regions(dev, &of_regions);
+	if (ret) {
+		iommu_put_resv_regions(dev, &of_regions);
+		dev_err(dev, "Cannot collect firmware IOMMU reservations: %d\n", ret);
+		return;
+	}
+	list_splice_tail_init(&of_regions, head);
+
 	curdom = data->plat_data->iova_region + regionid;
 	for (i = 0; i < data->plat_data->iova_region_nr; i++) {
 		resv = data->plat_data->iova_region + i;
