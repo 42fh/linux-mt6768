@@ -1284,6 +1284,11 @@ static int iommu_create_device_direct_mappings(struct iommu_domain *domain,
 				map_size += pg_size;
 				continue;
 			}
+			/* An existing mapping must preserve firmware's identity DMA. */
+			if (phys_addr != (addr ? addr : 1)) {
+				ret = -EEXIST;
+				goto out;
+			}
 
 map_end:
 			if (map_size) {
