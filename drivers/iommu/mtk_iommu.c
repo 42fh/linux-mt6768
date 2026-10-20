@@ -20,6 +20,7 @@
 #include <linux/module.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
+#include <linux/of_iommu.h>
 #include <linux/of_platform.h>
 #include <linux/pci.h>
 #include <linux/platform_device.h>
@@ -836,6 +837,53 @@ static void mtk_iommu_bank_release(struct mtk_iommu_bank_data *bank)
 	dev_warn(bank->parent_dev, "Retaining bank %u page table on removal\n", bank->id);
 }
 
+static int mtk_iommu_check_resv_mappings(struct iommu_domain *domain,
+				       struct device *dev)
+{
+	struct iommu_resv_region *region;
+	LIST_HEAD(regions);
+	unsigned long pg_size;
+	int ret;
+
+	ret = of_iommu_get_resv_regions(dev, &regions);
+	if (ret)
+		goto out;
+	ret = -EINVAL;
+	if (!domain->pgsize_bitmap)
+		goto out;
+	pg_size = 1UL << __ffs(domain->pgsize_bitmap);
+
+	list_for_each_entry(region, &regions, list) {
+		phys_addr_t addr, end;
+
+		if (region->type != IOMMU_RESV_DIRECT &&
+		    region->type != IOMMU_RESV_DIRECT_RELAXABLE)
+			continue;
+		if (!region->length || region->length - 1 > (phys_addr_t)~0 - region->start)
+			goto out;
+		end = region->start + region->length - 1;
+		if (region->start < domain->geometry.aperture_start ||
+		    end > domain->geometry.aperture_end)
+			goto out;
+
+		addr = round_down(region->start, pg_size);
+		for (;;) {
+			/* Offset one distinguishes an identity mapping of page zero. */
+			if (iommu_iova_to_phys(domain, addr ? addr : 1) != (addr ? addr : 1)) {
+				ret = -EFAULT;
+				goto out;
+			}
+			if (end - addr < pg_size)
+				break;
+			addr += pg_size;
+		}
+	}
+	ret = 0;
+out:
+	iommu_put_resv_regions(dev, &regions);
+	return ret;
+}
+
 static int mtk_iommu_attach_device(struct iommu_domain *domain,
 				   struct device *dev, struct iommu_domain *old)
 {
@@ -862,6 +910,11 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 		data->plat_data->iova_region[region_id].iova_base +
 		data->plat_data->iova_region[region_id].size - 1)
 		return -EINVAL;
+
+	/* Core may retry failed direct mappings after attach; never activate a gap. */
+	ret = mtk_iommu_check_resv_mappings(domain, dev);
+	if (ret)
+		return ret;
 
 	mutex_lock(&data->mutex);
 	bank = &data->bank[bankid];
