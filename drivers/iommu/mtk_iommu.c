@@ -28,6 +28,7 @@
 #include <linux/regmap.h>
 #include <linux/refcount.h>
 #include <linux/rcupdate.h>
+#include <linux/rculist.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/soc/mediatek/infracfg.h>
@@ -257,6 +258,7 @@ struct mtk_iommu_bank_data {
 	struct mtk_iommu_pgtable		*pgtable; /* Hardware owns a reference */
 	struct mtk_iommu_domain __rcu	*fault_domain;
 	struct hlist_node		domain_node;
+	struct hlist_node		pgtable_node;
 };
 
 struct mtk_iommu_pgtable {
@@ -264,6 +266,7 @@ struct mtk_iommu_pgtable {
 	struct io_pgtable_ops		*iop;
 	refcount_t			refs;
 	bool				enable_4GB;
+	struct hlist_head		banks;
 };
 
 struct mtk_iommu_data {
@@ -299,12 +302,12 @@ struct mtk_iommu_domain {
 	struct io_pgtable_ops		*iop;
 	struct mtk_iommu_pgtable		*pgtable;
 
-	struct mtk_iommu_bank_data	*bank;
+	u8				bankid;
 	struct iommu_domain		domain;
 	struct hlist_head		fault_banks;
 };
 
-/* Protect reporter membership; IRQ readers use RCU for domain lifetime. */
+/* Protect bank/reporter membership; TLB and IRQ readers use RCU. */
 static DEFINE_SPINLOCK(mtk_iommu_domain_lock);
 
 static int mtk_iommu_bind(struct device *dev)
@@ -418,9 +421,8 @@ static void mtk_iommu_tlb_flush_all(struct mtk_iommu_data *data)
 }
 
 static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
-					   struct mtk_iommu_bank_data *bank)
+					   struct mtk_iommu_pgtable *pgtable, u8 bankid)
 {
-	struct list_head *head = bank->parent_data->hw_list;
 	struct mtk_iommu_bank_data *curbank;
 	struct mtk_iommu_data *data;
 	bool check_pm_status;
@@ -429,11 +431,12 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 	int ret;
 	u32 tmp;
 
-	for_each_m4u(data, head) {
-		curbank = &data->bank[bank->id];
-		/* Pair with release-publication after hardware and PT-base setup. */
-		if (!smp_load_acquire(&curbank->pgtable))
+	rcu_read_lock();
+	hlist_for_each_entry_rcu(curbank, &pgtable->banks, pgtable_node) {
+		if (curbank->id != bankid)
 			continue;
+		data = curbank->parent_data;
+		/* RCU membership is published only after hardware/PT-base setup. */
 
 		/*
 		 * To avoid resume the iommu device frequently when the iommu device
@@ -485,6 +488,7 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 		if (check_pm_status)
 			pm_runtime_put(data->dev);
 	}
+	rcu_read_unlock();
 }
 
 static bool mtk_iommu_report_fault(struct mtk_iommu_bank_data *bank,
@@ -780,7 +784,7 @@ static struct iommu_domain *mtk_iommu_domain_alloc_paging(struct device *dev)
 		kfree(dom);
 		return ERR_PTR(ret);
 	}
-	dom->bank = &data->bank[bankid];
+	dom->bankid = bankid;
 
 	return &dom->domain;
 }
@@ -830,9 +834,16 @@ static void mtk_iommu_bank_forget_domain(struct mtk_iommu_bank_data *bank)
 
 static void mtk_iommu_bank_release(struct mtk_iommu_bank_data *bank)
 {
+	unsigned long flags;
+
 	if (!bank->pgtable)
 		return;
 
+	spin_lock_irqsave(&mtk_iommu_domain_lock, flags);
+	hlist_del_init_rcu(&bank->pgtable_node);
+	spin_unlock_irqrestore(&mtk_iommu_domain_lock, flags);
+	/* Finish TLB readers before disabling PM or releasing provider storage. */
+	synchronize_rcu();
 	devm_free_irq(bank->parent_dev, bank->irq, bank);
 	mtk_iommu_bank_forget_domain(bank);
 	/* No proven walker-stop sequence: preserve its table allocation. */
@@ -895,6 +906,7 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 	struct device *m4udev = data->dev;
 	struct mtk_iommu_bank_data *bank;
 	unsigned int bankid;
+	unsigned long flags;
 	int ret, region_id;
 
 	region_id = mtk_iommu_get_iova_region_id(dev, data->plat_data);
@@ -906,7 +918,7 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 	frstdata = mtk_iommu_get_frst_data(hw_list);
 	if (dom->pgtable != frstdata->share_pgtable ||
 	    dom->pgtable->enable_4GB != data->enable_4GB ||
-	    dom->bank->id != bankid ||
+	    dom->bankid != bankid ||
 	    dom->domain.geometry.aperture_start !=
 		data->plat_data->iova_region[region_id].iova_base ||
 	    dom->domain.geometry.aperture_end !=
@@ -941,6 +953,10 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 		refcount_inc(&dom->pgtable->refs);
 		/* Publish the retained table only after HW and PT-base setup. */
 		smp_store_release(&bank->pgtable, dom->pgtable);
+		spin_lock_irqsave(&mtk_iommu_domain_lock, flags);
+		hlist_add_head_rcu(&bank->pgtable_node, &dom->pgtable->banks);
+		spin_unlock_irqrestore(&mtk_iommu_domain_lock, flags);
+		/* Cover mappings installed before this bank became visible to readers. */
 		mtk_iommu_tlb_flush_all(data);
 
 		pm_runtime_put(m4udev);
@@ -1012,13 +1028,16 @@ static size_t mtk_iommu_unmap(struct iommu_domain *domain,
 static void mtk_iommu_flush_iotlb_all(struct iommu_domain *domain)
 {
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
+	struct mtk_iommu_bank_data *bank;
 	struct mtk_iommu_data *data;
 	bool check_pm_status;
 
-	for_each_m4u(data, dom->bank->parent_data->hw_list) {
-		/* Pair with publication of the retained table after PT-base setup. */
-		if (!smp_load_acquire(&data->bank[dom->bank->id].pgtable))
+	rcu_read_lock();
+	hlist_for_each_entry_rcu(bank, &dom->pgtable->banks, pgtable_node) {
+		if (bank->id != dom->bankid)
 			continue;
+		data = bank->parent_data;
+		/* RCU membership is published only after hardware/PT-base setup. */
 
 		check_pm_status = !MTK_IOMMU_HAS_FLAG(data->plat_data, PM_CLK_AO);
 		if (check_pm_status && pm_runtime_get_if_in_use(data->dev) <= 0)
@@ -1027,6 +1046,7 @@ static void mtk_iommu_flush_iotlb_all(struct iommu_domain *domain)
 		if (check_pm_status)
 			pm_runtime_put(data->dev);
 	}
+	rcu_read_unlock();
 }
 
 static void mtk_iommu_iotlb_sync(struct iommu_domain *domain,
@@ -1035,7 +1055,7 @@ static void mtk_iommu_iotlb_sync(struct iommu_domain *domain,
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
 	size_t length = gather->end - gather->start + 1;
 
-	mtk_iommu_tlb_flush_range_sync(gather->start, length, dom->bank);
+	mtk_iommu_tlb_flush_range_sync(gather->start, length, dom->pgtable, dom->bankid);
 }
 
 static int mtk_iommu_sync_map(struct iommu_domain *domain, unsigned long iova,
@@ -1043,7 +1063,7 @@ static int mtk_iommu_sync_map(struct iommu_domain *domain, unsigned long iova,
 {
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
 
-	mtk_iommu_tlb_flush_range_sync(iova, size, dom->bank);
+	mtk_iommu_tlb_flush_range_sync(iova, size, dom->pgtable, dom->bankid);
 	return 0;
 }
 
@@ -1664,6 +1684,12 @@ static void mtk_iommu_remove(struct platform_device *pdev)
 	iommu_device_sysfs_remove(&data->iommu);
 	iommu_device_unregister(&data->iommu);
 
+	for (i = 0; i < data->plat_data->banks_num; i++) {
+		if (!data->plat_data->banks_enable[i])
+			continue;
+		mtk_iommu_bank_release(&data->bank[i]);
+	}
+
 	list_del(&data->list);
 
 	if (MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
@@ -1674,11 +1700,6 @@ static void mtk_iommu_remove(struct platform_device *pdev)
 			put_device(data->larb_imu[i].dev);
 	}
 	pm_runtime_disable(&pdev->dev);
-	for (i = 0; i < data->plat_data->banks_num; i++) {
-		if (!data->plat_data->banks_enable[i])
-			continue;
-		mtk_iommu_bank_release(&data->bank[i]);
-	}
 	mtk_iommu_pgtable_put(data->share_pgtable);
 }
 
