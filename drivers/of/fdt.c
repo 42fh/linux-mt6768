@@ -1271,6 +1271,37 @@ static void *__init copy_device_tree(void *fdt)
 	return dt;
 }
 
+#ifdef CONFIG_OF_REPHONE_BOOTFB_FIXUP
+#include "rephone-bootfb.h"
+
+static void * __init rephone_bootfb_copy(void *original)
+{
+	void *copy;
+	size_t size;
+	int chosen, ret;
+
+	if (!original || fdt_node_check_compatible(original, 0, "gigaset,rephone"))
+		return original;
+	chosen = fdt_path_offset(original, "/chosen");
+	if (chosen < 0 || !fdt_getprop(original, chosen,
+				     "gigaset,annotate-bootloader-framebuffer", NULL))
+		return original;
+	/* The bounded edit only adds a few properties to existing nodes. */
+	if (fdt_totalsize(original) > INT_MAX - SZ_4K)
+		panic("Rephone framebuffer DT copy too large");
+	size = fdt_totalsize(original) + SZ_4K;
+	copy = early_init_dt_alloc_memory_arch(size, 8);
+	ret = fdt_open_into(original, copy, size);
+	if (!ret)
+		ret = of_rephone_annotate_bootfb(copy);
+	if (ret != 1)
+		panic("Rephone framebuffer annotation failed before device creation: %d", ret);
+	/* Keep the original firmware blob/CRC for raw firmware evidence. */
+	pr_info("Rephone framebuffer annotations applied to private unflatten copy\n");
+	return copy;
+}
+#endif
+
 /**
  * unflatten_device_tree - create tree of device_nodes from flat blob
  *
@@ -1295,6 +1326,10 @@ void __init unflatten_device_tree(void)
 		of_fdt_crc32 = crc32_be(~0, fdt, fdt_totalsize(fdt));
 		fdt = copy_device_tree(fdt);
 	}
+
+#ifdef CONFIG_OF_REPHONE_BOOTFB_FIXUP
+	fdt = rephone_bootfb_copy(fdt);
+#endif
 
 	__unflatten_device_tree(fdt, NULL, &of_root,
 				early_init_dt_alloc_memory_arch, false);

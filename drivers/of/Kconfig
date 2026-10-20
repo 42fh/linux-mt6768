@@ -80,6 +80,18 @@ config OF_KOBJ
 
 # Hardly any platforms need this.  It is safe to select, but only do so if you
 # need it.
+config OF_REPHONE_BOOTFB_FIXUP
+	bool "Rephone LK framebuffer annotation workaround"
+	depends on ARM64 && OF_EARLY_FLATTREE
+	select LIBFDT
+	help
+	  Temporary compatibility for Rephone LK firmware which creates an
+	  unannotated framebuffer reservation. With the explicit chosen-node
+	  gigaset,annotate-bootloader-framebuffer opt-in, annotate that existing
+	  reservation before device creation. Invalid opted-in trees stop boot.
+	  This is not an upstream firmware ABI or a translation enable switch.
+	  Leave disabled for other machines and ordinary builds.
+
 config OF_DYNAMIC
 	bool "Support for dynamic device trees" if OF_UNITTEST
 	select OF_KOBJ
