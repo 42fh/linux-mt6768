@@ -420,7 +420,7 @@ static void mtk_iommu_tlb_flush_all(struct mtk_iommu_data *data)
 }
 
 static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
-					   struct mtk_iommu_pgtable *pgtable, u8 bankid)
+					   struct mtk_iommu_pgtable *pgtable)
 {
 	struct mtk_iommu_bank_data *curbank;
 	struct mtk_iommu_data *data;
@@ -432,8 +432,6 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 
 	rcu_read_lock();
 	hlist_for_each_entry_rcu(curbank, &pgtable->banks, pgtable_node) {
-		if (curbank->id != bankid)
-			continue;
 		data = curbank->parent_data;
 		/* RCU membership is published only after hardware/PT-base setup. */
 
@@ -462,6 +460,8 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 		base = curbank->base;
 
 		spin_lock_irqsave(&curbank->tlb_lock, flags);
+		/* Publish table descriptor updates before invalidating cached walks. */
+		wmb();
 		writel_relaxed(F_INVLD_EN1 | F_INVLD_EN0,
 			       base + data->plat_data->inv_sel_reg);
 
@@ -489,6 +489,16 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 	}
 	rcu_read_unlock();
 }
+
+static void mtk_iommu_tlb_flush_walk(unsigned long iova, size_t size,
+				     size_t granule, void *cookie)
+{
+	mtk_iommu_tlb_flush_range_sync(iova, size, cookie);
+}
+
+static const struct iommu_flush_ops mtk_iommu_flush_ops = {
+	.tlb_flush_walk = mtk_iommu_tlb_flush_walk,
+};
 
 static bool mtk_iommu_report_fault(struct mtk_iommu_bank_data *bank,
 				 unsigned long iova, bool write)
@@ -782,6 +792,7 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 		.pgsize_bitmap = dom->domain.pgsize_bitmap,
 		.ias = MTK_IOMMU_HAS_FLAG(plat_data, IOVA_34_EN) ? 34 : 32,
 		.iommu_dev = data->dev,
+		.tlb = &mtk_iommu_flush_ops,
 	};
 
 	if (MTK_IOMMU_HAS_FLAG(plat_data, PGTABLE_PA_35_EN))
@@ -792,7 +803,7 @@ static int mtk_iommu_domain_finalise(struct mtk_iommu_domain *dom,
 	else
 		pgtable->cfg.oas = 35;
 
-	pgtable->iop = alloc_io_pgtable_ops(ARM_V7S, &pgtable->cfg, data);
+	pgtable->iop = alloc_io_pgtable_ops(ARM_V7S, &pgtable->cfg, pgtable);
 	if (!pgtable->iop) {
 		dev_err(data->dev, "Failed to alloc io pgtable\n");
 		kfree(pgtable);
@@ -1090,8 +1101,6 @@ static void mtk_iommu_flush_iotlb_all(struct iommu_domain *domain)
 
 	rcu_read_lock();
 	hlist_for_each_entry_rcu(bank, &dom->pgtable->banks, pgtable_node) {
-		if (bank->id != dom->bankid)
-			continue;
 		data = bank->parent_data;
 		/* RCU membership is published only after hardware/PT-base setup. */
 
@@ -1111,7 +1120,7 @@ static void mtk_iommu_iotlb_sync(struct iommu_domain *domain,
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
 	size_t length = gather->end - gather->start + 1;
 
-	mtk_iommu_tlb_flush_range_sync(gather->start, length, dom->pgtable, dom->bankid);
+	mtk_iommu_tlb_flush_range_sync(gather->start, length, dom->pgtable);
 }
 
 static int mtk_iommu_sync_map(struct iommu_domain *domain, unsigned long iova,
@@ -1119,7 +1128,7 @@ static int mtk_iommu_sync_map(struct iommu_domain *domain, unsigned long iova,
 {
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
 
-	mtk_iommu_tlb_flush_range_sync(iova, size, dom->pgtable, dom->bankid);
+	mtk_iommu_tlb_flush_range_sync(iova, size, dom->pgtable);
 	return 0;
 }
 
