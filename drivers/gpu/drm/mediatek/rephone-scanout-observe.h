@@ -142,8 +142,8 @@ static int rephone_scanout_native_complete(struct device *dev, struct rephone_sc
 	if (!s->ready)
 		return -EPERM;
 	/* Removal drains in-flight sysfs reads before native power-off can gate MMIO. */
-	s->ready = false;
 	rephone_scanout_remove_group(s);
+	s->ready = false;
 	rephone_scanout_put_clock(s);
 	rephone_scanout_put_runtime(s);
 	s->transferred = true;
