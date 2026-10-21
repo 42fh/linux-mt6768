@@ -804,8 +804,10 @@ static int mtk_drm_bind(struct device *dev)
 		goto err_free;
 
 	ret = aperture_remove_all_conflicting_devices(DRIVER_NAME);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(dev, "Error %d while removing conflicting aperture devices", ret);
+		goto err_deinit;
+	}
 
 	ret = drm_dev_register(drm, 0);
 	if (ret < 0)
