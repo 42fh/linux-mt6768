@@ -937,11 +937,11 @@ static const struct drm_bridge_funcs mtk_dsi_bridge_funcs = {
 	.mode_set = mtk_dsi_bridge_mode_set,
 };
 
-void mtk_dsi_ddp_start(struct device *dev)
+int mtk_dsi_ddp_start(struct device *dev)
 {
 	struct mtk_dsi *dsi = dev_get_drvdata(dev);
 
-	mtk_dsi_poweron(dsi);
+	return mtk_dsi_poweron(dsi);
 }
 
 void mtk_dsi_ddp_stop(struct device *dev)

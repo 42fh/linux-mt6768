@@ -57,6 +57,8 @@ struct mtk_ddp_comp_funcs {
 		       unsigned int h, unsigned int vrefresh,
 		       unsigned int bpc, struct cmdq_pkt *cmdq_pkt);
 	void (*start)(struct device *dev);
+	/* A failing callback must unwind its own partial startup. */
+	int (*start_checked)(struct device *dev);
 	void (*stop)(struct device *dev);
 	void (*register_vblank_cb)(struct device *dev,
 				   void (*vblank_cb)(void *),
@@ -149,10 +151,13 @@ static inline void mtk_ddp_comp_config(struct mtk_ddp_comp *comp,
 		comp->funcs->config(comp->dev, w, h, vrefresh, bpc, cmdq_pkt);
 }
 
-static inline void mtk_ddp_comp_start(struct mtk_ddp_comp *comp)
+static inline int mtk_ddp_comp_start(struct mtk_ddp_comp *comp)
 {
+	if (comp->funcs && comp->funcs->start_checked)
+		return comp->funcs->start_checked(comp->dev);
 	if (comp->funcs && comp->funcs->start)
 		comp->funcs->start(comp->dev);
+	return 0;
 }
 
 static inline void mtk_ddp_comp_stop(struct mtk_ddp_comp *comp)
