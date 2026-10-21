@@ -11,6 +11,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
+#include <soc/mediatek/smi.h>
 #include "rephone-scanout-cycle.h"
 
 struct rephone_larb_observe {
@@ -22,8 +23,12 @@ struct rephone_larb_observe {
 #ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
 int rephone_larb_cycle_status(struct device *dev, u32 *status)
 {
-	struct rephone_larb_observe *s = dev_get_drvdata(dev);
+	struct rephone_larb_observe *s;
 	unsigned int i;
+
+	if (dev->driver && !strcmp(dev->driver->name, "mtk-smi-larb"))
+		return mtk_smi_rephone_larb_status(dev, status);
+	s = dev_get_drvdata(dev);
 
 	if (!s || !pm_runtime_active(dev))
 		return -EHOSTDOWN;

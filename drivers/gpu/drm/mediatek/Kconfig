@@ -44,7 +44,7 @@ config DRM_REPHONE_LARB_OBSERVE
 
 config DRM_REPHONE_SCANOUT_CYCLE
 	bool "Rephone inherited scanout stop/restore diagnostic"
-	depends on DRM_REPHONE_LARB_OBSERVE=y
+	depends on DRM_REPHONE_LARB_OBSERVE=y && MTK_SMI=y
 	help
 	  Private default-off diagnostic. Requires a separate DT opt-in and explicit
 	  owner-coordinated trigger. Stops and restores the measured inherited

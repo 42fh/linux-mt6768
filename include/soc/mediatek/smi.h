@@ -25,6 +25,11 @@ struct mtk_smi_larb_iommu {
 	unsigned char  bank[32];
 };
 
+#ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+/* Private builtin Rephone diagnostic: caller still owns stop/drain sequencing. */
+int mtk_smi_rephone_larb_status(struct device *dev, u32 *status);
+#endif
+
 #endif
 
 #endif

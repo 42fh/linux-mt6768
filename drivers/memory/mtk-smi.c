@@ -12,6 +12,7 @@
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
@@ -781,6 +782,48 @@ static int mtk_smi_larb_parse_reset(struct mtk_smi_larb *larb)
 
 	return 0;
 }
+
+#ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+/* Private builtin diagnostic backend; status is not a complete DMA drain proof. */
+int mtk_smi_rephone_larb_status(struct device *dev, u32 *status)
+{
+	struct mtk_smi_larb *larb;
+	struct resource res;
+	unsigned int i;
+	int ret;
+
+	if (!status || !dev->driver || strcmp(dev->driver->name, "mtk-smi-larb") ||
+	    !of_machine_is_compatible("gigaset,rephone") ||
+	    !of_device_is_compatible(dev->of_node, "mediatek,mt6768-smi-larb") ||
+	    !of_property_read_bool(dev->of_node, "gigaset,translation-cycle-status"))
+		return -EPERM;
+	ret = of_address_to_resource(dev->of_node, 0, &res);
+	if (ret)
+		return ret;
+	if (res.start != 0x14003000 || resource_size(&res) != 0x1000)
+		return -EINVAL;
+	larb = dev_get_drvdata(dev);
+	if (!larb || !larb->mmu || !larb->bank || larb->larbid != 0)
+		return -EAGAIN;
+	ret = pm_runtime_get_if_active(dev);
+	if (ret <= 0)
+		return ret < 0 ? ret : -EHOSTDOWN;
+	ret = -EAGAIN;
+	/* No undeclared client or changed translation bank in this experiment. */
+	if (READ_ONCE(*larb->mmu) != GENMASK(2, 0))
+		goto out;
+	for (i = 0; i < 3; i++)
+		if (READ_ONCE(larb->bank[i]) ||
+		    readl(larb->base + SMI_LARB_NONSEC_CON(i)) != F_MMU_EN)
+			goto out;
+	/* STAT at0 is non-clearing; never read IRQ/interrupt status here. */
+	*status = readl(larb->base);
+	ret = 0;
+out:
+	pm_runtime_put_noidle(dev);
+	return ret;
+}
+#endif
 
 /* Private Rephone diagnostic; never activate a suspended larb for a read. */
 static ssize_t rephone_translation_state_show(struct device *dev,
