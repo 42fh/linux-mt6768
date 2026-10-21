@@ -100,6 +100,7 @@
 
 #define DSI_HSTX_CKL_WC		0x64
 #define HSTX_CKL_WC			GENMASK(15, 2)
+#define HSTX_CKL_WC_AUTO			BIT(16)
 
 #define DSI_RX_DATA0		0x74
 #define DSI_RX_DATA1		0x78
@@ -199,6 +200,7 @@ struct mtk_dsi_driver_data {
 	bool cmdq_long_packet_ctl;
 	bool support_per_frame_lp;
 	bool mt6768_hblank;
+	bool auto_hstx_cklp;
 };
 
 struct mtk_dsi {
@@ -436,7 +438,10 @@ static void mtk_dsi_ps_control(struct mtk_dsi *dsi, bool config_vact)
 	if (config_vact) {
 		vact_nl = FIELD_PREP(VACT_NL, dsi->vm.vactive);
 		writel(vact_nl, dsi->regs + DSI_VACT_NL);
-		writel(ps_wc, dsi->regs + DSI_HSTX_CKL_WC);
+		if (dsi->driver_data->auto_hstx_cklp)
+			writel(HSTX_CKL_WC_AUTO, dsi->regs + DSI_HSTX_CKL_WC);
+		else
+			writel(ps_wc, dsi->regs + DSI_HSTX_CKL_WC);
 	}
 	writel(ps_val, dsi->regs + DSI_PSCTRL);
 }
@@ -1471,6 +1476,7 @@ static const struct mtk_dsi_driver_data mt6768_dsi_driver_data = {
 	.has_shadow_ctl = true,
 	.has_size_ctl = true,
 	.mt6768_hblank = true,
+	.auto_hstx_cklp = true,
 };
 
 static const struct mtk_dsi_driver_data mt8183_dsi_driver_data = {
