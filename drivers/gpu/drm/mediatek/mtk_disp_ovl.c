@@ -668,6 +668,10 @@ static int mtk_disp_ovl_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, ret, "Failed to prepare scanout observer\n");
 	}
 
+	/* Diagnostic ownership must not start native DRM component assembly. */
+	if (priv->rephone_observer)
+		return 0;
+
 	ret = component_add(dev, &mtk_disp_ovl_component_ops);
 	if (ret) {
 		pm_runtime_disable(dev);
@@ -679,7 +683,10 @@ static int mtk_disp_ovl_probe(struct platform_device *pdev)
 
 static void mtk_disp_ovl_remove(struct platform_device *pdev)
 {
-	component_del(&pdev->dev, &mtk_disp_ovl_component_ops);
+	struct mtk_disp_ovl *priv = platform_get_drvdata(pdev);
+
+	if (!priv->rephone_observer)
+		component_del(&pdev->dev, &mtk_disp_ovl_component_ops);
 	pm_runtime_disable(&pdev->dev);
 }
 
