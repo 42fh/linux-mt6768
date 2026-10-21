@@ -232,9 +232,12 @@ static int rephone_native_handoff_park(struct rephone_native_handoff *h)
 	/* Same selected framebuffer/direct-link arrangement as the tested stop. */
 	if (h->before[0].layers != 4 || h->before[1].layers != 2 || h->before[2].layers ||
 	    h->before[0].enable != 1 || h->before[1].enable != 1 ||
-	    h->before[0].source != 1 || h->before[1].source ||
+	    (h->before[0].source != 1 && h->before[0].source != 9) || h->before[1].source ||
 	    h->before[0].ext || h->before[1].ext ||
 	    h->before[0].addr[0] != 0x7cfb0000 || h->before[0].pitch[0] != 4352 ||
+	    (h->before[0].source == 9 &&
+	     (!h->before[0].rdma_enable[3] || h->before[0].addr[3] != 0x7d984000 ||
+	      h->before[0].pitch[3] != 4320 || h->before[0].src_size[3] != 0x09240438)) ||
 	    h->before[0].roi != 0x09240438 || h->before[1].roi != 0x09240438 ||
 	    (h->before[2].enable & ~GENMASK(12, 8)) != 1 ||
 	    h->before[2].roi != 1080 || h->before[2].size1 != 2340 ||
@@ -265,7 +268,7 @@ static int rephone_native_handoff_park(struct rephone_native_handoff *h)
 		goto out;
 	/* Every subsequent failure may have changed inherited scanout. */
 	changed = true;
-	ret = rephone_native_engine_op(engines[0], 0, REPHONE_SCANOUT_STOP_MEMORY,
+	ret = rephone_native_engine_op(engines[0], 0, REPHONE_SCANOUT_STOP_INHERITED,
 				      &h->before[0]);
 	if (ret)
 		goto out;

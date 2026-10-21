@@ -198,6 +198,53 @@ static inline int rephone_scanout_operation(struct device *dev,
 	}
 	if (!c->captured || c->layers != s->layers)
 		return -EINVAL;
+	if (op == REPHONE_SCANOUT_STOP_INHERITED) {
+		/* Native boot precedes the legacy userspace removal of LK's text layer. */
+		if (!of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff"))
+			return -EPERM;
+		if (s->layers != 4 || (c->source != 1 && c->source != 9) || c->ext ||
+		    !c->rdma_enable[0] || c->addr[0] != 0x7cfb0000 ||
+		    c->pitch[0] != 4352 || c->src_size[0] != 0x09240438 ||
+		    (c->source == 9 && (!c->rdma_enable[3] || c->addr[3] != 0x7d984000 ||
+				       c->pitch[3] != 4320 || c->src_size[3] != 0x09240438)))
+			return -EINVAL;
+		if (readl(s->regs + 0x2c) != c->source || readl(s->regs + 0x324))
+			return -EAGAIN;
+		for (i = 0; i < 4; i++) {
+			if (!(c->source & BIT(i)))
+				continue;
+			if (readl(s->regs + 0xf40 + 0x20 * i) != c->addr[i] ||
+			    readl(s->regs + 0x44 + 0x20 * i) != c->pitch[i] ||
+			    readl(s->regs + 0x38 + 0x20 * i) != c->src_size[i])
+				return -EAGAIN;
+			value = readl(s->regs + 0xc0 + 0x20 * i);
+			if ((value & ~(GENMASK(27, 16) | BIT(0))) || !(value & BIT(0)))
+				return -EAGAIN;
+		}
+		c->memory_changed = true;
+		writel(0, s->regs + 0x2c);
+		if (readl(s->regs + 0x2c))
+			return -EIO;
+		for (i = 0; i < 4; i++) {
+			if (!(c->source & BIT(i)))
+				continue;
+			writel(0, s->regs + 0xc0 + 0x20 * i);
+			if (readl(s->regs + 0xc0 + 0x20 * i) & 1)
+				return -EIO;
+		}
+		ret = readl_poll_timeout(s->regs, value, value & BIT(1), 100, 100000);
+		if (ret)
+			return ret;
+		for (i = 0; i < 4; i++) {
+			if (!(c->source & BIT(i)))
+				continue;
+			ret = readl_poll_timeout(s->regs + 0x24c + 4 * i, debug,
+					 !(debug & (BIT(30) | BIT(31))), 100, 100000);
+			if (ret)
+				return ret;
+		}
+		return 0;
+	}
 	if (op == REPHONE_SCANOUT_STOP_MEMORY || op == REPHONE_SCANOUT_RESTORE_MEMORY) {
 		if (s->layers != 4 || c->source != 1 || c->ext || !c->rdma_enable[0])
 			return -EINVAL;
