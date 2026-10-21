@@ -33,6 +33,7 @@
 #include "mtk_ddp_comp.h"
 #include "mtk_disp_drv.h"
 #include "mtk_drm_drv.h"
+#include "rephone-native-handoff.h"
 
 #define DSI_START		0x00
 
@@ -222,6 +223,7 @@ struct mtk_dsi {
 	struct videomode vm;
 	struct mtk_phy_timing phy_timing;
 	int refcount;
+	struct rephone_native_handoff *rephone_handoff;
 	bool enabled;
 	bool lanes_ready;
 	struct mutex transfer_lock;
@@ -714,6 +716,10 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	int ret;
 	u32 bit_per_pixel;
 
+	ret = rephone_native_handoff_park(dsi->rephone_handoff);
+	if (ret)
+		return ret;
+
 	if (++dsi->refcount != 1)
 		return 0;
 
@@ -890,6 +896,7 @@ static void mtk_dsi_bridge_atomic_pre_enable(struct drm_bridge *bridge,
 	ret = mtk_dsi_poweron(dsi);
 	if (ret < 0) {
 		drm_err(drm, "failed to power on dsi\n");
+		rephone_native_handoff_abort(dsi->rephone_handoff);
 		return;
 	}
 
@@ -936,6 +943,20 @@ static const struct drm_bridge_funcs mtk_dsi_bridge_funcs = {
 	.mode_valid = mtk_dsi_bridge_mode_valid,
 	.mode_set = mtk_dsi_bridge_mode_set,
 };
+
+int mtk_dsi_ddp_handoff(struct device *dev)
+{
+	struct mtk_dsi *dsi = dev_get_drvdata(dev);
+
+	return rephone_native_handoff_park(dsi->rephone_handoff);
+}
+
+void mtk_dsi_ddp_handoff_abort(struct device *dev)
+{
+	struct mtk_dsi *dsi = dev_get_drvdata(dev);
+
+	rephone_native_handoff_abort(dsi->rephone_handoff);
+}
 
 int mtk_dsi_ddp_start(struct device *dev)
 {
@@ -1314,6 +1335,10 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	if (IS_ERR(dsi->phy))
 		return dev_err_probe(dev, PTR_ERR(dsi->phy), "Failed to get MIPI-DPHY\n");
 
+	ret = rephone_native_handoff_init(dev, dsi->regs, &dsi->rephone_handoff);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to retain inherited scanout\n");
+
 	irq_num = platform_get_irq(pdev, 0);
 	if (irq_num < 0)
 		return irq_num;
@@ -1404,6 +1429,7 @@ struct platform_driver mtk_dsi_driver = {
 	.remove = mtk_dsi_remove,
 	.driver = {
 		.name = "mtk-dsi",
+		.suppress_bind_attrs = IS_ENABLED(CONFIG_DRM_REPHONE_SCANOUT_CYCLE),
 		.of_match_table = mtk_dsi_of_match,
 	},
 };

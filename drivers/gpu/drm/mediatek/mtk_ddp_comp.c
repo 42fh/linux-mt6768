@@ -318,6 +318,8 @@ static const struct mtk_ddp_comp_funcs ddp_dsc = {
 
 static const struct mtk_ddp_comp_funcs ddp_dsi = {
 	.start_checked = mtk_dsi_ddp_start,
+	.handoff = mtk_dsi_ddp_handoff,
+	.handoff_abort = mtk_dsi_ddp_handoff_abort,
 	.stop = mtk_dsi_ddp_stop,
 	.encoder_index = mtk_dsi_encoder_index,
 };

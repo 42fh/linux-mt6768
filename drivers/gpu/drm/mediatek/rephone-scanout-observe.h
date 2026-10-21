@@ -290,15 +290,30 @@ static int rephone_scanout_observe_init(struct device *dev, struct clk *clk,
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6768-m4u");
 	if (!node)
 		return -ENODEV;
-	ret = of_device_is_available(node) ? rephone_scanout_identity_ready(dev) : 0;
+	if (of_device_is_available(node))
+		ret = rephone_scanout_identity_ready(dev);
+	else
+		ret = of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff") ?
+			-EPERM : 0;
 	of_node_put(node);
 	if (ret)
 		return ret;
-	/* A native DSI component must not complete the DRM graph in this image. */
-	node = of_find_compatible_node(NULL, NULL, "gigaset,rephone-dsi-state-capture");
-	if (!node)
-		return -EPERM;
-	ret = of_device_is_available(node) ? 0 : -EPERM;
+	/* Native assembly requires explicit opt-in at both engine and DSI owner. */
+	if (of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff")) {
+		if (!IS_ENABLED(CONFIG_DRM_REPHONE_SCANOUT_CYCLE) ||
+		    !of_property_read_bool(dev->of_node, "gigaset,scanout-identity-observe"))
+			return -EPERM;
+		node = of_find_compatible_node(NULL, NULL, "mediatek,mt6768-dsi");
+		if (!node)
+			return -EPERM;
+		ret = of_device_is_available(node) &&
+			of_property_read_bool(node, "gigaset,native-scanout-handoff") ? 0 : -EPERM;
+	} else {
+		node = of_find_compatible_node(NULL, NULL, "gigaset,rephone-dsi-state-capture");
+		if (!node)
+			return -EPERM;
+		ret = of_device_is_available(node) ? 0 : -EPERM;
+	}
 	of_node_put(node);
 	if (ret)
 		return ret;

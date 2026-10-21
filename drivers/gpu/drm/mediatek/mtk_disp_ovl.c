@@ -679,7 +679,8 @@ static int mtk_disp_ovl_probe(struct platform_device *pdev)
 	}
 
 	/* Diagnostic ownership must not start native DRM component assembly. */
-	if (priv->rephone_observer)
+	if (priv->rephone_observer &&
+	    !of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff"))
 		return 0;
 
 	ret = component_add(dev, &mtk_disp_ovl_component_ops);
@@ -695,7 +696,8 @@ static void mtk_disp_ovl_remove(struct platform_device *pdev)
 {
 	struct mtk_disp_ovl *priv = platform_get_drvdata(pdev);
 
-	if (!priv->rephone_observer)
+	if (!priv->rephone_observer ||
+	    of_property_read_bool(pdev->dev.of_node, "gigaset,native-scanout-handoff"))
 		component_del(&pdev->dev, &mtk_disp_ovl_component_ops);
 	pm_runtime_disable(&pdev->dev);
 }

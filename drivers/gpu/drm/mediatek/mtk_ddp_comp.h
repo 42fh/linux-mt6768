@@ -59,6 +59,9 @@ struct mtk_ddp_comp_funcs {
 	void (*start)(struct device *dev);
 	/* A failing callback must unwind its own partial startup. */
 	int (*start_checked)(struct device *dev);
+	/* Complete inherited-stream handoff before route/config/start writes. */
+	int (*handoff)(struct device *dev);
+	void (*handoff_abort)(struct device *dev);
 	void (*stop)(struct device *dev);
 	void (*register_vblank_cb)(struct device *dev,
 				   void (*vblank_cb)(void *),
@@ -149,6 +152,19 @@ static inline void mtk_ddp_comp_config(struct mtk_ddp_comp *comp,
 {
 	if (comp->funcs && comp->funcs->config)
 		comp->funcs->config(comp->dev, w, h, vrefresh, bpc, cmdq_pkt);
+}
+
+static inline int mtk_ddp_comp_handoff(struct mtk_ddp_comp *comp)
+{
+	if (comp->funcs && comp->funcs->handoff)
+		return comp->funcs->handoff(comp->dev);
+	return 0;
+}
+
+static inline void mtk_ddp_comp_handoff_abort(struct mtk_ddp_comp *comp)
+{
+	if (comp->funcs && comp->funcs->handoff_abort)
+		comp->funcs->handoff_abort(comp->dev);
 }
 
 static inline int mtk_ddp_comp_start(struct mtk_ddp_comp *comp)

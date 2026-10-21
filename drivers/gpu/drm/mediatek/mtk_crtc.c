@@ -398,6 +398,13 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
 		goto err_mutex_unprepare;
 	}
 
+	/* No native route, mutex membership or configuration writes before handoff. */
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		ret = mtk_ddp_comp_handoff(mtk_crtc->ddp_comp[i]);
+		if (ret)
+			goto err_disable_clocks;
+	}
+
 	for (i = 0; i < mtk_crtc->ddp_comp_nr - 1; i++) {
 		if (!mtk_ddp_comp_connect(mtk_crtc->ddp_comp[i], mtk_crtc->mmsys_dev,
 					  mtk_crtc->ddp_comp[i + 1]->id))
@@ -465,6 +472,7 @@ err_stop_components:
 		if (!mtk_ddp_comp_remove(mtk_crtc->ddp_comp[i], mtk_crtc->mutex))
 			mtk_mutex_remove_comp(mtk_crtc->mutex,
 					      mtk_crtc->ddp_comp[i]->id);
+err_disable_clocks:
 	mtk_crtc_ddp_clk_disable(mtk_crtc);
 err_mutex_unprepare:
 	mtk_mutex_unprepare(mtk_crtc->mutex);
@@ -899,14 +907,14 @@ static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[0];
 	struct drm_device *dev = mtk_crtc->base.dev;
-	int ret;
+	int ret, i;
 
 	drm_dbg_driver(dev, "%s %d\n", __func__, crtc->base.id);
 
 	ret = mtk_ddp_comp_power_on(comp);
 	if (ret < 0) {
 		DRM_DEV_ERROR(comp->dev, "Failed to enable power domain: %d\n", ret);
-		return;
+		goto err_handoff;
 	}
 
 	mtk_drm_update_mm_opp(dev, mtk_crtc->mmsys_dev);
@@ -916,11 +924,16 @@ static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
 	ret = mtk_crtc_ddp_hw_init(mtk_crtc);
 	if (ret) {
 		mtk_ddp_comp_power_off(comp);
-		return;
+		goto err_handoff;
 	}
 
 	drm_crtc_vblank_on(crtc);
 	mtk_crtc->enabled = true;
+	return;
+
+err_handoff:
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++)
+		mtk_ddp_comp_handoff_abort(mtk_crtc->ddp_comp[i]);
 }
 
 static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
