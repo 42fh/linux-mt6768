@@ -12,6 +12,10 @@ static int rephone_scanout_set_buffer(struct device *dev, struct rephone_scanout
 		struct rephone_scanout_context *c, struct rephone_scanout_buffer *buffer)
 {
 	struct rephone_scanout_context parked;
+	struct iommu_domain *domain;
+	u64 off;
+	unsigned long granule;
+	bool translated = of_property_read_bool(dev->of_node, "gigaset,translated-buffer-test");
 	u32 flow, debug;
 	int ret;
 
@@ -20,10 +24,16 @@ static int rephone_scanout_set_buffer(struct device *dev, struct rephone_scanout
 	if (!s || !s->ready || !pm_runtime_active(dev))
 		return -EHOSTDOWN;
 	/* No translation or DMA-operation changes are performed by this helper. */
-	if (device_iommu_mapped(dev) || get_dma_ops(dev) || dev->dma_range_map ||
-	    !dev->dma_mask || dma_get_mask(dev) != DMA_BIT_MASK(32) ||
+	if (!dev->dma_mask || dma_get_mask(dev) != DMA_BIT_MASK(32) ||
 	    dev->coherent_dma_mask != DMA_BIT_MASK(32))
 		return -EPERM;
+	if (translated) {
+		ret = rephone_scanout_identity_ready(dev);
+		if (ret)
+			return ret;
+	} else if (device_iommu_mapped(dev) || get_dma_ops(dev) || dev->dma_range_map) {
+		return -EPERM;
+	}
 	/* Fixed linear, unflipped full-frame ARGB8888 arrangement only. */
 	if (!c || !c->captured || s->layers != 4 || c->layers != 4 ||
 	    !c->memory_changed || !c->engine_changed || c->enable != 1 ||
@@ -37,6 +47,17 @@ static int rephone_scanout_set_buffer(struct device *dev, struct rephone_scanout
 	    buffer->address > DMA_BIT_MASK(32) || !buffer->size ||
 	    buffer->size - 1 > DMA_BIT_MASK(32) - buffer->address)
 		return -ERANGE;
+	if (translated) {
+		domain = iommu_get_domain_for_dev(dev);
+		if (!domain || !domain->pgsize_bitmap)
+			return -EPERM;
+		granule = 1UL << __ffs(domain->pgsize_bitmap);
+		if (granule > PAGE_SIZE || !IS_ALIGNED(buffer->size, PAGE_SIZE))
+			return -ERANGE;
+		for (off = 0; off < buffer->size; off += granule)
+			if (!iommu_iova_to_phys(domain, buffer->address + off + 1))
+				return -EFAULT;
+	}
 	/* Verify every captured physical layer before the sole address write. */
 	parked = *c;
 	parked.enable = 0;

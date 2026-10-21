@@ -44,6 +44,9 @@ struct rephone_dma_scanout_test {
 	struct device *owner;
 	void *cpu;
 	bool attempted, allocated, shown, restored, freed, retained;
+	bool translated, mapping_checked;
+	phys_addr_t first_physical;
+	size_t granules_checked;
 	int result;
 };
 #endif

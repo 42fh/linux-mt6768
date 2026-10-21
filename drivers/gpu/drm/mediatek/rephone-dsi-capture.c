@@ -21,6 +21,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include "rephone-scanout-cycle.h"
+#include "rephone-translated-dma.h"
 
 #ifdef CONFIG_DRM_REPHONE_PANEL_INIT_TEST
 #include <linux/gpio/consumer.h>

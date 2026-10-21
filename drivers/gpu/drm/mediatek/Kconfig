@@ -89,7 +89,7 @@ config DRM_MEDIATEK_HDMI_V2
 	  will be called "mtk_hdmi_ddc_v2".
 
 config DRM_REPHONE_DMA_SCANOUT_TEST
-	bool "Private Rephone guarded direct-DMA scanout test"
+	bool "Private Rephone guarded DMA scanout test"
 	depends on DRM_REPHONE_SCANOUT_CYCLE=y
 	default n
 	help

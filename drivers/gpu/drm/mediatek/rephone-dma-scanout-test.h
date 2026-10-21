@@ -9,6 +9,7 @@ static int rephone_dma_scanout_run(struct device *dev, struct rephone_dsi_native
 	struct resource framebuffer;
 	dma_addr_t address;
 	unsigned int x, y;
+	bool translated = of_property_read_bool(dev->of_node, "gigaset,translated-dma-scanout-test");
 	static const u32 colors[] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff };
 	u32 *pixels;
 	int ret;
@@ -20,6 +21,7 @@ static int rephone_dma_scanout_run(struct device *dev, struct rephone_dsi_native
 	    test->command_attempted || test->recovering || !pm_runtime_active(dev))
 		return -EPERM;
 	s->attempted = true;
+	s->translated = translated;
 	s->owner = rephone_cycle_device(dev, "gigaset,scanout-engines", 0, 0x1400b000,
 					"mediatek-disp-ovl");
 	if (IS_ERR(s->owner)) {
@@ -28,11 +30,17 @@ static int rephone_dma_scanout_run(struct device *dev, struct rephone_dsi_native
 		return ret;
 	}
 	ret = -EPERM;
-	if (device_iommu_mapped(s->owner) || get_dma_ops(s->owner) ||
-	    s->owner->dma_range_map || !s->owner->dma_mask ||
-	    dma_get_mask(s->owner) != DMA_BIT_MASK(32) ||
+	if (!s->owner->dma_mask || dma_get_mask(s->owner) != DMA_BIT_MASK(32) ||
 	    s->owner->coherent_dma_mask != DMA_BIT_MASK(32))
 		goto out;
+	if (translated) {
+		if (!device_iommu_mapped(s->owner) ||
+		    !of_property_read_bool(s->owner->of_node, "gigaset,translated-buffer-test"))
+			goto out;
+	} else if (device_iommu_mapped(s->owner) || get_dma_ops(s->owner) ||
+		   s->owner->dma_range_map) {
+		goto out;
+	}
 	/* Use LK's existing reservation; never introduce a duplicate static node. */
 	node = of_find_compatible_node(NULL, NULL, "mediatek,framebuffer");
 	ret = -ENODEV;
@@ -60,6 +68,14 @@ static int rephone_dma_scanout_run(struct device *dev, struct rephone_dsi_native
 	    (address <= framebuffer.end &&
 	     address + REPHONE_DMA_SCANOUT_SIZE - 1 >= framebuffer.start))
 		goto free;
+	if (translated) {
+		ret = rephone_scanout_dma_mapping(s->owner, s->cpu, address,
+					 REPHONE_DMA_SCANOUT_SIZE, &framebuffer,
+					 &s->first_physical, &s->granules_checked);
+		if (ret)
+			goto free;
+		s->mapping_checked = true;
+	}
 	memset(s->cpu, 0, REPHONE_DMA_SCANOUT_SIZE);
 	pixels = s->cpu;
 	for (y = 0; y < 2340; y++)
@@ -130,11 +146,12 @@ static ssize_t dma_scanout_state_show(struct device *dev, struct device_attribut
 
 	mutex_lock(&test->lock);
 	length = sysfs_emit(buf,
-		"attempted=%u allocated=%u shown=%u restored=%u freed=%u retained=%u result=%d address=%#llx submit_touched=%u restore_touched=%u first_drained=%u second_drained=%u first_result=%d second_result=%d\n",
+		"attempted=%u allocated=%u shown=%u restored=%u freed=%u retained=%u result=%d address=%#llx submit_touched=%u restore_touched=%u first_drained=%u second_drained=%u first_result=%d second_result=%d translated=%u mapping_checked=%u first_physical=%#llx granules_checked=%zu\n",
 		s->attempted, s->allocated, s->shown, s->restored, s->freed, s->retained,
 		s->result, (unsigned long long)s->submit.address, s->submit.touched,
 		s->restore.touched, s->cycles[0].drained, s->cycles[1].drained,
-		s->cycles[0].result, s->cycles[1].result);
+		s->cycles[0].result, s->cycles[1].result, s->translated, s->mapping_checked,
+		(unsigned long long)s->first_physical, s->granules_checked);
 	mutex_unlock(&test->lock);
 	return length;
 }

@@ -105,7 +105,8 @@ static int rephone_dsi_scanout_transition(struct device *dev, struct rephone_dsi
 			goto out;
 	}
 	larb = rephone_cycle_device(dev, "gigaset,scanout-larb", 0, 0x14003000,
-				   "rephone-larb-state-capture");
+			 of_property_read_bool(dev->of_node, "gigaset,translated-dma-scanout-test") ?
+			 "mtk-smi-larb" : "rephone-larb-state-capture");
 	if (IS_ERR(larb)) {
 		ret = PTR_ERR(larb);
 		larb = NULL;
