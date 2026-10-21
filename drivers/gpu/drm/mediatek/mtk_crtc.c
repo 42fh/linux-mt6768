@@ -450,12 +450,22 @@ static int mtk_crtc_ddp_hw_init(struct mtk_crtc *mtk_crtc)
 						  plane_state, NULL);
 	}
 
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		ret = mtk_ddp_comp_handoff_complete(mtk_crtc->ddp_comp[i]);
+		if (ret)
+			goto err_stop_all_components;
+	}
+
 	return 0;
 
+err_stop_all_components:
+	i = mtk_crtc->ddp_comp_nr;
+	goto err_stop_started;
 err_stop_components:
 	/* The failing component owns its partial-start cleanup. */
 	if (i == 1)
 		mtk_ddp_comp_bgclr_in_off(mtk_crtc->ddp_comp[i]);
+err_stop_started:
 	while (--i >= 0) {
 		mtk_ddp_comp_stop(mtk_crtc->ddp_comp[i]);
 		if (i == 1)

@@ -171,8 +171,15 @@ size_t mtk_rdma_get_num_formats(struct device *dev)
 int mtk_rdma_clk_enable(struct device *dev)
 {
 	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
+	int ret;
 
-	return clk_prepare_enable(rdma->clk);
+	ret = rephone_scanout_native_get(dev, rdma->rephone_observer);
+	if (ret)
+		return ret;
+	ret = clk_prepare_enable(rdma->clk);
+	if (ret)
+		rephone_scanout_native_put(dev, rdma->rephone_observer);
+	return ret;
 }
 
 void mtk_rdma_clk_disable(struct device *dev)
@@ -180,6 +187,14 @@ void mtk_rdma_clk_disable(struct device *dev)
 	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
 
 	clk_disable_unprepare(rdma->clk);
+	rephone_scanout_native_put(dev, rdma->rephone_observer);
+}
+
+int mtk_rdma_handoff_complete(struct device *dev)
+{
+	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);
+
+	return rephone_scanout_native_complete(dev, rdma->rephone_observer);
 }
 
 void mtk_rdma_start(struct device *dev)

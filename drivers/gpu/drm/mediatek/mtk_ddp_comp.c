@@ -350,6 +350,7 @@ static const struct mtk_ddp_comp_funcs ddp_od = {
 };
 
 static const struct mtk_ddp_comp_funcs ddp_ovl = {
+	.handoff_complete = mtk_ovl_handoff_complete,
 	.clk_enable = mtk_ovl_clk_enable,
 	.clk_disable = mtk_ovl_clk_disable,
 	.config = mtk_ovl_config,
@@ -380,6 +381,7 @@ static const struct mtk_ddp_comp_funcs ddp_postmask = {
 };
 
 static const struct mtk_ddp_comp_funcs ddp_rdma = {
+	.handoff_complete = mtk_rdma_handoff_complete,
 	.clk_enable = mtk_rdma_clk_enable,
 	.clk_disable = mtk_rdma_clk_disable,
 	.config = mtk_rdma_config,

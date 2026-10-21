@@ -20,7 +20,9 @@ struct rephone_scanout_observe {
 	struct attribute_group group;
 	void __iomem *regs;
 	struct clk *clk;
-	unsigned int layers;
+	struct device *dev;
+	unsigned int layers, native_refs;
+	bool clock_held, runtime_held, transferred, group_registered;
 	bool ready;
 };
 
@@ -74,12 +76,78 @@ static ssize_t rephone_scanout_state_show(struct device *dev,
 
 static void rephone_scanout_put_clock(void *data)
 {
-	clk_disable_unprepare(data);
+	struct rephone_scanout_observe *s = data;
+
+	if (s->clock_held) {
+		s->clock_held = false;
+		clk_disable_unprepare(s->clk);
+	}
 }
 
 static void rephone_scanout_put_runtime(void *data)
 {
-	pm_runtime_put_sync(data);
+	struct rephone_scanout_observe *s = data;
+
+	if (s->runtime_held) {
+		s->runtime_held = false;
+		pm_runtime_put_sync(s->dev);
+	}
+}
+
+static void rephone_scanout_remove_group(void *data)
+{
+	struct rephone_scanout_observe *s = data;
+
+	if (s->group_registered) {
+		s->group_registered = false;
+		sysfs_remove_group(&s->dev->kobj, &s->group);
+	}
+}
+
+/* Native CRTC clock callbacks are serialized for this single Rephone pipeline. */
+static int rephone_scanout_native_get(struct device *dev, struct rephone_scanout_observe *s)
+{
+	int ret;
+
+	if (!of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff"))
+		return 0;
+	if (!s || (!s->ready && !s->transferred))
+		return -EPERM;
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret < 0)
+		return ret;
+	s->native_refs++;
+	return 0;
+}
+
+static void rephone_scanout_native_put(struct device *dev, struct rephone_scanout_observe *s)
+{
+	if (!of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff"))
+		return;
+	if (WARN_ON_ONCE(!s || !s->native_refs))
+		return;
+	s->native_refs--;
+	pm_runtime_put_sync(dev);
+}
+
+/* Called only after the shared handoff and complete native pipeline startup. */
+static int rephone_scanout_native_complete(struct device *dev, struct rephone_scanout_observe *s)
+{
+	if (!of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff"))
+		return 0;
+	if (!s || !s->native_refs)
+		return -EPERM;
+	if (s->transferred)
+		return 0;
+	if (!s->ready)
+		return -EPERM;
+	/* Removal drains in-flight sysfs reads before native power-off can gate MMIO. */
+	s->ready = false;
+	rephone_scanout_remove_group(s);
+	rephone_scanout_put_clock(s);
+	rephone_scanout_put_runtime(s);
+	s->transferred = true;
+	return 0;
 }
 
 static inline int rephone_scanout_operation(struct device *dev,
@@ -322,6 +390,7 @@ static int rephone_scanout_observe_init(struct device *dev, struct clk *clk,
 		return -ENOMEM;
 	s->regs = regs;
 	s->clk = clk;
+	s->dev = dev;
 	s->layers = layers;
 	sysfs_attr_init(&s->attribute.attr);
 	s->attribute.attr.name = "scanout_state";
@@ -332,18 +401,24 @@ static int rephone_scanout_observe_init(struct device *dev, struct clk *clk,
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0)
 		return ret == -EAGAIN ? -EPROBE_DEFER : ret;
-	ret = devm_add_action_or_reset(dev, rephone_scanout_put_runtime, dev);
+	s->runtime_held = true;
+	ret = devm_add_action_or_reset(dev, rephone_scanout_put_runtime, s);
 	if (ret)
 		return ret;
 	ret = clk_prepare_enable(clk);
 	if (ret)
 		return ret;
-	ret = devm_add_action_or_reset(dev, rephone_scanout_put_clock, clk);
+	s->clock_held = true;
+	ret = devm_add_action_or_reset(dev, rephone_scanout_put_clock, s);
 	if (ret)
 		return ret;
 	/* No snapshot at probe, and no IRQ, engine, route or address writes. */
 	s->ready = true;
-	ret = devm_device_add_group(dev, &s->group);
+	ret = sysfs_create_group(&dev->kobj, &s->group);
+	if (ret)
+		return ret;
+	s->group_registered = true;
+	ret = devm_add_action_or_reset(dev, rephone_scanout_remove_group, s);
 	if (ret)
 		return ret;
 	*out = s;

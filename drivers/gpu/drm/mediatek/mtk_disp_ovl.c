@@ -272,8 +272,15 @@ bool mtk_ovl_is_afbc_supported(struct device *dev)
 int mtk_ovl_clk_enable(struct device *dev)
 {
 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+	int ret;
 
-	return clk_prepare_enable(ovl->clk);
+	ret = rephone_scanout_native_get(dev, ovl->rephone_observer);
+	if (ret)
+		return ret;
+	ret = clk_prepare_enable(ovl->clk);
+	if (ret)
+		rephone_scanout_native_put(dev, ovl->rephone_observer);
+	return ret;
 }
 
 void mtk_ovl_clk_disable(struct device *dev)
@@ -281,6 +288,14 @@ void mtk_ovl_clk_disable(struct device *dev)
 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
 
 	clk_disable_unprepare(ovl->clk);
+	rephone_scanout_native_put(dev, ovl->rephone_observer);
+}
+
+int mtk_ovl_handoff_complete(struct device *dev)
+{
+	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+
+	return rephone_scanout_native_complete(dev, ovl->rephone_observer);
 }
 
 void mtk_ovl_start(struct device *dev)
