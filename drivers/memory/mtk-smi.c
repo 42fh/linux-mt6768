@@ -889,7 +889,13 @@ static int __maybe_unused mtk_smi_larb_resume(struct device *dev)
 		mtk_smi_larb_sleep_ctrl_disable(larb);
 
 	/* Configure the basic setting for this larb */
-	return larb_gen->config_port(dev);
+	ret = larb_gen->config_port(dev);
+	if (ret) {
+		if (MTK_SMI_CAPS(larb->larb_gen->flags_general, MTK_SMI_FLAG_SLEEP_CTL))
+			mtk_smi_larb_sleep_ctrl_enable(larb);
+		clk_bulk_disable_unprepare(larb->smi.clk_num, larb->smi.clks);
+	}
+	return ret;
 }
 
 static int __maybe_unused mtk_smi_larb_suspend(struct device *dev)
