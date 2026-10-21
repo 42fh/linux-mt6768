@@ -198,6 +198,7 @@ struct mtk_dsi_driver_data {
 	bool has_size_ctl;
 	bool cmdq_long_packet_ctl;
 	bool support_per_frame_lp;
+	bool mt6768_hblank;
 };
 
 struct mtk_dsi {
@@ -573,9 +574,48 @@ static void mtk_dsi_config_vdo_timing_per_line_lp(struct mtk_dsi *dsi)
 	writel(horizontal_frontporch_byte, dsi->regs + DSI_HFP_WC);
 }
 
-static void mtk_dsi_config_vdo_timing(struct mtk_dsi *dsi)
+/*
+ * MediaTek 2015 MT6768 ddp_dsi.c: packet overhead followed by 4-byte alignment.
+ * Keep all arithmetic wide and reject values outside the 12-bit WC registers.
+ */
+static int mtk_dsi_mt6768_hblank(const struct videomode *vm, unsigned int format,
+				 unsigned long flags, u32 words[3])
+{
+	u64 bytes[3];
+	unsigned int bpp = format == MIPI_DSI_FMT_RGB565 ? 2 : 3;
+	unsigned int overhead[3] = { 4, 10, 12 };
+	unsigned int i;
+
+	bytes[0] = (u64)vm->hsync_len * bpp;
+	bytes[1] = (u64)vm->hback_porch * bpp;
+	bytes[2] = (u64)vm->hfront_porch * bpp;
+	if (flags & MIPI_DSI_MODE_VIDEO_SYNC_PULSE)
+		overhead[0] = 10;
+	else
+		bytes[1] += bytes[0];
+	for (i = 0; i < 3; i++) {
+		if (bytes[i] < overhead[i])
+			return -ERANGE;
+		bytes[i] = ALIGN(bytes[i] - overhead[i], 4);
+		if (bytes[i] > GENMASK(11, 0))
+			return -ERANGE;
+	}
+	for (i = 0; i < 3; i++)
+		words[i] = bytes[i];
+	return 0;
+}
+
+static int mtk_dsi_config_vdo_timing(struct mtk_dsi *dsi)
 {
 	struct videomode *vm = &dsi->vm;
+	u32 words[3];
+	int ret;
+
+	if (dsi->driver_data->mt6768_hblank) {
+		ret = mtk_dsi_mt6768_hblank(vm, dsi->format, dsi->mode_flags, words);
+		if (ret)
+			return ret;
+	}
 
 	writel(vm->vsync_len, dsi->regs + DSI_VSA_NL);
 	writel(vm->vback_porch, dsi->regs + DSI_VBP_NL);
@@ -587,12 +627,17 @@ static void mtk_dsi_config_vdo_timing(struct mtk_dsi *dsi)
 			FIELD_PREP(DSI_WIDTH, vm->hactive),
 			dsi->regs + DSI_SIZE_CON);
 
-	if (dsi->driver_data->support_per_frame_lp)
+	if (dsi->driver_data->mt6768_hblank) {
+		writel(words[0], dsi->regs + DSI_HSA_WC);
+		writel(words[1], dsi->regs + DSI_HBP_WC);
+		writel(words[2], dsi->regs + DSI_HFP_WC);
+	} else if (dsi->driver_data->support_per_frame_lp)
 		mtk_dsi_config_vdo_timing_per_frame_lp(dsi);
 	else
 		mtk_dsi_config_vdo_timing_per_line_lp(dsi);
 
 	mtk_dsi_ps_control(dsi, false);
+	return 0;
 }
 
 static void mtk_dsi_start(struct mtk_dsi *dsi)
@@ -714,7 +759,13 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 {
 	struct device *dev = dsi->host.dev;
 	int ret;
-	u32 bit_per_pixel;
+	u32 bit_per_pixel, words[3];
+
+	if (dsi->driver_data->mt6768_hblank) {
+		ret = mtk_dsi_mt6768_hblank(&dsi->vm, dsi->format, dsi->mode_flags, words);
+		if (ret)
+			return ret;
+	}
 
 	ret = rephone_native_handoff_park(dsi->rephone_handoff);
 	if (ret)
@@ -785,10 +836,15 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 
 	mtk_dsi_ps_control(dsi, true);
 	mtk_dsi_set_vm_cmd(dsi);
-	mtk_dsi_config_vdo_timing(dsi);
+	ret = mtk_dsi_config_vdo_timing(dsi);
+	if (ret)
+		goto err_disable_controller;
 	mtk_dsi_set_interrupt_enable(dsi);
 
 	return 0;
+err_disable_controller:
+	mtk_dsi_disable(dsi);
+	clk_disable_unprepare(dsi->digital_clk);
 err_disable_engine_clk:
 	clk_disable_unprepare(dsi->engine_clk);
 err_phy_power_off:
@@ -928,13 +984,25 @@ mtk_dsi_bridge_mode_valid(struct drm_bridge *bridge,
 			  const struct drm_display_mode *mode)
 {
 	struct mtk_dsi *dsi = bridge_to_dsi(bridge);
+	struct videomode vm;
+	u32 words[3];
 	int bpp;
+
+	if (!dsi->lanes || dsi->lanes > 4)
+		return MODE_ERROR;
+	if (mode->clock <= 0)
+		return MODE_CLOCK_LOW;
+	if (dsi->driver_data->mt6768_hblank) {
+		drm_display_mode_to_videomode(mode, &vm);
+		if (mtk_dsi_mt6768_hblank(&vm, dsi->format, dsi->mode_flags, words))
+			return MODE_BAD_HVALUE;
+	}
 
 	bpp = mipi_dsi_pixel_format_to_bpp(dsi->format);
 	if (bpp < 0)
 		return MODE_ERROR;
 
-	if (mode->clock * bpp / dsi->lanes > 1500000)
+	if ((u64)mode->clock * bpp / dsi->lanes > 1500000)
 		return MODE_CLOCK_HIGH;
 
 	return MODE_OK;
@@ -1396,6 +1464,15 @@ static const struct mtk_dsi_driver_data mt2701_dsi_driver_data = {
 	.reg_shadow_dbg_off = 0x190
 };
 
+static const struct mtk_dsi_driver_data mt6768_dsi_driver_data = {
+	.reg_cmdq_off = 0x200,
+	.reg_vm_cmd_off = 0x130,
+	.reg_shadow_dbg_off = 0x190,
+	.has_shadow_ctl = true,
+	.has_size_ctl = true,
+	.mt6768_hblank = true,
+};
+
 static const struct mtk_dsi_driver_data mt8183_dsi_driver_data = {
 	.reg_cmdq_off = 0x200,
 	.reg_vm_cmd_off = 0x130,
@@ -1423,6 +1500,7 @@ static const struct mtk_dsi_driver_data mt8188_dsi_driver_data = {
 };
 
 static const struct of_device_id mtk_dsi_of_match[] = {
+	{ .compatible = "mediatek,mt6768-dsi", .data = &mt6768_dsi_driver_data },
 	{ .compatible = "mediatek,mt2701-dsi", .data = &mt2701_dsi_driver_data },
 	{ .compatible = "mediatek,mt8167-dsi", .data = &mt2701_dsi_driver_data },
 	{ .compatible = "mediatek,mt8173-dsi", .data = &mt8173_dsi_driver_data },
