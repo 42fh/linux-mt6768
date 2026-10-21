@@ -723,10 +723,14 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	if (++dsi->refcount != 1)
 		return 0;
 
+	ret = rephone_native_handoff_get(dsi->rephone_handoff);
+	if (ret)
+		goto err_refcount;
+
 	ret = mipi_dsi_pixel_format_to_bpp(dsi->format);
 	if (ret < 0) {
 		dev_err(dev, "Unknown MIPI DSI format %d\n", dsi->format);
-		goto err_refcount;
+		goto err_runtime;
 	}
 	bit_per_pixel = ret;
 
@@ -736,13 +740,13 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	ret = clk_set_rate(dsi->hs_clk, dsi->data_rate);
 	if (ret < 0) {
 		dev_err(dev, "Failed to set data rate: %d\n", ret);
-		goto err_refcount;
+		goto err_runtime;
 	}
 
 	ret = phy_power_on(dsi->phy);
 	if (ret < 0) {
 		dev_err(dev, "Failed to power on PHY: %d\n", ret);
-		goto err_refcount;
+		goto err_runtime;
 	}
 
 	ret = clk_prepare_enable(dsi->engine_clk);
@@ -759,6 +763,8 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 
 	mtk_dsi_stop(dsi);
 	mtk_dsi_set_cmd_mode(dsi);
+	rephone_native_handoff_transfer(dsi->rephone_handoff);
+
 	mtk_dsi_enable(dsi);
 
 	if (dsi->driver_data->has_shadow_ctl)
@@ -787,6 +793,8 @@ err_disable_engine_clk:
 	clk_disable_unprepare(dsi->engine_clk);
 err_phy_power_off:
 	phy_power_off(dsi->phy);
+err_runtime:
+	rephone_native_handoff_put(dsi->rephone_handoff);
 err_refcount:
 	dsi->refcount--;
 	return ret;
@@ -822,6 +830,7 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 	clk_disable_unprepare(dsi->digital_clk);
 
 	phy_power_off(dsi->phy);
+	rephone_native_handoff_put(dsi->rephone_handoff);
 
 	dsi->lanes_ready = false;
 }

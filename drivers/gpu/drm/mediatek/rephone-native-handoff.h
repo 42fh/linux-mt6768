@@ -19,22 +19,93 @@ struct rephone_native_handoff {
 	struct mutex lock;
 	struct device *dev;
 	void __iomem *regs;
+	struct clk *engine, *digital;
+	bool engine_held, digital_held, runtime_held, native_active, transferred;
 	bool attempted, parked, recovering;
 	int result;
 	struct rephone_scanout_context before[3];
 };
 
 #if IS_ENABLED(CONFIG_DRM_REPHONE_SCANOUT_CYCLE)
-static void rephone_native_put_runtime(void *data)
+static void rephone_native_handoff_cleanup(void *data)
 {
-	pm_runtime_put_sync(data);
+	struct rephone_native_handoff *h = data;
+
+	if (h->digital_held)
+		clk_disable_unprepare(h->digital);
+	if (h->engine_held)
+		clk_disable_unprepare(h->engine);
+	if (h->runtime_held)
+		pm_runtime_put_sync(h->dev);
+	if (h->native_active)
+		pm_runtime_put_sync(h->dev);
+	h->digital_held = h->engine_held = h->runtime_held = h->native_active = false;
+}
+
+/* Paired with the native DSI driver's first/last power reference. */
+static int rephone_native_handoff_get(struct rephone_native_handoff *h)
+{
+	int ret = 0;
+
+	if (!h)
+		return 0;
+	mutex_lock(&h->lock);
+	if (!h->parked || h->recovering) {
+		ret = -EPERM;
+		goto out;
+	}
+	if (!h->native_active) {
+		ret = pm_runtime_resume_and_get(h->dev);
+		if (ret < 0)
+			goto out;
+		h->native_active = true;
+		ret = 0;
+	}
+out:
+	mutex_unlock(&h->lock);
+	return ret;
+}
+
+static void rephone_native_handoff_put(struct rephone_native_handoff *h)
+{
+	if (!h)
+		return;
+	mutex_lock(&h->lock);
+	if (h->native_active) {
+		h->native_active = false;
+		pm_runtime_put_sync(h->dev);
+	}
+	mutex_unlock(&h->lock);
+}
+
+/* Caller has acquired both native DSI clocks; this cannot gate the controller. */
+static void rephone_native_handoff_transfer(struct rephone_native_handoff *h)
+{
+	if (!h)
+		return;
+	mutex_lock(&h->lock);
+	if (h->parked && !h->recovering && h->native_active && !h->transferred) {
+		if (h->digital_held) {
+			h->digital_held = false;
+			clk_disable_unprepare(h->digital);
+		}
+		if (h->engine_held) {
+			h->engine_held = false;
+			clk_disable_unprepare(h->engine);
+		}
+		if (h->runtime_held) {
+			h->runtime_held = false;
+			pm_runtime_put_sync(h->dev);
+		}
+		h->transferred = true;
+	}
+	mutex_unlock(&h->lock);
 }
 
 static int rephone_native_handoff_init(struct device *dev, void __iomem *regs,
 				      struct rephone_native_handoff **out)
 {
 	struct rephone_native_handoff *h;
-	struct clk *engine, *digital;
 	struct resource res;
 	int ret;
 
@@ -54,24 +125,34 @@ static int rephone_native_handoff_init(struct device *dev, void __iomem *regs,
 	h->dev = dev;
 	h->regs = regs;
 	mutex_init(&h->lock);
-	/* Retain inherited transport clocks without touching the HS PLL or PHY. */
+	/* Resolve and validate clocks before acquiring any inherited holds. */
+	h->engine = devm_clk_get(dev, "engine");
+	if (IS_ERR(h->engine))
+		return PTR_ERR(h->engine);
+	h->digital = devm_clk_get(dev, "digital");
+	if (IS_ERR(h->digital))
+		return PTR_ERR(h->digital);
+	if (clk_get_rate(h->engine) != 273000000 || clk_get_rate(h->digital) != 273000000)
+		return -EINVAL;
+	/* Retain transport clocks without touching the HS PLL or PHY. */
 	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(dev, rephone_native_handoff_cleanup, h);
 	if (ret)
 		return ret;
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0)
 		return ret;
-	ret = devm_add_action_or_reset(dev, rephone_native_put_runtime, dev);
+	h->runtime_held = true;
+	ret = clk_prepare_enable(h->engine);
 	if (ret)
 		return ret;
-	engine = devm_clk_get_enabled(dev, "engine");
-	if (IS_ERR(engine))
-		return PTR_ERR(engine);
-	digital = devm_clk_get_enabled(dev, "digital");
-	if (IS_ERR(digital))
-		return PTR_ERR(digital);
-	if (clk_get_rate(engine) != 273000000 || clk_get_rate(digital) != 273000000)
-		return -EINVAL;
+	h->engine_held = true;
+	ret = clk_prepare_enable(h->digital);
+	if (ret)
+		return ret;
+	h->digital_held = true;
 	*out = h;
 	return 0;
 }
@@ -260,6 +341,18 @@ static inline int rephone_native_handoff_park(struct rephone_native_handoff *h)
 	return h ? -EOPNOTSUPP : 0;
 }
 static inline void rephone_native_handoff_abort(struct rephone_native_handoff *h)
+{
+}
+static inline int rephone_native_handoff_get(struct rephone_native_handoff *h)
+{
+	return h ? -EOPNOTSUPP : 0;
+}
+
+static inline void rephone_native_handoff_put(struct rephone_native_handoff *h)
+{
+}
+
+static inline void rephone_native_handoff_transfer(struct rephone_native_handoff *h)
 {
 }
 #endif
