@@ -4,6 +4,8 @@
  */
 
 #include <linux/clk.h>
+#include <linux/debugfs.h>
+#include <linux/seq_file.h>
 #include <linux/dma-mapping.h>
 #include <linux/interconnect.h>
 #include <linux/mailbox_controller.h>
@@ -21,6 +23,8 @@
 #include <drm/drm_fourcc.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_print.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_modeset_lock.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_vblank.h>
 
@@ -1044,7 +1048,67 @@ static void mtk_crtc_atomic_flush(struct drm_crtc *crtc,
 	mtk_crtc_update_bw(mtk_crtc, false);
 }
 
+/* Private diagnostic for the opt-in Rephone native pipeline only. */
+static int mtk_crtc_native_snapshot_show(struct seq_file *m, void *unused)
+{
+	struct drm_crtc *crtc = m->private;
+	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	int i, idx, ret = 0;
+
+	if (!drm_dev_enter(crtc->dev, &idx))
+		return -ENODEV;
+	drm_modeset_lock_all(crtc->dev);
+	if (!mtk_crtc->enabled || !crtc->state || !crtc->state->active) {
+		ret = -EHOSTDOWN;
+		goto out;
+	}
+	/* Modeset locks alone do not wait for a nonblocking commit's tail. */
+	if (crtc->state->commit &&
+	    !wait_for_completion_timeout(&crtc->state->commit->hw_done,
+					 msecs_to_jiffies(1000))) {
+		ret = -ETIMEDOUT;
+		goto out;
+	}
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+
+		if (!comp->funcs || !comp->funcs->native_snapshot) {
+			ret = -EOPNOTSUPP;
+			break;
+		}
+		seq_printf(m, "component=%s id=%u\n", dev_name(comp->dev), comp->id);
+		ret = comp->funcs->native_snapshot(comp->dev, m);
+		if (ret)
+			break;
+	}
+out:
+	drm_modeset_unlock_all(crtc->dev);
+	drm_dev_exit(idx);
+	return ret;
+}
+DEFINE_SHOW_ATTRIBUTE(mtk_crtc_native_snapshot);
+
+static int mtk_crtc_late_register(struct drm_crtc *crtc)
+{
+	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	int i;
+
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+
+		if (comp->id == DDP_COMPONENT_DSI0 &&
+		    of_property_read_bool(comp->dev->of_node, "gigaset,native-scanout-handoff")) {
+			debugfs_create_file("rephone_native_snapshot", 0400,
+					    crtc->debugfs_entry, crtc,
+					    &mtk_crtc_native_snapshot_fops);
+			break;
+		}
+	}
+	return 0;
+}
+
 static const struct drm_crtc_funcs mtk_crtc_funcs = {
+	.late_register		= mtk_crtc_late_register,
 	.set_config		= drm_atomic_helper_set_config,
 	.page_flip		= drm_atomic_helper_page_flip,
 	.destroy		= mtk_crtc_destroy,

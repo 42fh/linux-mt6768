@@ -190,6 +190,14 @@ void mtk_rdma_clk_disable(struct device *dev)
 	rephone_scanout_native_put(dev, rdma->rephone_observer);
 }
 
+/* Private Rephone native diagnostic, called with DRM commit serialization. */
+int mtk_rdma_native_snapshot(struct device *dev, struct seq_file *m)
+{
+	struct mtk_disp_rdma *priv = dev_get_drvdata(dev);
+
+	return rephone_scanout_native_snapshot(dev, priv->rephone_observer, m);
+}
+
 int mtk_rdma_handoff_complete(struct device *dev)
 {
 	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);

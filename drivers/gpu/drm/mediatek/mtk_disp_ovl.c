@@ -291,6 +291,14 @@ void mtk_ovl_clk_disable(struct device *dev)
 	rephone_scanout_native_put(dev, ovl->rephone_observer);
 }
 
+/* Private Rephone native diagnostic, called with DRM commit serialization. */
+int mtk_ovl_native_snapshot(struct device *dev, struct seq_file *m)
+{
+	struct mtk_disp_ovl *priv = dev_get_drvdata(dev);
+
+	return rephone_scanout_native_snapshot(dev, priv->rephone_observer, m);
+}
+
 int mtk_ovl_handoff_complete(struct device *dev)
 {
 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);

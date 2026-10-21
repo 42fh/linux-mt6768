@@ -14,6 +14,7 @@
 
 #include <drm/drm_modes.h>
 
+struct seq_file;
 struct device;
 struct device_node;
 struct drm_crtc;
@@ -49,6 +50,8 @@ enum mtk_ddp_comp_type {
 struct mtk_ddp_comp;
 struct cmdq_pkt;
 struct mtk_ddp_comp_funcs {
+	/* Private read-only Rephone diagnostic under CRTC modeset locks. */
+	int (*native_snapshot)(struct device *dev, struct seq_file *m);
 	int (*power_on)(struct device *dev);
 	void (*power_off)(struct device *dev);
 	int (*clk_enable)(struct device *dev);

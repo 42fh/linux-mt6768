@@ -4,6 +4,7 @@
 #define __REPHONE_SCANOUT_OBSERVE_H
 
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/iommu.h>
@@ -12,6 +13,7 @@
 #include <linux/of_address.h>
 #include <linux/pm_runtime.h>
 #include <linux/slab.h>
+#include <linux/seq_file.h>
 #include "rephone-scanout-cycle.h"
 
 struct rephone_scanout_observe {
@@ -26,11 +28,8 @@ struct rephone_scanout_observe {
 	bool ready;
 };
 
-static ssize_t rephone_scanout_state_show(struct device *dev,
-					struct device_attribute *attr, char *buf)
+static ssize_t rephone_scanout_state_read(struct rephone_scanout_observe *s, char *buf)
 {
-	struct rephone_scanout_observe *s =
-		container_of(attr, struct rephone_scanout_observe, attribute);
 	static const u32 ovl_offsets[] = { 0, 0xc, 0x20, 0x24, 0x2c, 0x230, 0x234, 0x240, 0x324 };
 	static const u32 rdma_offsets[] = {
 		0x10, 0x14, 0x18, 0x24, 0x2c, 0x40, 0xf00, 0xf0, 0xf4, 0xf8, 0xfc,
@@ -42,9 +41,6 @@ static ssize_t rephone_scanout_state_show(struct device *dev,
 	unsigned int i;
 	int len = 0;
 
-	/* Init retains both power and clock references. No activation on a read. */
-	if (!s->ready || !pm_runtime_active(dev))
-		return -EHOSTDOWN;
 	if (s->layers != 0 && s->layers != 2 && s->layers != 4)
 		return -EINVAL;
 	before = ktime_get_ns();
@@ -72,6 +68,39 @@ static ssize_t rephone_scanout_state_show(struct device *dev,
 			i, layer[i][0], layer[i][1], layer[i][2], layer[i][3], layer[i][4],
 			layer[i][5], layer[i][6], layer[i][7], layer[i][8]);
 	return len;
+}
+
+static ssize_t rephone_scanout_state_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	struct rephone_scanout_observe *s =
+		container_of(attr, struct rephone_scanout_observe, attribute);
+
+	/* Firmware observer retains power/clocks and is retired before transfer. */
+	if (!s->ready || !pm_runtime_active(dev))
+		return -EHOSTDOWN;
+	return rephone_scanout_state_read(s, buf);
+}
+
+/* Caller holds all DRM modeset locks and has waited for commit hw_done. */
+static int rephone_scanout_native_snapshot(struct device *dev,
+					 struct rephone_scanout_observe *s,
+					 struct seq_file *m)
+{
+	char *buf;
+	ssize_t len;
+
+	if (!s || !s->transferred || s->ready || !s->native_refs ||
+	    !pm_runtime_active(dev) || !__clk_is_enabled(s->clk))
+		return -EHOSTDOWN;
+	buf = kzalloc(PAGE_SIZE, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+	len = rephone_scanout_state_read(s, buf);
+	if (len >= 0)
+		seq_write(m, buf, len);
+	kfree(buf);
+	return len < 0 ? len : 0;
 }
 
 static void rephone_scanout_put_clock(void *data)

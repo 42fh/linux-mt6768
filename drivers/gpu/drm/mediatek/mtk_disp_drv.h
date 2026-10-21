@@ -12,6 +12,12 @@
 #include "mtk_mdp_rdma.h"
 #include "mtk_plane.h"
 
+struct seq_file;
+/* Private Rephone diagnostics: callers must serialize native modesets. */
+int mtk_ovl_native_snapshot(struct device *dev, struct seq_file *m);
+int mtk_rdma_native_snapshot(struct device *dev, struct seq_file *m);
+int mtk_dsi_native_snapshot(struct device *dev, struct seq_file *m);
+
 int mtk_aal_clk_enable(struct device *dev);
 void mtk_aal_clk_disable(struct device *dev);
 void mtk_aal_config(struct device *dev, unsigned int w,

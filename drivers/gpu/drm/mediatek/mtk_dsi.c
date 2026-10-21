@@ -5,6 +5,8 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
+#include <linux/seq_file.h>
 #include <linux/component.h>
 #include <linux/iopoll.h>
 #include <linux/irq.h>
@@ -31,6 +33,7 @@
 #include <drm/drm_probe_helper.h>
 
 #include "mtk_ddp_comp.h"
+#include "mtk_disp_drv.h"
 #include "mtk_disp_drv.h"
 #include "mtk_drm_drv.h"
 #include "rephone-native-handoff.h"
@@ -1033,6 +1036,36 @@ static const struct drm_bridge_funcs mtk_dsi_bridge_funcs = {
 	.mode_valid = mtk_dsi_bridge_mode_valid,
 	.mode_set = mtk_dsi_bridge_mode_set,
 };
+
+/* Private read-only native diagnostic; no interrupt acknowledgements or DCS. */
+int mtk_dsi_native_snapshot(struct device *dev, struct seq_file *m)
+{
+	struct mtk_dsi *dsi = dev_get_drvdata(dev);
+	static const u32 offsets[] = {
+		DSI_START, DSI_INTEN, DSI_INTSTA, DSI_CON_CTRL, DSI_MODE_CTRL,
+		DSI_TXRX_CTRL, DSI_PSCTRL, DSI_VSA_NL, DSI_VBP_NL, DSI_VFP_NL,
+		DSI_VACT_NL, DSI_SIZE_CON, DSI_HSA_WC, DSI_HBP_WC, DSI_HFP_WC,
+		DSI_HSTX_CKL_WC, DSI_PHY_LCCON, DSI_PHY_LD0CON,
+		DSI_PHY_TIMECON0, DSI_PHY_TIMECON1, DSI_PHY_TIMECON2, DSI_PHY_TIMECON3,
+	};
+	unsigned int i;
+	int ret = 0;
+
+	mutex_lock(&dsi->transfer_lock);
+	if (!of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff") ||
+	    dsi->refcount <= 0 || !dsi->enabled || !pm_runtime_active(dev) ||
+	    !__clk_is_enabled(dsi->engine_clk) || !__clk_is_enabled(dsi->digital_clk)) {
+		ret = -EHOSTDOWN;
+		goto out;
+	}
+	seq_printf(m, "refcount=%d enabled=%u lanes_ready=%u data_rate=%u\n",
+		   dsi->refcount, dsi->enabled, dsi->lanes_ready, dsi->data_rate);
+	for (i = 0; i < ARRAY_SIZE(offsets); i++)
+		seq_printf(m, "reg[%#x]=%#x\n", offsets[i], readl(dsi->regs + offsets[i]));
+out:
+	mutex_unlock(&dsi->transfer_lock);
+	return ret;
+}
 
 int mtk_dsi_ddp_handoff(struct device *dev)
 {
