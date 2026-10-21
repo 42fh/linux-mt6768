@@ -20,7 +20,7 @@ struct rephone_native_handoff {
 	struct device *dev;
 	void __iomem *regs;
 	struct clk *engine, *digital;
-	bool engine_held, digital_held, runtime_held, native_active, transferred;
+	bool engine_held, digital_held, runtime_held, native_active, native_clocks, transferred;
 	bool attempted, parked, recovering;
 	int result;
 	struct rephone_scanout_context before[3];
@@ -39,7 +39,7 @@ static void rephone_native_handoff_cleanup(void *data)
 		pm_runtime_put_sync(h->dev);
 	if (h->native_active)
 		pm_runtime_put_sync(h->dev);
-	h->digital_held = h->engine_held = h->runtime_held = h->native_active = false;
+	h->digital_held = h->engine_held = h->runtime_held = h->native_active = h->native_clocks = false;
 }
 
 /* Paired with the native DSI driver's first/last power reference. */
@@ -73,6 +73,7 @@ static void rephone_native_handoff_put(struct rephone_native_handoff *h)
 	mutex_lock(&h->lock);
 	if (h->native_active) {
 		h->native_active = false;
+		h->native_clocks = false;
 		pm_runtime_put_sync(h->dev);
 	}
 	mutex_unlock(&h->lock);
@@ -84,7 +85,9 @@ static void rephone_native_handoff_transfer(struct rephone_native_handoff *h)
 	if (!h)
 		return;
 	mutex_lock(&h->lock);
-	if (h->parked && !h->recovering && h->native_active && !h->transferred) {
+	if (h->parked && !h->recovering && h->native_active)
+		h->native_clocks = true;
+	if (h->native_clocks && !h->recovering && !h->transferred) {
 		if (h->digital_held) {
 			h->digital_held = false;
 			clk_disable_unprepare(h->digital);
@@ -322,7 +325,9 @@ static void rephone_native_handoff_abort(struct rephone_native_handoff *h)
 	if (h->parked && !h->recovering) {
 		h->recovering = true;
 		h->result = -EIO;
-		writel(0, h->regs + 0x000);
+		/* Native power-off may already have gated the DSI controller. */
+		if ((h->engine_held && h->digital_held) || h->native_clocks)
+			writel(0, h->regs + 0x000);
 		dev_crit(h->dev, "Native startup failed after handoff; recovery reboot\n");
 		orderly_reboot();
 	}
