@@ -8,6 +8,7 @@
 #include <linux/ioport.h>
 #include <linux/mm.h>
 #include <linux/scatterlist.h>
+#include <linux/sizes.h>
 
 static inline int rephone_scanout_dma_mapping(struct device *dev, void *cpu,
 		dma_addr_t address, size_t size, const struct resource *firmware,
@@ -33,7 +34,8 @@ static inline int rephone_scanout_dma_mapping(struct device *dev, void *cpu,
 	    !domain->pgsize_bitmap)
 		return -EPERM;
 	granule = 1UL << __ffs(domain->pgsize_bitmap);
-	if (granule > PAGE_SIZE || address < domain->geometry.aperture_start ||
+	if (granule < SZ_4K || granule > PAGE_SIZE ||
+	    address < domain->geometry.aperture_start ||
 	    address + size - 1 > domain->geometry.aperture_end)
 		return -ERANGE;
 	/* WC allocations can be vmapped/noncontiguous: never virt_to_phys(cpu). */
@@ -54,7 +56,8 @@ static inline int rephone_scanout_dma_mapping(struct device *dev, void *cpu,
 		for (off = 0; off < sg->length; off += granule) {
 			dma_addr_t iova = address + done + off;
 
-			if (iommu_iova_to_phys(domain, iova) != physical + off) {
+			/* Offset one distinguishes a valid physical page zero from a gap. */
+			if (iommu_iova_to_phys(domain, iova + 1) != physical + off + 1) {
 				ret = -EFAULT;
 				goto out;
 			}
