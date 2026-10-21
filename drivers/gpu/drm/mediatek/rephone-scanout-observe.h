@@ -6,6 +6,8 @@
 #include <linux/clk.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/iommu.h>
+#include <linux/of_iommu.h>
 #include <linux/ktime.h>
 #include <linux/of_address.h>
 #include <linux/pm_runtime.h>
@@ -183,6 +185,70 @@ static inline int rephone_scanout_operation(struct device *dev,
 	return 0;
 }
 
+/* Private boot diagnostic: verify the whole reservation before larb PM writes. */
+static int rephone_scanout_identity_ready(struct device *dev)
+{
+	struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
+	struct iommu_resv_region *region;
+	struct device_node *node;
+	struct resource res;
+	LIST_HEAD(regions);
+	phys_addr_t addr;
+	unsigned int count = 0;
+	int ret;
+
+	if (!of_property_read_bool(dev->of_node, "gigaset,scanout-identity-observe"))
+		return -EPERM;
+	if (!domain)
+		return -EPROBE_DEFER;
+	if (domain->type != IOMMU_DOMAIN_DMA && domain->type != IOMMU_DOMAIN_DMA_FQ)
+		return -EINVAL;
+	if (!(domain->pgsize_bitmap & PAGE_SIZE) ||
+	    of_property_count_u32_elems(dev->of_node, "memory-region") != 1)
+		return -EINVAL;
+	node = of_parse_phandle(dev->of_node, "memory-region", 0);
+	if (!node)
+		return -EINVAL;
+	ret = of_device_is_compatible(node, "mediatek,framebuffer") &&
+	      of_property_read_bool(node, "no-map") ?
+	      of_address_to_resource(node, 0, &res) : -EINVAL;
+	of_node_put(node);
+	if (ret)
+		return ret;
+	if (res.end < res.start || res.end >= BIT_ULL(32) ||
+	    !IS_ALIGNED(res.start, PAGE_SIZE) ||
+	    !IS_ALIGNED(resource_size(&res), PAGE_SIZE) ||
+	    res.start < domain->geometry.aperture_start ||
+	    res.end > domain->geometry.aperture_end)
+		return -EINVAL;
+	ret = of_iommu_get_resv_regions(dev, &regions);
+	if (ret)
+		goto out;
+	list_for_each_entry(region, &regions, list) {
+		if (++count != 1 || region->type != IOMMU_RESV_DIRECT ||
+		    region->start != res.start || region->length != resource_size(&res) ||
+		    (region->prot & (IOMMU_READ | IOMMU_WRITE)) != (IOMMU_READ | IOMMU_WRITE)) {
+			ret = -EINVAL;
+			goto out;
+		}
+	}
+	if (count != 1) {
+		ret = -EINVAL;
+		goto out;
+	}
+	for (addr = res.start; addr <= res.end; addr += PAGE_SIZE) {
+		/* Page zero requires a nonzero offset to distinguish an absent PTE. */
+		if (iommu_iova_to_phys(domain, addr ? addr : 1) != (addr ? addr : 1)) {
+			ret = -EFAULT;
+			goto out;
+		}
+	}
+	ret = 0;
+out:
+	iommu_put_resv_regions(dev, &regions);
+	return ret;
+}
+
 static int rephone_scanout_observe_init(struct device *dev, struct clk *clk,
 				       void __iomem *regs, unsigned int layers,
 				       unsigned int addr,
@@ -209,7 +275,7 @@ static int rephone_scanout_observe_init(struct device *dev, struct clk *clk,
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6768-m4u");
 	if (!node)
 		return -ENODEV;
-	ret = of_device_is_available(node) ? -EPERM : 0;
+	ret = of_device_is_available(node) ? rephone_scanout_identity_ready(dev) : 0;
 	of_node_put(node);
 	if (ret)
 		return ret;
@@ -235,7 +301,7 @@ static int rephone_scanout_observe_init(struct device *dev, struct clk *clk,
 	s->group.attrs = s->attributes;
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0)
-		return ret;
+		return ret == -EAGAIN ? -EPROBE_DEFER : ret;
 	ret = devm_add_action_or_reset(dev, rephone_scanout_put_runtime, dev);
 	if (ret)
 		return ret;
