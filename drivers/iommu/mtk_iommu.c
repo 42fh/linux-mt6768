@@ -1575,6 +1575,63 @@ err_larbdev_put:
 	return ret;
 }
 
+/* Private bank0 configuration observation; no IRQ/fault/status side effects. */
+static ssize_t rephone_translation_state_show(struct device *dev,
+					    struct device_attribute *attr, char *buf)
+{
+	struct mtk_iommu_data *data = dev_get_drvdata(dev);
+	struct mtk_iommu_pgtable *pgtable;
+	u32 expected, base, dcm, ctrl;
+	int ret;
+
+	ret = pm_runtime_get_if_active(dev);
+	if (ret <= 0)
+		return ret < 0 ? ret : -EHOSTDOWN;
+	mutex_lock(&data->mutex);
+	pgtable = data->bank[0].pgtable;
+	if (!pgtable) {
+		ret = -ENODATA;
+		goto out;
+	}
+	expected = pgtable->cfg.arm_v7s_cfg.ttbr;
+	base = readl(data->bank[0].base + REG_MMU_PT_BASE_ADDR);
+	dcm = readl(data->bank[0].base + REG_MMU_DCM_DIS);
+	ctrl = readl(data->bank[0].base + REG_MMU_CTRL_REG);
+	ret = sysfs_emit(buf, "expected_pt=%#x pt=%#x dcm=%#x ctrl=%#x\n",
+			 expected, base, dcm, ctrl);
+out:
+	mutex_unlock(&data->mutex);
+	pm_runtime_put_noidle(dev);
+	return ret;
+}
+static DEVICE_ATTR(rephone_translation_state, 0400, rephone_translation_state_show, NULL);
+
+static struct attribute *rephone_mmu_translation_attrs[] = {
+	&dev_attr_rephone_translation_state.attr,
+	NULL,
+};
+static const struct attribute_group rephone_mmu_translation_group = {
+	.attrs = rephone_mmu_translation_attrs,
+};
+
+static int rephone_mmu_translation_init(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct mtk_iommu_data *data = dev_get_drvdata(dev);
+	struct resource *res;
+
+	if (!of_property_read_bool(dev->of_node, "gigaset,observe-translation-state"))
+		return 0;
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!IS_ENABLED(CONFIG_DRM_REPHONE_LARB_OBSERVE) ||
+	    !of_machine_is_compatible("gigaset,rephone") ||
+	    !of_device_is_compatible(dev->of_node, "mediatek,mt6768-m4u") ||
+	    !res || res->start != 0x10205000 || resource_size(res) != 0x1000 ||
+	    data->plat_data->banks_num != 1 || !data->plat_data->banks_enable[0])
+		return -EINVAL;
+	return devm_device_add_group(dev, &rephone_mmu_translation_group);
+}
+
 static int mtk_iommu_probe(struct platform_device *pdev)
 {
 	struct mtk_iommu_data   *data;
@@ -1705,6 +1762,9 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, data);
 	mutex_init(&data->mutex);
 
+	ret = rephone_mmu_translation_init(pdev);
+	if (ret)
+		goto out_release_larbs;
 	ret = mtk_iommu_shared_get(data);
 	if (ret)
 		goto out_release_larbs;

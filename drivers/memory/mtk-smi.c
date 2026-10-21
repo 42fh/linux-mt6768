@@ -782,6 +782,57 @@ static int mtk_smi_larb_parse_reset(struct mtk_smi_larb *larb)
 	return 0;
 }
 
+/* Private Rephone diagnostic; never activate a suspended larb for a read. */
+static ssize_t rephone_translation_state_show(struct device *dev,
+					    struct device_attribute *attr, char *buf)
+{
+	struct mtk_smi_larb *larb = dev_get_drvdata(dev);
+	u32 mask, ports[3];
+	u8 banks[3];
+	unsigned int i;
+	int ret;
+
+	if (!larb->mmu || !larb->bank || larb->larbid != 0)
+		return -EAGAIN;
+	ret = pm_runtime_get_if_active(dev);
+	if (ret <= 0)
+		return ret < 0 ? ret : -EHOSTDOWN;
+	mask = READ_ONCE(*larb->mmu);
+	for (i = 0; i < ARRAY_SIZE(ports); i++) {
+		banks[i] = READ_ONCE(larb->bank[i]);
+		ports[i] = readl(larb->base + SMI_LARB_NONSEC_CON(i));
+	}
+	pm_runtime_put_noidle(dev);
+	return sysfs_emit(buf, "mask=%#x bank0=%u bank1=%u bank2=%u "
+			  "port0=%#x port1=%#x port2=%#x\n", mask,
+			  banks[0], banks[1], banks[2], ports[0], ports[1], ports[2]);
+}
+static DEVICE_ATTR(rephone_translation_state, 0400, rephone_translation_state_show, NULL);
+
+static struct attribute *rephone_larb_translation_attrs[] = {
+	&dev_attr_rephone_translation_state.attr,
+	NULL,
+};
+static const struct attribute_group rephone_larb_translation_group = {
+	.attrs = rephone_larb_translation_attrs,
+};
+
+static int rephone_larb_translation_init(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct resource *res;
+
+	if (!of_property_read_bool(dev->of_node, "gigaset,observe-translation-state"))
+		return 0;
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!IS_ENABLED(CONFIG_DRM_REPHONE_LARB_OBSERVE) ||
+	    !of_machine_is_compatible("gigaset,rephone") ||
+	    !of_device_is_compatible(dev->of_node, "mediatek,mt6768-smi-larb") ||
+	    !res || res->start != 0x14003000 || resource_size(res) != 0x1000)
+		return -EINVAL;
+	return devm_device_add_group(dev, &rephone_larb_translation_group);
+}
+
 static int mtk_smi_larb_probe(struct platform_device *pdev)
 {
 	struct mtk_smi_larb *larb;
@@ -832,6 +883,9 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 
 pm_runtime_en:
 	pm_runtime_enable(dev);
+	ret = rephone_larb_translation_init(pdev);
+	if (ret)
+		goto err_pm_disable;
 	ret = component_add(dev, &mtk_smi_larb_component_ops);
 	if (ret)
 		goto err_pm_disable;
