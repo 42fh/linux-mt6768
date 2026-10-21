@@ -113,6 +113,8 @@ static int rephone_panel_probe(struct mipi_dsi_device *dsi)
 				   &rephone_panel_funcs, DRM_MODE_CONNECTOR_DSI);
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
+	/* DCS prepare/unprepare require the DSI host clocks and LP command path. */
+	ctx->panel.prepare_prev_first = true;
 	mutex_init(&ctx->lock);
 	ret = of_get_drm_panel_display_mode(dev->of_node, &ctx->mode, NULL);
 	if (ret)
