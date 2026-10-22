@@ -198,6 +198,14 @@ int mtk_rdma_native_snapshot(struct device *dev, struct seq_file *m)
 	return rephone_scanout_native_snapshot(dev, priv->rephone_observer, m);
 }
 
+/* Caller serializes native commits and retains power until the full path drains. */
+int mtk_rdma_native_quiesce(struct device *dev)
+{
+	struct mtk_disp_rdma *priv = dev_get_drvdata(dev);
+
+	return rephone_scanout_native_quiesce(dev, priv->rephone_observer);
+}
+
 int mtk_rdma_handoff_complete(struct device *dev)
 {
 	struct mtk_disp_rdma *rdma = dev_get_drvdata(dev);

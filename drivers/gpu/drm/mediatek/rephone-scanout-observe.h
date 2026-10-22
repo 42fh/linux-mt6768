@@ -103,6 +103,68 @@ static int rephone_scanout_native_snapshot(struct device *dev,
 	return len < 0 ? len : 0;
 }
 
+/* Native commit tail only: all engine/larb power references remain held. */
+static int rephone_scanout_native_quiesce(struct device *dev,
+					struct rephone_scanout_observe *s)
+{
+	u32 value;
+	unsigned int i;
+	int ret;
+
+	if (!s || !s->transferred || s->ready || !s->native_refs ||
+	    !pm_runtime_active(dev) || !__clk_is_enabled(s->clk))
+		return -EHOSTDOWN;
+	if (s->layers != 0 && s->layers != 2 && s->layers != 4)
+		return -EINVAL;
+	if (!of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff"))
+		return -EPERM;
+
+	if (s->layers) {
+		/* Extended layers need their own fetcher/idle accounting. */
+		if (readl(s->regs + 0x324) ||
+		    (readl(s->regs + 0x2c) & ~GENMASK(s->layers - 1, 0)))
+			return -EOPNOTSUPP;
+		/* Check every fetcher before the first write; upper bits are FIFO status. */
+		for (i = 0; i < s->layers; i++)
+			if (readl(s->regs + 0xc0 + 0x20 * i) &
+			    ~(GENMASK(27, 16) | BIT(0)))
+				return -EOPNOTSUPP;
+		writel(0, s->regs + 0x2c);
+		if (readl(s->regs + 0x2c))
+			return -EIO;
+		for (i = 0; i < s->layers; i++) {
+			/* Do not replay the read-only FIFO status as configuration. */
+			writel(0, s->regs + 0xc0 + 0x20 * i);
+			if (readl(s->regs + 0xc0 + 0x20 * i) & BIT(0))
+				return -EIO;
+		}
+		ret = readl_poll_timeout(s->regs, value, value & BIT(1), 100, 100000);
+		if (ret)
+			return ret;
+		for (i = 0; i < s->layers; i++) {
+			ret = readl_poll_timeout(s->regs + 0x24c + 4 * i, value,
+					 !(value & (BIT(30) | BIT(31))), 100, 100000);
+			if (ret)
+				return ret;
+		}
+		writel(0, s->regs + 0xc);
+		if (readl(s->regs + 0xc) & BIT(0))
+			return -EIO;
+		return readl_poll_timeout(s->regs + 0x240, value,
+			(value & 0x3ff) == 1 || (value & 0x3ff) == 2, 100, 100000);
+	}
+
+	/* This pipeline uses RDMA direct-link, with no independent memory reader. */
+	value = readl(s->regs + 0x10);
+	if ((value & ~(GENMASK(12, 8) | BIT(0))) ||
+	    readl(s->regs + 0xf00) || readl(s->regs + 0x2c))
+		return -EOPNOTSUPP;
+	writel(0, s->regs + 0x10);
+	if (readl(s->regs + 0x10) & BIT(0))
+		return -EIO;
+	return readl_poll_timeout(s->regs + 0x10, value, !(value & BIT(12)), 100, 100000);
+}
+
 static void rephone_scanout_put_clock(void *data)
 {
 	struct rephone_scanout_observe *s = data;
