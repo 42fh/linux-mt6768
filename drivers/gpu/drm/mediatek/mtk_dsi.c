@@ -232,6 +232,7 @@ struct mtk_dsi {
 	struct rephone_native_handoff *rephone_handoff;
 	bool enabled;
 	bool lanes_ready;
+	bool shutdown_failed;
 	struct mutex transfer_lock;
 	spinlock_t irq_lock;
 	u8 rx_data[16];
@@ -769,6 +770,9 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	int ret;
 	u32 bit_per_pixel, words[3];
 
+	if (dsi->shutdown_failed)
+		return -EIO;
+
 	if (dsi->driver_data->mt6768_hblank) {
 		ret = mtk_dsi_mt6768_hblank(&dsi->vm, dsi->format, dsi->mode_flags, words);
 		if (ret)
@@ -872,13 +876,41 @@ err_refcount:
 	return ret;
 }
 
+/* Called with transfer_lock and the final native power reference held. */
+static int mtk_dsi_native_stop(struct mtk_dsi *dsi)
+{
+	u32 val;
+	int ret;
+
+	mtk_dsi_stop(dsi);
+	if (readl(dsi->regs + DSI_START))
+		return -EIO;
+	ret = readl_poll_timeout(dsi->regs + DSI_INTSTA, val,
+				 !(val & DSI_BUSY), 1000, 100000);
+	if (ret)
+		return ret;
+
+	/* No VM_DONE is expected from a stopped, idle video stream. */
+	mtk_dsi_set_cmd_mode(dsi);
+	if (readl(dsi->regs + DSI_MODE_CTRL) & MODE)
+		return -EIO;
+	return 0;
+}
+
 static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 {
-	if (WARN_ON(dsi->refcount == 0))
-		return;
+	int ret;
 
-	if (--dsi->refcount != 0)
-		return;
+	mutex_lock(&dsi->transfer_lock);
+	if (dsi->shutdown_failed)
+		goto unlock;
+	if (WARN_ON(dsi->refcount == 0))
+		goto unlock;
+
+	if (dsi->refcount > 1) {
+		dsi->refcount--;
+		goto unlock;
+	}
 
 	/*
 	 * mtk_dsi_stop() and mtk_dsi_start() is asymmetric, since
@@ -887,9 +919,20 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 	 * mtk_dsi_start() needs to be called in mtk_output_dsi_enable(),
 	 * after dsi is fully set.
 	 */
-	mtk_dsi_stop(dsi);
-
-	mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
+	if (dsi->rephone_handoff) {
+		ret = mtk_dsi_native_stop(dsi);
+		if (ret) {
+			/* Keep the last reference and clocks for recovery, not retry. */
+			dsi->shutdown_failed = true;
+			dev_err(dsi->host.dev, "Native DSI stop failed: %d\n", ret);
+			rephone_native_handoff_abort(dsi->rephone_handoff);
+			goto unlock;
+		}
+	} else {
+		mtk_dsi_stop(dsi);
+		mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
+	}
+	dsi->refcount--;
 	mtk_dsi_reset_engine(dsi);
 	mtk_dsi_lane0_ulp_mode_enter(dsi);
 	mtk_dsi_clk_ulp_mode_enter(dsi);
@@ -905,11 +948,13 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 	rephone_native_handoff_put(dsi->rephone_handoff);
 
 	dsi->lanes_ready = false;
+unlock:
+	mutex_unlock(&dsi->transfer_lock);
 }
 
 static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
 {
-	if (dsi->enabled)
+	if (dsi->enabled || dsi->shutdown_failed)
 		return;
 
 	mtk_dsi_set_mode(dsi);
@@ -1360,7 +1405,7 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 		return ret;
 
 	mutex_lock(&dsi->transfer_lock);
-	if (dsi->refcount <= 0) {
+	if (dsi->refcount <= 0 || dsi->shutdown_failed) {
 		mutex_unlock(&dsi->transfer_lock);
 		return -EHOSTDOWN;
 	}
