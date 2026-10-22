@@ -1112,6 +1112,36 @@ out:
 	return ret;
 }
 
+int mtk_dsi_native_quiesce(struct device *dev)
+{
+	struct mtk_dsi *dsi = dev_get_drvdata(dev);
+	int ret;
+
+	mutex_lock(&dsi->transfer_lock);
+	if (!dsi->rephone_handoff || dsi->shutdown_failed || dsi->refcount <= 0 ||
+	    !pm_runtime_active(dev) || !__clk_is_enabled(dsi->engine_clk) ||
+	    !__clk_is_enabled(dsi->digital_clk)) {
+		ret = -EHOSTDOWN;
+		goto out;
+	}
+	ret = mtk_dsi_native_stop(dsi);
+	if (!ret)
+		ret = rephone_native_handoff_drain(dsi->rephone_handoff);
+out:
+	mutex_unlock(&dsi->transfer_lock);
+	return ret;
+}
+
+void mtk_dsi_native_shutdown_abort(struct device *dev)
+{
+	struct mtk_dsi *dsi = dev_get_drvdata(dev);
+
+	mutex_lock(&dsi->transfer_lock);
+	dsi->shutdown_failed = true;
+	rephone_native_handoff_abort(dsi->rephone_handoff);
+	mutex_unlock(&dsi->transfer_lock);
+}
+
 int mtk_dsi_ddp_handoff(struct device *dev)
 {
 	struct mtk_dsi *dsi = dev_get_drvdata(dev);

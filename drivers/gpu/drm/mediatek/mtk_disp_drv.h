@@ -16,6 +16,10 @@ struct seq_file;
 /* Private Rephone diagnostics: callers must serialize native modesets. */
 int mtk_ovl_native_quiesce(struct device *dev);
 int mtk_rdma_native_quiesce(struct device *dev);
+int mtk_ovl_native_mask_irqs(struct device *dev);
+int mtk_rdma_native_mask_irqs(struct device *dev);
+int mtk_dsi_native_quiesce(struct device *dev);
+void mtk_dsi_native_shutdown_abort(struct device *dev);
 int mtk_ovl_native_snapshot(struct device *dev, struct seq_file *m);
 int mtk_rdma_native_snapshot(struct device *dev, struct seq_file *m);
 int mtk_dsi_native_snapshot(struct device *dev, struct seq_file *m);

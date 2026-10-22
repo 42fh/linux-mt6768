@@ -300,6 +300,13 @@ int mtk_ovl_native_snapshot(struct device *dev, struct seq_file *m)
 }
 
 /* Caller serializes native commits and retains power until the full path drains. */
+int mtk_ovl_native_mask_irqs(struct device *dev)
+{
+	struct mtk_disp_ovl *priv = dev_get_drvdata(dev);
+
+	return rephone_scanout_native_mask_irqs(dev, priv->rephone_observer);
+}
+
 int mtk_ovl_native_quiesce(struct device *dev)
 {
 	struct mtk_disp_ovl *priv = dev_get_drvdata(dev);

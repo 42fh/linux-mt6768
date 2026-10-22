@@ -52,6 +52,10 @@ struct cmdq_pkt;
 struct mtk_ddp_comp_funcs {
 	/* Private read-only Rephone diagnostic under CRTC modeset locks. */
 	int (*native_snapshot)(struct device *dev, struct seq_file *m);
+	/* Native shutdown phases; retain all resources until the path drains. */
+	int (*native_mask_irqs)(struct device *dev);
+	int (*native_quiesce)(struct device *dev);
+	void (*native_shutdown_abort)(struct device *dev);
 	int (*power_on)(struct device *dev);
 	void (*power_off)(struct device *dev);
 	int (*clk_enable)(struct device *dev);

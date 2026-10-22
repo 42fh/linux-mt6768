@@ -317,6 +317,8 @@ static const struct mtk_ddp_comp_funcs ddp_dsc = {
 };
 
 static const struct mtk_ddp_comp_funcs ddp_dsi = {
+	.native_quiesce = mtk_dsi_native_quiesce,
+	.native_shutdown_abort = mtk_dsi_native_shutdown_abort,
 	.native_snapshot = mtk_dsi_native_snapshot,
 	.start_checked = mtk_dsi_ddp_start,
 	.handoff = mtk_dsi_ddp_handoff,
@@ -351,6 +353,8 @@ static const struct mtk_ddp_comp_funcs ddp_od = {
 };
 
 static const struct mtk_ddp_comp_funcs ddp_ovl = {
+	.native_mask_irqs = mtk_ovl_native_mask_irqs,
+	.native_quiesce = mtk_ovl_native_quiesce,
 	.native_snapshot = mtk_ovl_native_snapshot,
 	.handoff_complete = mtk_ovl_handoff_complete,
 	.clk_enable = mtk_ovl_clk_enable,
@@ -383,6 +387,8 @@ static const struct mtk_ddp_comp_funcs ddp_postmask = {
 };
 
 static const struct mtk_ddp_comp_funcs ddp_rdma = {
+	.native_mask_irqs = mtk_rdma_native_mask_irqs,
+	.native_quiesce = mtk_rdma_native_quiesce,
 	.native_snapshot = mtk_rdma_native_snapshot,
 	.handoff_complete = mtk_rdma_handoff_complete,
 	.clk_enable = mtk_rdma_clk_enable,

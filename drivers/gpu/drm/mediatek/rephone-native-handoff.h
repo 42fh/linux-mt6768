@@ -8,6 +8,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/reboot.h>
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/delay.h>
 #include <linux/ktime.h>
 #include <linux/mutex.h>
@@ -320,6 +321,52 @@ unlock:
 	mutex_unlock(&h->lock);
 	return ret;
 }
+/* Called after every native memory reader and DSI have stopped, with power held. */
+static int rephone_native_handoff_drain(struct rephone_native_handoff *h)
+{
+	struct device_node *node;
+	struct platform_device *pdev;
+	u64 deadline;
+	u32 status;
+	unsigned int quiet = 0;
+	int ret;
+
+	if (!h)
+		return -EPERM;
+	mutex_lock(&h->lock);
+	if (!h->native_active || !h->native_clocks || h->recovering) {
+		ret = -EHOSTDOWN;
+		goto unlock;
+	}
+	node = of_parse_phandle(h->dev->of_node, "gigaset,scanout-larb", 0);
+	if (!node) {
+		ret = -EINVAL;
+		goto unlock;
+	}
+	pdev = of_find_device_by_node(node);
+	of_node_put(node);
+	if (!pdev) {
+		ret = -ENODEV;
+		goto unlock;
+	}
+	deadline = ktime_get_ns() + 100000000;
+	do {
+		ret = mtk_smi_rephone_larb_status(&pdev->dev, &status);
+		if (ret)
+			break;
+		quiet = status ? 0 : quiet + 1;
+		if (quiet == 5)
+			break;
+		usleep_range(1000, 1500);
+	} while (ktime_get_ns() < deadline);
+	if (!ret && quiet != 5)
+		ret = -ETIMEDOUT;
+	put_device(&pdev->dev);
+unlock:
+	mutex_unlock(&h->lock);
+	return ret;
+}
+
 static void rephone_native_handoff_abort(struct rephone_native_handoff *h)
 {
 	if (!h)
@@ -329,7 +376,9 @@ static void rephone_native_handoff_abort(struct rephone_native_handoff *h)
 		h->recovering = true;
 		h->result = -EIO;
 		/* Native power-off may already have gated the DSI controller. */
-		if ((h->engine_held && h->digital_held) || h->native_clocks)
+		if (((h->engine_held && h->digital_held) || h->native_clocks) &&
+		    pm_runtime_active(h->dev) && __clk_is_enabled(h->engine) &&
+		    __clk_is_enabled(h->digital))
 			writel(0, h->regs + 0x000);
 		dev_crit(h->dev, "Native startup failed after handoff; recovery reboot\n");
 		orderly_reboot();
@@ -362,6 +411,11 @@ static inline void rephone_native_handoff_put(struct rephone_native_handoff *h)
 
 static inline void rephone_native_handoff_transfer(struct rephone_native_handoff *h)
 {
+}
+
+static inline int rephone_native_handoff_drain(struct rephone_native_handoff *h)
+{
+	return -EOPNOTSUPP;
 }
 #endif
 #endif

@@ -4,6 +4,7 @@
 #define __REPHONE_SCANOUT_OBSERVE_H
 
 #include <linux/clk.h>
+#include <linux/interrupt.h>
 #include <linux/clk-provider.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
@@ -12,6 +13,7 @@
 #include <linux/ktime.h>
 #include <linux/of_address.h>
 #include <linux/pm_runtime.h>
+#include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/seq_file.h>
 #include "rephone-scanout-cycle.h"
@@ -101,6 +103,31 @@ static int rephone_scanout_native_snapshot(struct device *dev,
 		seq_write(m, buf, len);
 	kfree(buf);
 	return len < 0 ? len : 0;
+}
+
+/* Mask and synchronize every source before stopping any pipeline engine. */
+static int rephone_scanout_native_mask_irqs(struct device *dev,
+					  struct rephone_scanout_observe *s)
+{
+	unsigned int offset;
+	int irq;
+
+	if (!s || !s->transferred || s->ready || !s->native_refs ||
+	    !pm_runtime_active(dev) || !__clk_is_enabled(s->clk))
+		return -EHOSTDOWN;
+	if (!of_property_read_bool(dev->of_node, "gigaset,native-scanout-handoff"))
+		return -EPERM;
+	if (s->layers != 0 && s->layers != 2 && s->layers != 4)
+		return -EINVAL;
+	irq = platform_get_irq(to_platform_device(dev), 0);
+	if (irq < 0)
+		return irq;
+	offset = s->layers ? 0x4 : 0x0;
+	writel(0, s->regs + offset);
+	if (readl(s->regs + offset))
+		return -EIO;
+	synchronize_irq(irq);
+	return 0;
 }
 
 /* Native commit tail only: all engine/larb power references remain held. */

@@ -49,6 +49,9 @@
 struct mtk_crtc {
 	struct drm_crtc			base;
 	bool				enabled;
+	bool				native_stopping;
+	/* Failed native DMA drain: retain old framebuffer backing until reboot. */
+	struct drm_atomic_commit	*failed_commit;
 
 	bool				pending_needs_vblank;
 	struct drm_pending_vblank_event	*event;
@@ -302,7 +305,7 @@ static void ddp_cmdq_cb(struct mbox_client *cl, void *mssg)
 	pm_runtime_mark_last_busy(cmdq_cl->chan->mbox->dev);
 	pm_runtime_put_autosuspend(cmdq_cl->chan->mbox->dev);
 
-	if (data->sta < 0)
+	if (data->sta < 0 || READ_ONCE(mtk_crtc->native_stopping))
 		return;
 
 	state = to_mtk_crtc_state(mtk_crtc->base.state);
@@ -495,7 +498,8 @@ err_pm_runtime_put:
 	return ret;
 }
 
-static void mtk_crtc_ddp_hw_fini(struct mtk_crtc *mtk_crtc)
+static void mtk_crtc_ddp_hw_fini(struct mtk_crtc *mtk_crtc,
+				 struct drm_crtc_state *crtc_state)
 {
 	struct drm_device *drm = mtk_crtc->base.dev;
 	struct drm_crtc *crtc = &mtk_crtc->base;
@@ -530,10 +534,10 @@ static void mtk_crtc_ddp_hw_fini(struct mtk_crtc *mtk_crtc)
 
 	pm_runtime_put(drm->dev);
 
-	if (crtc->state->event && !crtc->state->active) {
+	if (crtc_state->event && !crtc_state->active) {
 		spin_lock_irqsave(&crtc->dev->event_lock, flags);
-		drm_crtc_send_vblank_event(crtc, crtc->state->event);
-		crtc->state->event = NULL;
+		drm_crtc_send_vblank_event(crtc, crtc_state->event);
+		crtc_state->event = NULL;
 		spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
 	}
 }
@@ -546,6 +550,9 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc,
 	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[0];
 	unsigned int i;
 	unsigned int local_layer;
+
+	if (READ_ONCE(mtk_crtc->native_stopping))
+		return;
 
 	/*
 	 * TODO: instead of updating the registers here, we should prepare
@@ -623,6 +630,10 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 	unsigned long flags;
 
 	mutex_lock(&mtk_crtc->hw_lock);
+	if (READ_ONCE(mtk_crtc->native_stopping)) {
+		mutex_unlock(&mtk_crtc->hw_lock);
+		return;
+	}
 
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 	mtk_crtc->config_updating = true;
@@ -705,6 +716,9 @@ static void mtk_crtc_ddp_irq(void *data)
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 
+	if (READ_ONCE(mtk_crtc->native_stopping))
+		return;
+
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 	struct drm_device *dev = mtk_crtc->base.dev;
 	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
@@ -724,6 +738,8 @@ static int mtk_crtc_enable_vblank(struct drm_crtc *crtc)
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[0];
 
+	if (READ_ONCE(mtk_crtc->failed_commit))
+		return -EIO;
 	mtk_ddp_comp_enable_vblank(comp);
 
 	return 0;
@@ -734,6 +750,8 @@ static void mtk_crtc_disable_vblank(struct drm_crtc *crtc)
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[0];
 
+	if (READ_ONCE(mtk_crtc->failed_commit))
+		return;
 	mtk_ddp_comp_disable_vblank(comp);
 }
 
@@ -915,6 +933,140 @@ static void mtk_crtc_icc_put(void *data)
 	icc_put(data);
 }
 
+static void mtk_crtc_native_finish_events(struct mtk_crtc *mtk_crtc,
+					  struct drm_atomic_commit *state)
+{
+	struct drm_crtc *crtc = &mtk_crtc->base;
+	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
+	unsigned long flags;
+
+	mtk_crtc_finish_page_flip(mtk_crtc);
+	spin_lock_irqsave(&crtc->dev->event_lock, flags);
+	if (crtc_state->event) {
+		drm_crtc_send_vblank_event(crtc, crtc_state->event);
+		crtc_state->event = NULL;
+	}
+	spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
+}
+
+/* No client may queue another packet while hw_lock and native_stopping are set. */
+static int mtk_crtc_native_flush_cmdq(struct mtk_crtc *mtk_crtc)
+{
+#if IS_REACHABLE(CONFIG_MTK_CMDQ)
+	struct mbox_chan *chan = mtk_crtc->cmdq_client.chan;
+	unsigned long flags;
+	bool pending;
+
+	if (!chan)
+		return 0;
+	/* mbox_flush() calls tx_tick() on error: it must have no next TX to send. */
+	spin_lock_irqsave(&chan->lock, flags);
+	pending = chan->msg_count || chan->active_req;
+	spin_unlock_irqrestore(&chan->lock, flags);
+	if (pending)
+		return -EBUSY;
+	return mbox_flush(chan, 100);
+#else
+	return 0;
+#endif
+}
+
+/* Vblank worker completion may need hw_lock; writers reject native_stopping. */
+static void mtk_crtc_native_vblank_off(struct mtk_crtc *mtk_crtc)
+{
+	mutex_unlock(&mtk_crtc->hw_lock);
+	drm_crtc_vblank_off(&mtk_crtc->base);
+	mutex_lock(&mtk_crtc->hw_lock);
+}
+
+/* Returns zero for the ordinary path, one after native stop, or an error. */
+static int mtk_crtc_native_disable(struct mtk_crtc *mtk_crtc,
+				 struct drm_atomic_commit *state)
+{
+	static const enum mtk_ddp_comp_id path[] = {
+		DDP_COMPONENT_OVL0, DDP_COMPONENT_OVL_2L0,
+		DDP_COMPONENT_RDMA0, DDP_COMPONENT_DSI0,
+	};
+	struct mtk_ddp_comp *dsi = NULL;
+	struct drm_atomic_commit *held;
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+
+		if (comp->id == DDP_COMPONENT_DSI0 &&
+		    of_property_read_bool(comp->dev->of_node, "gigaset,native-scanout-handoff"))
+			dsi = comp;
+	}
+	if (!dsi)
+		return 0;
+	mutex_lock(&mtk_crtc->hw_lock);
+	if (READ_ONCE(mtk_crtc->failed_commit)) {
+		ret = -EIO;
+		goto unlock;
+	}
+	/* No allocation is needed to retain the old plane states and GEM backing. */
+	held = drm_atomic_commit_get(state);
+	WRITE_ONCE(mtk_crtc->native_stopping, true);
+	ret = -EOPNOTSUPP;
+	if (mtk_crtc->ddp_comp_nr != ARRAY_SIZE(path))
+		goto fail;
+	for (i = 0; i < ARRAY_SIZE(path); i++) {
+		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+
+		if (comp->id != path[i] || !comp->funcs || !comp->funcs->native_quiesce ||
+		    (i < 3 && !comp->funcs->native_mask_irqs))
+			goto fail;
+	}
+	if (!dsi->funcs->native_shutdown_abort)
+		goto fail;
+	ret = mtk_crtc_native_flush_cmdq(mtk_crtc);
+	if (ret)
+		goto fail;
+	/* Complete every in-flight IRQ callback before touching any fetcher. */
+	for (i = 0; i < 3; i++) {
+		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+
+		ret = comp->funcs->native_mask_irqs(comp->dev);
+		if (ret)
+			goto fail;
+	}
+	mtk_crtc_native_vblank_off(mtk_crtc);
+	for (i = 0; i < ARRAY_SIZE(path); i++) {
+		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+
+		/* DSI is last: stop it, then require the owning SMI drain check. */
+		ret = comp->funcs->native_quiesce(comp->dev);
+		if (ret)
+			goto fail;
+	}
+	mtk_crtc_ddp_hw_fini(mtk_crtc,
+			drm_atomic_get_new_crtc_state(state, &mtk_crtc->base));
+	mtk_ddp_comp_power_off(mtk_crtc->ddp_comp[0]);
+	mtk_drm_update_mm_opp(mtk_crtc->base.dev, mtk_crtc->mmsys_dev);
+	mtk_crtc_clear_bw(mtk_crtc);
+	mtk_crtc->enabled = false;
+	mtk_crtc_native_finish_events(mtk_crtc, state);
+	drm_atomic_commit_put(held);
+	ret = 1;
+	goto unlock;
+fail:
+	/* Quarantine until recovery reboot. Atomic cleanup must not free old DMA. */
+	WRITE_ONCE(mtk_crtc->failed_commit, held);
+	mtk_crtc->enabled = false;
+	mtk_crtc_native_vblank_off(mtk_crtc);
+	mtk_crtc_native_finish_events(mtk_crtc, state);
+	drm_err(mtk_crtc->base.dev, "Native shutdown failed: %d; retaining DMA and power\n", ret);
+	if (dsi->funcs && dsi->funcs->native_shutdown_abort)
+		dsi->funcs->native_shutdown_abort(dsi->dev);
+	else
+		mtk_ddp_comp_handoff_abort(dsi);
+unlock:
+	mutex_unlock(&mtk_crtc->hw_lock);
+	return ret;
+}
+
 static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
 				   struct drm_atomic_commit *state)
 {
@@ -924,6 +1076,9 @@ static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
 	int ret, i;
 
 	drm_dbg_driver(dev, "%s %d\n", __func__, crtc->base.id);
+	if (READ_ONCE(mtk_crtc->failed_commit))
+		return;
+	WRITE_ONCE(mtk_crtc->native_stopping, false);
 
 	ret = mtk_ddp_comp_power_on(comp);
 	if (ret < 0) {
@@ -961,6 +1116,8 @@ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
 	drm_dbg_driver(dev, "%s %d\n", __func__, crtc->base.id);
 	if (!mtk_crtc->enabled)
 		return;
+	if (mtk_crtc_native_disable(mtk_crtc, state))
+		return;
 
 	/* Set all pending plane state to disabled */
 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
@@ -985,7 +1142,7 @@ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
 	drm_crtc_wait_one_vblank(crtc);
 
 	drm_crtc_vblank_off(crtc);
-	mtk_crtc_ddp_hw_fini(mtk_crtc);
+	mtk_crtc_ddp_hw_fini(mtk_crtc, drm_atomic_get_new_crtc_state(state, crtc));
 	mtk_ddp_comp_power_off(comp);
 	mtk_drm_update_mm_opp(dev, mtk_crtc->mmsys_dev);
 	mtk_crtc_clear_bw(mtk_crtc);
@@ -997,6 +1154,9 @@ static int mtk_crtc_atomic_check(struct drm_crtc *crtc, struct drm_atomic_commit
 {
 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
 	struct drm_property_blob *gamma_lut = crtc_state->gamma_lut;
+
+	if (READ_ONCE(to_mtk_crtc(crtc)->failed_commit))
+		return -EIO;
 
 	if (gamma_lut && drm_color_lut_size(gamma_lut) != crtc->gamma_size)
 		return -EINVAL;
@@ -1014,6 +1174,10 @@ static void mtk_crtc_atomic_begin(struct drm_crtc *crtc,
 	struct drm_device *dev = mtk_crtc->base.dev;
 	unsigned long flags;
 
+	if (READ_ONCE(mtk_crtc->failed_commit)) {
+		mtk_crtc_native_finish_events(mtk_crtc, state);
+		return;
+	}
 	if (mtk_crtc->event && mtk_crtc_state->base.event)
 		drm_err(dev, "new event while there is still a pending event\n");
 
@@ -1035,9 +1199,10 @@ static void mtk_crtc_atomic_flush(struct drm_crtc *crtc,
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	int i;
 
+	if (READ_ONCE(mtk_crtc->native_stopping))
+		return;
 	if (crtc->state->mode_changed)
 		mtk_drm_update_mm_opp(crtc->dev, mtk_crtc->mmsys_dev);
-
 	if (crtc->state->color_mgmt_changed)
 		for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
 			mtk_ddp_gamma_set(mtk_crtc->ddp_comp[i], crtc->state);
