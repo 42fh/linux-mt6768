@@ -613,17 +613,23 @@ static int cmdq_mbox_flush(struct mbox_chan *chan, unsigned long timeout)
 	unsigned long flags;
 	u32 enable;
 	u64 timeout_us = (u64)timeout * USEC_PER_MSEC;
+	bool empty_enabled = false;
 	int ret;
 
 	ret = pm_runtime_resume_and_get(cmdq->mbox.dev);
-	if (ret < 0)
+	if (ret < 0) {
+		dev_err(cmdq->mbox.dev, "CMDQ flush runtime resume failed: %d\n", ret);
 		return ret;
+	}
 
 	spin_lock_irqsave(&thread->chan->lock, flags);
 	ret = 0;
 	if (list_empty(&thread->task_busy_list)) {
-		if (readl(thread->base + CMDQ_THR_ENABLE_TASK) & CMDQ_THR_ENABLED)
+		enable = readl(thread->base + CMDQ_THR_ENABLE_TASK);
+		if (enable & CMDQ_THR_ENABLED) {
 			ret = -EBUSY;
+			empty_enabled = true;
+		}
 		goto out;
 	}
 
@@ -654,6 +660,9 @@ static int cmdq_mbox_flush(struct mbox_chan *chan, unsigned long timeout)
 
 out:
 	spin_unlock_irqrestore(&thread->chan->lock, flags);
+	if (empty_enabled)
+		dev_err(cmdq->mbox.dev,
+			"CMDQ flush empty task list with enabled thread: enable=%#x\n", enable);
 put_runtime:
 	pm_runtime_mark_last_busy(cmdq->mbox.dev);
 	pm_runtime_put_autosuspend(cmdq->mbox.dev);

@@ -955,16 +955,21 @@ static int mtk_crtc_native_flush_cmdq(struct mtk_crtc *mtk_crtc)
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 	struct mbox_chan *chan = mtk_crtc->cmdq_client.chan;
 	unsigned long flags;
-	bool pending;
+	unsigned int queued;
+	bool active;
 
 	if (!chan)
 		return 0;
 	/* mbox_flush() calls tx_tick() on error: it must have no next TX to send. */
 	spin_lock_irqsave(&chan->lock, flags);
-	pending = chan->msg_count || chan->active_req;
+	queued = chan->msg_count;
+	active = !!chan->active_req;
 	spin_unlock_irqrestore(&chan->lock, flags);
-	if (pending)
+	if (queued || active) {
+		drm_err(mtk_crtc->base.dev,
+			"Native CMDQ client pending: queued=%u active=%u\n", queued, active);
 		return -EBUSY;
+	}
 	return mbox_flush(chan, 100);
 #else
 	return 0;
