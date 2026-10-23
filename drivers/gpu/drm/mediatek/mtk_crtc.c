@@ -989,6 +989,8 @@ static int mtk_crtc_native_disable(struct mtk_crtc *mtk_crtc,
 	};
 	struct mtk_ddp_comp *dsi = NULL;
 	struct drm_atomic_commit *held;
+	const char *stage = "pipeline";
+	int component = -1;
 	unsigned int i;
 	int ret;
 
@@ -1012,31 +1014,39 @@ static int mtk_crtc_native_disable(struct mtk_crtc *mtk_crtc,
 	ret = -EOPNOTSUPP;
 	if (mtk_crtc->ddp_comp_nr != ARRAY_SIZE(path))
 		goto fail;
+	stage = "callbacks";
 	for (i = 0; i < ARRAY_SIZE(path); i++) {
 		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
 
+		component = comp->id;
 		if (comp->id != path[i] || !comp->funcs || !comp->funcs->native_quiesce ||
 		    (i < 3 && !comp->funcs->native_mask_irqs))
 			goto fail;
 	}
 	if (!dsi->funcs->native_shutdown_abort)
 		goto fail;
+	stage = "cmdq-flush";
+	component = -1;
 	ret = mtk_crtc_native_flush_cmdq(mtk_crtc);
 	if (ret)
 		goto fail;
 	/* Complete every in-flight IRQ callback before touching any fetcher. */
+	stage = "irq-mask";
 	for (i = 0; i < 3; i++) {
 		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
 
+		component = comp->id;
 		ret = comp->funcs->native_mask_irqs(comp->dev);
 		if (ret)
 			goto fail;
 	}
 	mtk_crtc_native_vblank_off(mtk_crtc);
+	stage = "quiesce";
 	for (i = 0; i < ARRAY_SIZE(path); i++) {
 		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
 
 		/* DSI is last: stop it, then require the owning SMI drain check. */
+		component = comp->id;
 		ret = comp->funcs->native_quiesce(comp->dev);
 		if (ret)
 			goto fail;
@@ -1055,9 +1065,11 @@ fail:
 	/* Quarantine until recovery reboot. Atomic cleanup must not free old DMA. */
 	WRITE_ONCE(mtk_crtc->failed_commit, held);
 	mtk_crtc->enabled = false;
+	drm_err(mtk_crtc->base.dev,
+		"Native shutdown failed at %s component %d: %d; retaining DMA and power\n",
+		stage, component, ret);
 	mtk_crtc_native_vblank_off(mtk_crtc);
 	mtk_crtc_native_finish_events(mtk_crtc, state);
-	drm_err(mtk_crtc->base.dev, "Native shutdown failed: %d; retaining DMA and power\n", ret);
 	if (dsi->funcs && dsi->funcs->native_shutdown_abort)
 		dsi->funcs->native_shutdown_abort(dsi->dev);
 	else
