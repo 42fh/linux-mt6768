@@ -502,6 +502,7 @@ static int cmdq_mbox_send_data(struct mbox_chan *chan, void *data)
 	struct cmdq_task *task;
 	u32 gce_addr;
 	dma_addr_t curr_pa, end_pa;
+	int ret;
 
 	/* Client should not flush new tasks if suspended. */
 	WARN_ON(cmdq->suspended);
@@ -523,7 +524,9 @@ static int cmdq_mbox_send_data(struct mbox_chan *chan, void *data)
 		 * set CMDQ_THR_ENABLED to CMDQ_THR_ENABLE_TASK will enable
 		 * thread and make it running.
 		 */
-		WARN_ON(cmdq_thread_reset(cmdq, thread) < 0);
+		ret = cmdq_thread_reset(cmdq, thread);
+		if (ret)
+			goto free_task;
 
 		gce_addr = cmdq_convert_gce_addr(task->pa_base, cmdq->pdata);
 		writel(gce_addr, thread->base + CMDQ_THR_CURR_ADDR);
@@ -534,7 +537,9 @@ static int cmdq_mbox_send_data(struct mbox_chan *chan, void *data)
 		writel(CMDQ_THR_IRQ_EN, thread->base + CMDQ_THR_IRQ_ENABLE);
 		writel(CMDQ_THR_ENABLED, thread->base + CMDQ_THR_ENABLE_TASK);
 	} else {
-		WARN_ON(cmdq_thread_suspend(cmdq, thread) < 0);
+		ret = cmdq_thread_suspend(cmdq, thread);
+		if (ret)
+			goto free_task;
 		gce_addr = readl(thread->base + CMDQ_THR_CURR_ADDR);
 		curr_pa = cmdq_revert_gce_addr(gce_addr, cmdq->pdata);
 		gce_addr = readl(thread->base + CMDQ_THR_END_ADDR);
@@ -556,6 +561,11 @@ static int cmdq_mbox_send_data(struct mbox_chan *chan, void *data)
 	list_move_tail(&task->list_entry, &thread->task_busy_list);
 
 	return 0;
+
+free_task:
+	/* The mailbox core retains the packet for a later submission attempt. */
+	kfree(task);
+	return ret;
 }
 
 static int cmdq_mbox_startup(struct mbox_chan *chan)
