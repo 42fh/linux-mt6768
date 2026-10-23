@@ -963,7 +963,7 @@ static int mtk_crtc_native_flush_cmdq(struct mtk_crtc *mtk_crtc)
 	/* mbox_flush() calls tx_tick() on error: it must have no next TX to send. */
 	spin_lock_irqsave(&chan->lock, flags);
 	queued = chan->msg_count;
-	active = !!chan->active_req;
+	active = chan->active_req != MBOX_NO_MSG;
 	spin_unlock_irqrestore(&chan->lock, flags);
 	if (queued || active) {
 		drm_err(mtk_crtc->base.dev,
