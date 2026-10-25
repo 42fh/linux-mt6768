@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/input/touchscreen/gigaset,rephone-td4321.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Gigaset Rephone TD4321 touchscreen
+
+maintainers:
+  - 42fh <telefax-coeval-2m@icloud.com>
+
+description: |
+  TD4321 touch controller on the Gigaset Rephone. Touch communication follows
+  preparation of the integrated display panel. The panel owns the
+  display power/reset sequence; the touchscreen references it for sequencing.
+
+allOf:
+  - $ref: touchscreen.yaml#
+
+properties:
+  compatible:
+    const: gigaset,rephone-td4321
+
+  reg:
+    maxItems: 1
+
+  panel: true
+
+required:
+  - compatible
+  - reg
+  - panel
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        touchscreen@2c {
+            compatible = "gigaset,rephone-td4321";
+            reg = <0x2c>;
+            panel = <&panel>;
+            touchscreen-size-x = <1080>;
+            touchscreen-size-y = <2340>;
+        };
+    };
