@@ -11,6 +11,9 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/unaligned.h>
+#include <linux/workqueue.h>
+
+#include <drm/drm_panel.h>
 
 #include "rephone_tcm_report.h"
 
@@ -23,6 +26,13 @@ struct rephone_tcm {
 	/* Protect transport, report publication, and consumer/shutdown state. */
 	struct mutex lock;
 	bool enabled;
+	bool opened;
+	bool ready;
+	bool panel_prepared;
+	bool registered;
+	struct drm_panel_follower follower;
+	struct work_struct resume_work;
+	struct delayed_work poll_work;
 	bool shutting_down;
 	u8 data[TCM_MAX_PAYLOAD + 3];
 	u16 length;
@@ -106,7 +116,8 @@ static void tcm_poll(struct input_dev *input)
 	unsigned int i;
 
 	guard(mutex)(&tcm->lock);
-	if (!tcm->enabled)
+	if (!tcm->enabled || !tcm->panel_prepared || !tcm->ready ||
+	    tcm->shutting_down)
 		return;
 	code = tcm_receive(tcm);
 	if (code == 0x11) {
@@ -144,63 +155,240 @@ static void tcm_poll(struct input_dev *input)
 	}
 	if (code == 0x10) {
 		tcm_release(tcm);
+		tcm->enabled = false;
+		tcm->ready = false;
 		dev_warn_ratelimited(&tcm->client->dev,
-				     "Controller restarted; rebind to reinitialize touch\n");
+				     "Controller identified again; revalidating touch\n");
+		schedule_work(&tcm->resume_work);
 	}
-	input_set_poll_interval(input, tcm->errors > 10 ? 500 : 10);
+
+}
+
+static void tcm_poll_work(struct work_struct *work)
+{
+	struct rephone_tcm *tcm = container_of(work, struct rephone_tcm, poll_work.work);
+
+	tcm_poll(tcm->input);
+	guard(mutex)(&tcm->lock);
+	if (tcm->opened && tcm->enabled && tcm->ready &&
+	    tcm->panel_prepared && !tcm->shutting_down)
+		queue_delayed_work(system_freezable_wq, &tcm->poll_work,
+			msecs_to_jiffies(tcm->errors > 10 ? 500 : 10));
+}
+
+/* Caller serializes transport and lifecycle with tcm->lock. */
+static int tcm_start_reports(struct rephone_tcm *tcm)
+{
+	u8 report = 0x11;
+	int ret;
+
+	if (tcm->enabled)
+		return 0;
+	ret = tcm_command(tcm, 0x05, &report, 1, 1);
+	if (ret)
+		return ret;
+	tcm->errors = 0;
+	tcm->enabled = true;
+	queue_delayed_work(system_freezable_wq, &tcm->poll_work, 0);
+	return 0;
 }
 
 static int tcm_open(struct input_dev *input)
 {
 	struct rephone_tcm *tcm = input_get_drvdata(input);
-	u8 touch_report = 0x11;
-	int ret;
+	int ret = 0;
 
 	guard(mutex)(&tcm->lock);
 	if (tcm->shutting_down)
 		return -ESHUTDOWN;
-	ret = tcm_command(tcm, 0x05, &touch_report, 1, 1);
+	tcm->opened = true;
+	/* Consumer state survives panel-off; do not access unpowered hardware. */
+	if (tcm->panel_prepared && tcm->registered) {
+		if (tcm->ready)
+			ret = tcm_start_reports(tcm);
+		else
+			schedule_work(&tcm->resume_work);
+	}
 	if (ret)
-		return ret;
-	tcm->errors = 0;
-	tcm->enabled = true;
-	return 0;
+		tcm->opened = false;
+	return ret;
 }
 
-static void tcm_stop(struct rephone_tcm *tcm)
+static void tcm_stop_reports(struct rephone_tcm *tcm)
 {
-	u8 touch_report = 0x11;
+	u8 report = 0x11;
 	int ret;
 
-	/* Serialize with polling, including input inhibition and shutdown. */
-	guard(mutex)(&tcm->lock);
 	if (!tcm->enabled)
 		return;
 	tcm->enabled = false;
-	ret = tcm_command(tcm, 0x06, &touch_report, 1, 1);
-	if (ret)
-		dev_warn(&tcm->client->dev, "Failed to disable touch reports: %d\n", ret);
-	tcm_release(tcm);
+	if (tcm->panel_prepared && tcm->ready && !tcm->shutting_down) {
+		ret = tcm_command(tcm, 0x06, &report, 1, 1);
+		if (ret)
+			dev_warn(&tcm->client->dev, "Failed to disable touch reports: %d\n", ret);
+	}
 }
 
 static void tcm_close(struct input_dev *input)
 {
-	tcm_stop(input_get_drvdata(input));
+	struct rephone_tcm *tcm = input_get_drvdata(input);
+
+	scoped_guard(mutex, &tcm->lock) {
+		tcm->opened = false;
+		tcm_stop_reports(tcm);
+		tcm_release(tcm);
+	}
+	/* Never wait for a worker while holding its transport mutex. */
+	cancel_delayed_work_sync(&tcm->poll_work);
 }
+
+static int tcm_validate(struct rephone_tcm *tcm)
+{
+	int ret, i;
+
+	/* A freshly prepared controller may still be starting application firmware. */
+	ret = tcm_command(tcm, 0x02, NULL, 0, 1);
+	if (ret)
+		return ret;
+	if (tcm->length != 24 || tcm->data[0] != 1 || tcm->data[1] != 1 ||
+	    memcmp(tcm->data + 2, "TD4321-12.0.13", 14))
+		return -ENODEV;
+	ret = tcm_command(tcm, 0x20, NULL, 0, 1);
+	if (ret)
+		return ret;
+	if (tcm->length < 44)
+		return -ENODEV;
+	if (get_unaligned_le16(tcm->data + 2))
+		return -EAGAIN;
+	if (get_unaligned_le16(tcm->data + 32) != 1079 ||
+	    get_unaligned_le16(tcm->data + 34) != 2339 ||
+	    get_unaligned_le16(tcm->data + 36) != REPHONE_TCM_SLOTS)
+		return -ENODEV;
+	ret = tcm_command(tcm, 0x25, NULL, 0, 1);
+	if (ret)
+		return ret;
+	if (tcm->length != 128 || memcmp(tcm->data, report_config, sizeof(report_config)))
+		return -ENODEV;
+	for (i = sizeof(report_config); i < tcm->length; i++)
+		if (tcm->data[i])
+			return -ENODEV;
+	return tcm_command(tcm, 0x2d, NULL, 0, 1);
+}
+
+static void tcm_resume_work(struct work_struct *work)
+{
+	struct rephone_tcm *tcm = container_of(work, struct rephone_tcm, resume_work);
+	bool register_input;
+	int ret, i;
+
+	scoped_guard(mutex, &tcm->lock) {
+		if (!tcm->panel_prepared || tcm->shutting_down)
+			return;
+		tcm->ready = false;
+		tcm->enabled = false;
+		for (i = 0; i < 4; i++) {
+			ret = tcm_validate(tcm);
+			if (!ret || (ret != -ETIMEDOUT && ret != -EIO &&
+				     ret != -EPROTO && ret != -EAGAIN))
+				break;
+			if (i < 3)
+				msleep(100);
+		}
+		if (ret) {
+			dev_err(&tcm->client->dev, "Touch readiness validation failed: %d\n", ret);
+			return;
+		}
+		tcm->ready = true;
+		register_input = !tcm->registered;
+	}
+	/* Input handlers may call open(): do not hold the transport mutex. */
+	if (register_input) {
+		ret = input_register_device(tcm->input);
+		if (ret) {
+			guard(mutex)(&tcm->lock);
+			tcm->ready = false;
+			dev_err(&tcm->client->dev, "Touch input registration failed: %d\n", ret);
+			return;
+		}
+	}
+	guard(mutex)(&tcm->lock);
+	if (register_input)
+		tcm->registered = true;
+	if (tcm->panel_prepared && tcm->ready && tcm->opened && !tcm->shutting_down) {
+		ret = tcm_start_reports(tcm);
+		if (ret) {
+			tcm->ready = false;
+			dev_err(&tcm->client->dev, "Touch report enable failed: %d\n", ret);
+		}
+	}
+}
+
+static int tcm_panel_prepared(struct drm_panel_follower *follower)
+{
+	struct rephone_tcm *tcm = container_of(follower, struct rephone_tcm, follower);
+
+	guard(mutex)(&tcm->lock);
+	if (!tcm->shutting_down) {
+		tcm->panel_prepared = true;
+		schedule_work(&tcm->resume_work);
+	}
+	return 0;
+}
+
+static int tcm_panel_unpreparing(struct drm_panel_follower *follower)
+{
+	struct rephone_tcm *tcm = container_of(follower, struct rephone_tcm, follower);
+
+	scoped_guard(mutex, &tcm->lock) {
+		tcm_stop_reports(tcm);
+		tcm->panel_prepared = false;
+		tcm->ready = false;
+		if (tcm->registered)
+			tcm_release(tcm);
+	}
+	/* Gates above prevent requeue; completion drains any in-flight read. */
+	cancel_work_sync(&tcm->resume_work);
+	cancel_delayed_work_sync(&tcm->poll_work);
+	return 0;
+}
+
+static const struct drm_panel_follower_funcs tcm_panel_funcs = {
+	.panel_prepared = tcm_panel_prepared,
+	.panel_unpreparing = tcm_panel_unpreparing,
+};
 
 static void tcm_shutdown(struct i2c_client *client)
 {
 	struct rephone_tcm *tcm = i2c_get_clientdata(client);
 
-	scoped_guard(mutex, &tcm->lock)
+	scoped_guard(mutex, &tcm->lock) {
+		tcm_stop_reports(tcm);
 		tcm->shutting_down = true;
-	tcm_stop(tcm);
+		tcm->panel_prepared = false;
+		tcm->ready = false;
+		if (tcm->registered)
+			tcm_release(tcm);
+	}
+	cancel_work_sync(&tcm->resume_work);
+	cancel_delayed_work_sync(&tcm->poll_work);
+}
+
+static void tcm_remove(struct i2c_client *client)
+{
+	struct rephone_tcm *tcm = i2c_get_clientdata(client);
+
+	tcm_shutdown(client);
+	drm_panel_remove_follower(&tcm->follower);
+	if (tcm->registered)
+		input_unregister_device(tcm->input);
+	else
+		input_free_device(tcm->input);
 }
 
 static int tcm_probe(struct i2c_client *client)
 {
 	struct rephone_tcm *tcm;
-	int ret, i;
+	int ret;
 
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
 		return -EOPNOTSUPP;
@@ -209,41 +397,14 @@ static int tcm_probe(struct i2c_client *client)
 		return -ENOMEM;
 	tcm->client = client;
 	mutex_init(&tcm->lock);
+	INIT_WORK(&tcm->resume_work, tcm_resume_work);
+	INIT_DELAYED_WORK(&tcm->poll_work, tcm_poll_work);
+	tcm->follower.funcs = &tcm_panel_funcs;
 	i2c_set_clientdata(client, tcm);
-	/* LK leaves the controller starting up; the first reply may be absent. */
-	for (i = 0; i < 4; i++) {
-		ret = tcm_command(tcm, 0x02, NULL, 0, 1);
-		if (!ret || (ret != -ETIMEDOUT && ret != -EIO && ret != -EPROTO))
-			break;
-		if (i < 3)
-			msleep(100);
-	}
-	if (ret)
-		return dev_err_probe(&client->dev, ret, "Identify failed\n");
-	if (i)
-		dev_info(&client->dev, "Identify succeeded after %d retries\n", i);
-	if (tcm->length != 24 || tcm->data[0] != 1 || tcm->data[1] != 1 ||
-	    memcmp(tcm->data + 2, "TD4321-12.0.13", 14))
-		return dev_err_probe(&client->dev, -ENODEV, "Unexpected TCM firmware\n");
-	ret = tcm_command(tcm, 0x20, NULL, 0, 1);
-	if (ret)
-		return ret;
-	if (tcm->length < 44 || get_unaligned_le16(tcm->data + 2) ||
-	    get_unaligned_le16(tcm->data + 32) != 1079 ||
-	    get_unaligned_le16(tcm->data + 34) != 2339 ||
-	    get_unaligned_le16(tcm->data + 36) != REPHONE_TCM_SLOTS)
-		return dev_err_probe(&client->dev, -ENODEV, "Unexpected touch capabilities\n");
-	ret = tcm_command(tcm, 0x25, NULL, 0, 1);
-	if (ret)
-		return ret;
-	if (tcm->length != 128 || memcmp(tcm->data, report_config, sizeof(report_config)))
-		return dev_err_probe(&client->dev, -ENODEV, "Unexpected report layout\n");
-	for (i = sizeof(report_config); i < tcm->length; i++)
-		if (tcm->data[i])
-			return -ENODEV;
-	tcm->input = devm_input_allocate_device(&client->dev);
+	tcm->input = input_allocate_device();
 	if (!tcm->input)
 		return -ENOMEM;
+	tcm->input->dev.parent = &client->dev;
 	tcm->input->name = "Rephone TD4321 touchscreen";
 	tcm->input->id.bustype = BUS_I2C;
 	tcm->input->open = tcm_open;
@@ -258,21 +419,17 @@ static int tcm_probe(struct i2c_client *client)
 	ret = input_mt_init_slots(tcm->input, REPHONE_TCM_SLOTS,
 				  INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
 	if (ret)
-		return ret;
-	ret = tcm_command(tcm, 0x2d, NULL, 0, 1);
+		goto free_input;
+	/* Initial validation/registration follows the panel's first prepare. */
+	ret = drm_panel_add_follower(&client->dev, &tcm->follower);
 	if (ret)
-		return ret;
-	ret = input_setup_polling(tcm->input, tcm_poll);
-	if (ret)
-		return ret;
-	input_set_poll_interval(tcm->input, 10);
-	input_set_min_poll_interval(tcm->input, 10);
-	input_set_max_poll_interval(tcm->input, 500);
-	ret = input_register_device(tcm->input);
-	if (ret)
-		return ret;
-	dev_info(&client->dev, "TD4321 application firmware, 1080x2340, 10 slots; polling\n");
+		goto free_input;
+	dev_info(&client->dev, "TD4321 polling follows panel power state\n");
 	return 0;
+
+free_input:
+	input_free_device(tcm->input);
+	return dev_err_probe(&client->dev, ret, "Cannot follow touch panel\n");
 }
 
 static const struct of_device_id tcm_of_match[] = {
@@ -288,6 +445,7 @@ static struct i2c_driver tcm_driver = {
 	},
 	.probe = tcm_probe,
 	.shutdown = tcm_shutdown,
+	.remove = tcm_remove,
 };
 module_i2c_driver(tcm_driver);
 
