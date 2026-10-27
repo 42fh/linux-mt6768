@@ -1743,11 +1743,8 @@
  */
 #define CFG_SUPPORT_TPUT_ON_BIG_CORE 1
 
-#if WLAN_INCLUDE_SYS
-#define CFG_SUPPORT_CABLE_DETECT 1
-#else
+/* Rephone has no mt6877 cable-detect GPIO or matching board circuit. */
 #define CFG_SUPPORT_CABLE_DETECT 0
-#endif
 
 /*------------------------------------------------------------------------------
  * Flag of Wifi Standalone Log Support.

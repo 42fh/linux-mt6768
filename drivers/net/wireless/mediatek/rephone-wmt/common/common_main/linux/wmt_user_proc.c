@@ -27,7 +27,7 @@
 #define WMT_USER_PROCNAME "driver/wmt_user_proc"
 static struct proc_dir_entry *gWmtUserProcEntry;
 
-static ssize_t wmt_user_proc_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos);
+static ssize_t wmt_user_proc_write(struct file *filp, char *buf, size_t count, loff_t *f_pos);
 
 static INT32 wmt_user_proc_wmt_assert_ctrl(INT32 par1, INT32 par2, INT32 par3);
 static INT32 wmt_user_proc_suspend_debug(INT32 par1, INT32 offset, INT32 size);
@@ -83,7 +83,7 @@ static INT32 wmt_user_proc_set_bt_link_status(INT32 par1, INT32 par2, INT32 par3
 	return 0;
 }
 
-ssize_t wmt_user_proc_write(struct file *filp, const char __user *buffer, size_t count, loff_t *f_pos)
+ssize_t wmt_user_proc_write(struct file *filp, char *buffer, size_t count, loff_t *f_pos)
 {
 	ULONG len = count;
 	INT8 buf[256];
@@ -100,8 +100,7 @@ ssize_t wmt_user_proc_write(struct file *filp, const char __user *buffer, size_t
 		return -1;
 	}
 
-	if (copy_from_user(buf, buffer, len))
-		return -EFAULT;
+	memcpy(buf, buffer, len);
 
 	buf[len] = '\0';
 	WMT_INFO_FUNC("write parameter data = %s\n\r", buf);
@@ -148,16 +147,9 @@ ssize_t wmt_user_proc_write(struct file *filp, const char __user *buffer, size_t
 
 INT32 wmt_dev_user_proc_setup(VOID)
 {
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5, 6, 0))
-	static const struct file_operations wmt_user_proc_fops = {
-		.owner = THIS_MODULE,
-		.write = wmt_user_proc_write,
-	};
-#else
 	static const struct proc_ops wmt_user_proc_fops = {
-		.proc_write = wmt_user_proc_write,
+		.proc_write_buf = wmt_user_proc_write,
 	};
-#endif
 	INT32 i_ret = 0;
 
 	gWmtUserProcEntry = proc_create(WMT_USER_PROCNAME, 0664, NULL, &wmt_user_proc_fops);

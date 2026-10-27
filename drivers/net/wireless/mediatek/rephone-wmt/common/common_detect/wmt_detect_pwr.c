@@ -13,6 +13,7 @@
 */
 
 /* ALPS header files */
+#include <linux/gpio/consumer.h>
 #include <linux/version.h>
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0))
@@ -46,11 +47,11 @@ static int wmt_detect_dump_pin_conf(void)
 	WMT_DETECT_PR_INFO("RST(GPIO%d), BGF_EINT(GPIO%d), BGF_EINT_NUM(%d)\n",
 			gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_RST_PIN].gpio_num,
 			gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_BGF_EINT_PIN].gpio_num,
-			gpio_to_irq(gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_BGF_EINT_PIN].gpio_num));
+			gpiod_to_irq(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_BGF_EINT_PIN].gpio_num)));
 
 	WMT_DETECT_PR_INFO("WIFI_EINT(GPIO%d), WIFI_EINT_NUM(%d)\n",
 			gpio_ctrl_info.gpio_ctrl_state[GPIO_WIFI_EINT_PIN].gpio_num,
-			gpio_to_irq(gpio_ctrl_info.gpio_ctrl_state[GPIO_WIFI_EINT_PIN].gpio_num));
+			gpiod_to_irq(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[GPIO_WIFI_EINT_PIN].gpio_num)));
 
 	WMT_DETECT_PR_DBG("[WMT-PLAT]=>dump wmt pin configuration ends<=\n");
 
@@ -60,10 +61,10 @@ static int wmt_detect_dump_pin_conf(void)
 int _wmt_detect_output_low(unsigned int id)
 {
 	if (gpio_ctrl_info.gpio_ctrl_state[id].gpio_num != INVALID_PIN_ID) {
-		gpio_direction_output(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num, 0);
+		gpiod_direction_output_raw(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num), 0);
 		WMT_DETECT_PR_INFO("WMT-DETECT: set GPIO%d to output %d\n",
 				gpio_ctrl_info.gpio_ctrl_state[id].gpio_num-280,
-				gpio_get_value(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num));
+				gpiod_get_raw_value(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num)));
 	}
 
 	return 0;
@@ -72,10 +73,10 @@ int _wmt_detect_output_low(unsigned int id)
 int _wmt_detect_output_high(unsigned int id)
 {
 	if (gpio_ctrl_info.gpio_ctrl_state[id].gpio_num != INVALID_PIN_ID) {
-		gpio_direction_output(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num, 1);
+		gpiod_direction_output_raw(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num), 1);
 		WMT_DETECT_PR_INFO("WMT-DETECT: set GPIO%d to output %d\n",
 				gpio_ctrl_info.gpio_ctrl_state[id].gpio_num-280,
-				gpio_get_value(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num));
+				gpiod_get_raw_value(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num)));
 	}
 
 	return 0;
@@ -86,7 +87,7 @@ int _wmt_detect_read_gpio_input(unsigned int id)
 	int retval = 0;
 
 	if (gpio_ctrl_info.gpio_ctrl_state[id].gpio_num != INVALID_PIN_ID) {
-		retval = gpio_get_value(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num);
+		retval = gpiod_get_raw_value(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num));
 		WMT_DETECT_PR_DBG("WMT-DETECT: get GPIO%d val%d\n",
 				  gpio_ctrl_info.gpio_ctrl_state[id].gpio_num, retval);
 	} else

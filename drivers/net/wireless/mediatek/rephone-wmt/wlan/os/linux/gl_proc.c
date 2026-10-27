@@ -167,7 +167,7 @@ static int32_t g_i4NextDriverReadLen;
  *                   F U N C T I O N   D E C L A R A T I O N S
  *******************************************************************************
  */
-static ssize_t procDbgLevelRead(struct file *filp, char __user *buf,
+static ssize_t procDbgLevelRead(struct file *filp, char *buf,
 	size_t count, loff_t *f_pos)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -221,11 +221,7 @@ static ssize_t procDbgLevelRead(struct file *filp, char __user *buf,
 	u4CopySize = kalStrLen(pucProcBuf);
 	if (u4CopySize > count)
 		u4CopySize = count;
-	if (copy_to_user(buf, pucProcBuf, u4CopySize)) {
-		pr_err("copy to user failed\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(buf, pucProcBuf, u4CopySize);
 
 	*f_pos += u4CopySize;
 	i4Ret = u4CopySize;
@@ -315,19 +311,14 @@ static int procEfuseDump_show(struct seq_file *s, void *v)
 #endif
 }
 
-static int procEfuseDumpOpen(struct inode *inode, struct file *file)
-{
-	static const struct seq_operations procEfuseDump_ops = {
-		.start = procEfuseDump_start,
-		.next = procEfuseDump_next,
-		.stop = procEfuseDump_stop,
-		.show = procEfuseDump_show
-	};
+static const struct seq_operations procEfuseDump_ops = {
+	.start = procEfuseDump_start,
+	.next = procEfuseDump_next,
+	.stop = procEfuseDump_stop,
+	.show = procEfuseDump_show
+};
 
-	return seq_open(file, &procEfuseDump_ops);
-}
-
-static ssize_t procCfgRead(struct file *filp, char __user *buf, size_t count,
+static ssize_t procCfgRead(struct file *filp, char *buf, size_t count,
 	loff_t *f_pos)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -444,11 +435,7 @@ procCfgReadLabel:
 	u4CopySize = kalStrLen(pucProcBuf);
 	if (u4CopySize > count)
 		u4CopySize = count;
-	if (copy_to_user(buf, pucProcBuf, u4CopySize)) {
-		pr_err("copy to user failed\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(buf, pucProcBuf, u4CopySize);
 
 	*f_pos += u4CopySize;
 	i4Ret = u4CopySize;
@@ -458,7 +445,7 @@ freeBuf:
 	return i4Ret;
 }
 
-static ssize_t procCfgWrite(struct file *file, const char __user *buffer,
+static ssize_t procCfgWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -486,11 +473,7 @@ static ssize_t procCfgWrite(struct file *file, const char __user *buffer,
 	SNPRINTF(pucTmp, PROC_MAX_BUF_SIZE - kalStrLen(pucProcBuf),
 		("%s ", "set_cfg"));
 
-	if (copy_from_user(pucTmp, buffer, u4CopySize)) {
-		pr_err("error of copy from user\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(pucTmp, buffer, u4CopySize);
 	pucProcBuf[u4CopySize + 8] = '\0';
 
 	for (i = 8 ; i < u4CopySize + 8; i++) {
@@ -527,7 +510,7 @@ static __attribute__((unused)) ssize_t procDriverCmdRead(struct file *filp, char
 	return 0;
 }
 
-static ssize_t procDriverCmdWrite(struct file *file, const char __user *buffer,
+static ssize_t procDriverCmdWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -542,11 +525,7 @@ static ssize_t procDriverCmdWrite(struct file *file, const char __user *buffer,
 
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(pucProcBuf, buffer, u4CopySize)) {
-		pr_err("error of copy from user\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(pucProcBuf, buffer, u4CopySize);
 	pucProcBuf[u4CopySize] = '\0';
 
 	if (kalStrLen(pucProcBuf) > 0) {
@@ -563,7 +542,7 @@ freeBuf:
 #endif
 #endif
 
-static ssize_t procDbgLevelWrite(struct file *file, const char __user *buffer,
+static ssize_t procDbgLevelWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 	uint32_t u4NewDbgModule, u4NewDbgLevel;
@@ -580,11 +559,7 @@ static ssize_t procDbgLevelWrite(struct file *file, const char __user *buffer,
 	temp = pucProcBuf;
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(pucProcBuf, buffer, u4CopySize)) {
-		pr_err("error of copy from user\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(pucProcBuf, buffer, u4CopySize);
 	pucProcBuf[u4CopySize] = '\0';
 
 	while (temp) {
@@ -617,58 +592,25 @@ freeBuf:
 		kalMemFree(pucProcBuf, VIR_MEM_TYPE, PROC_MAX_BUF_SIZE);
 	return i4Ret;
 }
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops dbglevel_ops = {
-	.proc_read = procDbgLevelRead,
-	.proc_write = procDbgLevelWrite,
+	.proc_read_buf = procDbgLevelRead,
+	.proc_write_buf = procDbgLevelWrite,
 };
-#else
-static const struct file_operations dbglevel_ops = {
-	.owner = THIS_MODULE,
-	.read = procDbgLevelRead,
-	.write = procDbgLevelWrite,
-};
-#endif
 
 #if WLAN_INCLUDE_PROC
 #if	CFG_SUPPORT_EASY_DEBUG
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops efusedump_ops = {
-	.proc_open = procEfuseDumpOpen,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = seq_release,
+	.proc_seq_ops = &procEfuseDump_ops,
 };
 
 static const struct proc_ops drivercmd_ops = {
-	.proc_write = procDriverCmdWrite,
+	.proc_write_buf = procDriverCmdWrite,
 };
 
 static const struct proc_ops cfg_ops = {
-	.proc_read = procCfgRead,
-	.proc_write = procCfgWrite,
+	.proc_read_buf = procCfgRead,
+	.proc_write_buf = procCfgWrite,
 };
-#else
-static const struct file_operations efusedump_ops = {
-	.owner = THIS_MODULE,
-	.open = procEfuseDumpOpen,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = seq_release,
-};
-
-static const struct file_operations drivercmd_ops = {
-	.owner = THIS_MODULE,
-	.read = procDriverCmdRead,
-	.write = procDriverCmdWrite,
-};
-
-static const struct file_operations cfg_ops = {
-	.owner = THIS_MODULE,
-	.read = procCfgRead,
-	.write = procCfgWrite,
-};
-#endif
 #endif
 #endif
 
@@ -691,7 +633,7 @@ static const struct file_operations cfg_ops = {
  * \return number of characters print to the buffer from User Space.
  */
 /*----------------------------------------------------------------------------*/
-static ssize_t procMCRRead(struct file *filp, char __user *buf,
+static ssize_t procMCRRead(struct file *filp, char *buf,
 	 size_t count, loff_t *f_pos)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -724,11 +666,7 @@ static ssize_t procMCRRead(struct file *filp, char __user *buf,
 	u4CopySize = kalStrLen(pucProcBuf);
 	if (u4CopySize > count)
 		u4CopySize = count;
-	if (copy_to_user(buf, pucProcBuf, u4CopySize)) {
-		pr_err("copy to user failed\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(buf, pucProcBuf, u4CopySize);
 
 	*f_pos += u4CopySize;
 	i4Ret = u4CopySize;
@@ -751,7 +689,7 @@ freeBuf:
  * \return number of characters write from User Space.
  */
 /*----------------------------------------------------------------------------*/
-static ssize_t procMCRWrite(struct file *file, const char __user *buffer,
+static ssize_t procMCRWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 	struct GLUE_INFO *prGlueInfo;
@@ -766,8 +704,7 @@ static ssize_t procMCRWrite(struct file *file, const char __user *buffer,
 	ASSERT(data);
 
 	u4CopySize = (count < sizeof(acBuf)) ? count : (sizeof(acBuf) - 1);
-	if (copy_from_user(acBuf, buffer, u4CopySize))
-		return 0;
+	memcpy(acBuf, buffer, u4CopySize);
 	acBuf[u4CopySize] = '\0';
 
 	num =
@@ -807,21 +744,13 @@ static ssize_t procMCRWrite(struct file *file, const char __user *buffer,
 
 	return u4CopySize;
 }				/* end of procMCRWrite() */
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops mcr_ops = {
-	.proc_read = procMCRRead,
-	.proc_write = procMCRWrite,
+	.proc_read_buf = procMCRRead,
+	.proc_write_buf = procMCRWrite,
 };
-#else
-static const struct file_operations mcr_ops = {
-	.owner = THIS_MODULE,
-	.read = procMCRRead,
-	.write = procMCRWrite,
-};
-#endif
 
 #if CFG_SUPPORT_SET_CAM_BY_PROC
-static ssize_t procSetCamCfgWrite(struct file *file, const char __user *buffer,
+static ssize_t procSetCamCfgWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 #define MODULE_NAME_LEN_1 5
@@ -845,11 +774,7 @@ static ssize_t procSetCamCfgWrite(struct file *file, const char __user *buffer,
 
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(pucProcBuf, buffer, u4CopySize)) {
-		pr_err("error of copy from user\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(pucProcBuf, buffer, u4CopySize);
 	pucProcBuf[u4CopySize] = '\0';
 	temp = pucProcBuf;
 	while (temp) {
@@ -903,19 +828,12 @@ freeBuf:
 		kalMemFree(pucProcBuf, VIR_MEM_TYPE, PROC_MAX_BUF_SIZE);
 	return i4Ret;
 }
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops proc_set_cam_ops = {
-	.proc_write = procSetCamCfgWrite,
+	.proc_write_buf = procSetCamCfgWrite,
 };
-#else
-static const struct file_operations proc_set_cam_ops = {
-	.owner = THIS_MODULE,
-	.write = procSetCamCfgWrite,
-};
-#endif
 #endif /*CFG_SUPPORT_SET_CAM_BY_PROC */
 
-static ssize_t procPktDelayDbgCfgRead(struct file *filp, char __user *buf,
+static ssize_t procPktDelayDbgCfgRead(struct file *filp, char *buf,
 	size_t count, loff_t *f_pos)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -973,11 +891,7 @@ static ssize_t procPktDelayDbgCfgRead(struct file *filp, char __user *buf,
 	u4CopySize = kalStrLen(pucProcBuf);
 	if (u4CopySize > count)
 		u4CopySize = count;
-	if (copy_to_user(buf, pucProcBuf, u4CopySize)) {
-		pr_err("copy to user failed\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(buf, pucProcBuf, u4CopySize);
 
 	*f_pos += u4CopySize;
 	i4Ret = u4CopySize;
@@ -987,7 +901,7 @@ freeBuf:
 	return i4Ret;
 }
 
-static ssize_t procPktDelayDbgCfgWrite(struct file *file, const char *buffer,
+static ssize_t procPktDelayDbgCfgWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 #define MODULE_NAME_LENGTH 7
@@ -1015,11 +929,7 @@ static ssize_t procPktDelayDbgCfgWrite(struct file *file, const char *buffer,
 
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(pucProcBuf, buffer, u4CopySize)) {
-		pr_err("error of copy from user\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(pucProcBuf, buffer, u4CopySize);
 	pucProcBuf[u4CopySize] = '\0';
 
 	temp = pucProcBuf;
@@ -1065,21 +975,13 @@ freeBuf:
 		kalMemFree(pucProcBuf, VIR_MEM_TYPE, PROC_MAX_BUF_SIZE);
 	return i4Ret;
 }
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops proc_pkt_delay_dbg_ops = {
-	.proc_read = procPktDelayDbgCfgRead,
-	.proc_write = procPktDelayDbgCfgWrite,
+	.proc_read_buf = procPktDelayDbgCfgRead,
+	.proc_write_buf = procPktDelayDbgCfgWrite,
 };
-#else
-static const struct file_operations proc_pkt_delay_dbg_ops = {
-	.owner = THIS_MODULE,
-	.read = procPktDelayDbgCfgRead,
-	.write = procPktDelayDbgCfgWrite,
-};
-#endif
 
 #if CFG_SUPPORT_DEBUG_FS
-static ssize_t procRoamRead(struct file *filp, char __user *buf,
+static ssize_t procRoamRead(struct file *filp, char *buf,
 	size_t count, loff_t *f_pos)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -1105,12 +1007,8 @@ static ssize_t procRoamRead(struct file *filp, char __user *buf,
 		goto freeBuf;
 	}
 
-	u4CopySize = kalStrLen(pucProcBuf);
-	if (copy_to_user(buf, pucProcBuf, u4CopySize)) {
-		pr_err("copy to user failed\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	u4CopySize = min_t(size_t, kalStrLen(pucProcBuf), count);
+	memcpy(buf, pucProcBuf, u4CopySize);
 
 	*f_pos += u4CopySize;
 	i4Ret = u4CopySize;
@@ -1120,7 +1018,7 @@ freeBuf:
 	return i4Ret;
 }
 
-static ssize_t procRoamWrite(struct file *file, const char __user *buffer,
+static ssize_t procRoamWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -1136,11 +1034,7 @@ static ssize_t procRoamWrite(struct file *file, const char __user *buffer,
 
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(pucProcBuf, buffer, u4CopySize)) {
-		pr_err("error of copy from user\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(pucProcBuf, buffer, u4CopySize);
 	pucProcBuf[u4CopySize] = '\0';
 
 	if (kalStrnCmp(pucProcBuf, "force_roam", 10) == 0)
@@ -1166,21 +1060,13 @@ freeBuf:
 		kalMemFree(pucProcBuf, VIR_MEM_TYPE, PROC_MAX_BUF_SIZE);
 	return i4Ret;
 }
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops roam_ops = {
-	.proc_read = procRoamRead,
-	.proc_write = procRoamWrite,
+	.proc_read_buf = procRoamRead,
+	.proc_write_buf = procRoamWrite,
 };
-#else
-static const struct file_operations roam_ops = {
-	.owner = THIS_MODULE,
-	.read = procRoamRead,
-	.write = procRoamWrite,
-};
-#endif
 #endif
 
-static ssize_t procCountryRead(struct file *filp, char __user *buf,
+static ssize_t procCountryRead(struct file *filp, char *buf,
 	size_t count, loff_t *f_pos)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -1206,11 +1092,7 @@ static ssize_t procCountryRead(struct file *filp, char __user *buf,
 	u4CopySize = kalStrLen(pucProcBuf);
 	if (u4CopySize > count)
 		u4CopySize = count;
-	if (copy_to_user(buf, pucProcBuf, u4CopySize)) {
-		pr_err("copy to user failed\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(buf, pucProcBuf, u4CopySize);
 	*f_pos += u4CopySize;
 	i4Ret = u4CopySize;
 freeBuf:
@@ -1219,7 +1101,7 @@ freeBuf:
 	return i4Ret;
 }
 
-static ssize_t procCountryWrite(struct file *file, const char __user *buffer,
+static ssize_t procCountryWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -1235,11 +1117,7 @@ static ssize_t procCountryWrite(struct file *file, const char __user *buffer,
 
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(pucProcBuf, buffer, u4CopySize)) {
-		pr_err("error of copy from user\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(pucProcBuf, buffer, u4CopySize);
 	pucProcBuf[u4CopySize] = '\0';
 
 	rStatus = kalIoctl(g_prGlueInfo_proc, wlanoidSetCountryCode,
@@ -1257,20 +1135,12 @@ freeBuf:
 		kalMemFree(pucProcBuf, VIR_MEM_TYPE, PROC_MAX_BUF_SIZE);
 	return i4Ret;
 }
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops country_ops = {
-	.proc_read = procCountryRead,
-	.proc_write = procCountryWrite,
+	.proc_read_buf = procCountryRead,
+	.proc_write_buf = procCountryWrite,
 };
-#else
-static const struct file_operations country_ops = {
-	.owner = THIS_MODULE,
-	.read = procCountryRead,
-	.write = procCountryWrite,
-};
-#endif
 
-static ssize_t procAutoPerfCfgRead(struct file *filp, char __user *buf,
+static ssize_t procAutoPerfCfgRead(struct file *filp, char *buf,
 	size_t count, loff_t *f_pos)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -1299,11 +1169,7 @@ static ssize_t procAutoPerfCfgRead(struct file *filp, char __user *buf,
 	if (u4CopySize > count)
 		u4CopySize = count;
 
-	if (copy_to_user(buf, pucProcBuf, u4CopySize)) {
-		DBGLOG(INIT, WARN, "copy_to_user error\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(buf, pucProcBuf, u4CopySize);
 
 	*f_pos += u4CopySize;
 	i4Ret = u4CopySize;
@@ -1313,7 +1179,7 @@ freeBuf:
 	return i4Ret;
 }
 
-static ssize_t procAutoPerfCfgWrite(struct file *file, const char *buffer,
+static ssize_t procAutoPerfCfgWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -1333,11 +1199,7 @@ static ssize_t procAutoPerfCfgWrite(struct file *file, const char *buffer,
 
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(pucProcBuf, buffer, u4CopySize)) {
-		DBGLOG(INIT, WARN, "copy_from_user error\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(pucProcBuf, buffer, u4CopySize);
 	pucProcBuf[u4CopySize] = '\0';
 
 	temp = pucProcBuf;
@@ -1374,21 +1236,13 @@ freeBuf:
 		kalMemFree(pucProcBuf, VIR_MEM_TYPE, PROC_MAX_BUF_SIZE);
 	return i4Ret;
 }
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops auto_perf_ops = {
-	.proc_read = procAutoPerfCfgRead,
-	.proc_write = procAutoPerfCfgWrite,
+	.proc_read_buf = procAutoPerfCfgRead,
+	.proc_write_buf = procAutoPerfCfgWrite,
 };
-#else
-static const struct file_operations auto_perf_ops = {
-	.owner = THIS_MODULE,
-	.read = procAutoPerfCfgRead,
-	.write = procAutoPerfCfgWrite,
-};
-#endif
 
 #if (CFG_TWT_SMART_STA == 1)
-static ssize_t procTwtSmartRead(struct file *filp, char __user *buf,
+static ssize_t procTwtSmartRead(struct file *filp, char *buf,
 	size_t count, loff_t *f_pos)
 {
 	uint8_t *pucProcBuf = kalMemZAlloc(PROC_MAX_BUF_SIZE, VIR_MEM_TYPE);
@@ -1412,11 +1266,7 @@ static ssize_t procTwtSmartRead(struct file *filp, char __user *buf,
 	u4CopySize = (count < u4CopySize) ? count : u4CopySize;
 	u4CopySize = (u4CopySize < PROC_MAX_BUF_SIZE) ?
 		u4CopySize : (PROC_MAX_BUF_SIZE - 1);
-	if (copy_to_user(buf, pucProcBuf, u4CopySize)) {
-		pr_err("copy to user failed\n");
-		i4Ret = -EFAULT;
-		goto freeBuf;
-	}
+	memcpy(buf, pucProcBuf, u4CopySize);
 	*f_pos += u4CopySize;
 	i4Ret = u4CopySize;
 freeBuf:
@@ -1425,7 +1275,7 @@ freeBuf:
 	return i4Ret;
 }
 
-static ssize_t procTwtSmartWrite(struct file *file, const char *buffer,
+static ssize_t procTwtSmartWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 	size_t len = count;
@@ -1439,10 +1289,7 @@ static ssize_t procTwtSmartWrite(struct file *file, const char *buffer,
 	if (len >= sizeof(buf))
 		len = sizeof(buf) - 1;
 
-	if (copy_from_user(buf, buffer, len)) {
-		DBGLOG(INIT, WARN, "copy_from_user error\n");
-		return -EFAULT;
-	}
+	memcpy(buf, buffer, len);
 
 	buf[len] = '\0';
 	DBGLOG(INIT, INFO, "%s: write parameter data = %s", __func__, buf);
@@ -1486,16 +1333,15 @@ static ssize_t procTwtSmartWrite(struct file *file, const char *buffer,
 
 }
 
-static const struct file_operations auto_twt_smart_ops = {
-	.owner = THIS_MODULE,
-	.read = procTwtSmartRead,
-	.write = procTwtSmartWrite,
+static const struct proc_ops auto_twt_smart_ops = {
+	.proc_read_buf = procTwtSmartRead,
+	.proc_write_buf = procTwtSmartWrite,
 };
 
 #endif
 
 #if (CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)
-static ssize_t procCalResultRead(struct file *filp, char __user *buf,
+static ssize_t procCalResultRead(struct file *filp, char *buf,
 	size_t count, loff_t *f_pos)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
@@ -1503,10 +1349,6 @@ static ssize_t procCalResultRead(struct file *filp, char __user *buf,
 	struct mt66xx_chip_info *prChipInfo = NULL;
 	uint32_t u4CalSize = 0;
 	uint8_t *prCalResult = NULL;
-
-	/* if *f_pos > 0, it means has read successed last time */
-	if (*f_pos > 0)
-		return 0;
 
 	prGlueInfo = wlanGetGlueInfo();
 	if (!prGlueInfo)
@@ -1530,17 +1372,10 @@ static ssize_t procCalResultRead(struct file *filp, char __user *buf,
 		return 0;
 	}
 
-	if (copy_to_user(buf, prCalResult, u4CalSize)) {
-		pr_err("copy to user failed\n");
-		return -EFAULT;
-	}
-
-	*f_pos += u4CalSize;
-
-	return (int32_t)u4CalSize;
+	return memory_read_from_buffer(buf, count, f_pos, prCalResult, u4CalSize);
 }
 
-static ssize_t procCalResultWrite(struct file *file, const char __user *buffer,
+static ssize_t procCalResultWrite(struct file *file, char *buffer,
 	size_t count, loff_t *data)
 {
 #if 0
@@ -1549,27 +1384,17 @@ static ssize_t procCalResultWrite(struct file *file, const char __user *buffer,
 	kalMemSet(g_aucProcBuf, 0, u4CopySize);
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(g_aucProcBuf, buffer, u4CopySize)) {
-		pr_err("error of copy from user\n");
-		return -EFAULT;
-	}
+	memcpy(g_aucProcBuf, buffer, u4CopySize);
 
 	g_aucProcBuf[u4CopySize] = '\0';
 #endif
 	return 0;
 }
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops cal_result_ops = {
-	.proc_read = procCalResultRead,
-	.proc_write = procCalResultWrite,
+	.proc_flags = PROC_ENTRY_FULL_READS,
+	.proc_read_buf = procCalResultRead,
+	.proc_write_buf = procCalResultWrite,
 };
-#else
-static const struct file_operations cal_result_ops = {
-	.owner = THIS_MODULE,
-	.read = procCalResultRead,
-	.write = procCalResultWrite,
-};
-#endif
 #endif /*(CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)*/
 
 int32_t procInitFs(void)
@@ -2052,7 +1877,7 @@ static uint8_t aucCfgBuf[CMD_FORMAT_V1_LENGTH];
 static uint8_t aucCfgQueryKey[MAX_CMD_NAME_MAX_LENGTH];
 static uint8_t aucCfgOutputBuf[MAX_CFG_OUTPUT_BUF_LENGTH];
 
-static ssize_t cfgRead(struct file *filp, char __user *buf, size_t count,
+static ssize_t cfgRead(struct file *filp, char *buf, size_t count,
 	loff_t *f_pos)
 {
 	uint32_t rStatus = WLAN_STATUS_FAILURE;
@@ -2102,14 +1927,13 @@ static ssize_t cfgRead(struct file *filp, char __user *buf, size_t count,
 	if (u4CopySize > count)
 		u4CopySize = count;
 
-	if (copy_to_user(buf, aucCfgOutputBuf, u4CopySize))
-		DBGLOG(INIT, ERROR, "copy to user failed\n");
+	memcpy(buf, aucCfgOutputBuf, u4CopySize);
 
 	*f_pos += u4CopySize;
 	return (ssize_t) u4CopySize;
 }
 
-static ssize_t cfgWrite(struct file *filp, const char __user *buf,
+static ssize_t cfgWrite(struct file *filp, char *buf,
 	size_t count, loff_t *f_pos)
 {
 	/* echo xxx xxx > /proc/net/wlan/cfg */
@@ -2125,10 +1949,7 @@ static ssize_t cfgWrite(struct file *filp, const char __user *buf,
 	kalMemSet(aucCfgBuf, 0, u4CopySize);
 	u4CopySize = (count < u4CopySize) ? count : (u4CopySize - 1);
 
-	if (copy_from_user(aucCfgBuf, buf, u4CopySize)) {
-		DBGLOG(INIT, ERROR, "copy from user failed\n");
-		return -EFAULT;
-	}
+	memcpy(aucCfgBuf, buf, u4CopySize);
 	aucCfgBuf[u4CopySize] = '\0';
 	for (i = 0; i < u4CopySize; i++) {
 		if (aucCfgBuf[i] == ' ') {
@@ -2152,18 +1973,10 @@ static ssize_t cfgWrite(struct file *filp, const char __user *buf,
 
 	return count;
 }
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 static const struct proc_ops fwcfg_ops = {
-	.proc_read = cfgRead,
-	.proc_write = cfgWrite,
+	.proc_read_buf = cfgRead,
+	.proc_write_buf = cfgWrite,
 };
-#else
-static const struct file_operations fwcfg_ops = {
-	.owner = THIS_MODULE,
-	.read = cfgRead,
-	.write = cfgWrite,
-};
-#endif
 int32_t cfgRemoveProcEntry(void)
 {
 	remove_proc_entry(PROC_CFG_NAME, gprProcRoot);

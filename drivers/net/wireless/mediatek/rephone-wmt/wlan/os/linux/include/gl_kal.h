@@ -1018,7 +1018,16 @@ static inline void kalCfg80211VendorEvent(void *pvPacket)
 
 /* string operation */
 #define kalStrCpy(dest, src)               strcpy(dest, src)
-#define kalStrnCpy(dest, src, n)           strncpy(dest, src, n)
+/* Preserve legacy fixed-width, zero-padding semantics for firmware fields. */
+static inline void *kalStrnCpy(void *dest, const void *src, size_t n)
+{
+	size_t copied = strnlen(src, n);
+
+	memcpy(dest, src, copied);
+	if (copied < n)
+		memset((char *)dest + copied, 0, n - copied);
+	return dest;
+}
 #define kalStrCmp(ct, cs)                  strcmp(ct, cs)
 #define kalStrnCmp(ct, cs, n)              strncmp(ct, cs, n)
 #define kalStrChr(s, c)                    strchr(s, c)

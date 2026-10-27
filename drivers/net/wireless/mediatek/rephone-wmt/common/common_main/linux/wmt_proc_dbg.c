@@ -27,11 +27,10 @@ static struct proc_dir_entry *gWmtdumpinfoEntry;
 static CONSYS_STATE_DMP_INFO g_dmp_info;
 static UINT32 g_dump_info_buf_len;
 static UINT8 dmp_info_buf[DBG_LOG_STR_SIZE];
-static PUINT8 dmp_info_buf_ptr;
 
 static OSAL_SLEEPABLE_LOCK g_dump_info_read_lock;
 
-static ssize_t wmt_dev_proc_for_dump_info_read(struct file *filp, char __user *buf, size_t count,
+static ssize_t wmt_dev_proc_for_dump_info_read(struct file *filp, char *buf, size_t count,
 		loff_t *f_pos)
 {
 	INT32 retval = 0;
@@ -88,54 +87,19 @@ static ssize_t wmt_dev_proc_for_dump_info_read(struct file *filp, char __user *b
 			g_dump_info_buf_len += snprintf(dmp_info_buf + g_dump_info_buf_len,
 						DBG_LOG_STR_SIZE - len,
 						";0x%08x]", g_dmp_info.state.sw_state.sub_system);
-
-
-			dmp_info_buf_ptr = dmp_info_buf;
 		}
 
 		WMT_INFO_FUNC("wmt_dev:wmt for dump info buffer len(%d)\n", g_dump_info_buf_len);
 	}
 
-	if (g_dump_info_buf_len >= count) {
-		retval = copy_to_user(buf, dmp_info_buf_ptr, count);
-		if (retval) {
-			WMT_ERR_FUNC("copy to dump info buffer failed, ret:%d\n", retval);
-			retval = -EFAULT;
-			goto dump_info_err_exit;
-		}
+	retval = memory_read_from_buffer(buf, count, f_pos, dmp_info_buf, g_dump_info_buf_len);
 
-		*f_pos += count;
-		g_dump_info_buf_len -= count;
-		dmp_info_buf_ptr += count;
-		WMT_INFO_FUNC("wmt_dev:after read,wmt for dump info buffer len(%d)\n", g_dump_info_buf_len);
-
-		retval = count;
-	} else if (g_dump_info_buf_len != 0) {
-		retval = copy_to_user(buf, dmp_info_buf_ptr, g_dump_info_buf_len);
-		if (retval) {
-			WMT_ERR_FUNC("copy to dump info buffer failed, ret:%d\n", retval);
-			retval = -EFAULT;
-			goto dump_info_err_exit;
-		}
-
-		*f_pos += g_dump_info_buf_len;
-		len = g_dump_info_buf_len;
-		g_dump_info_buf_len = 0;
-		dmp_info_buf_ptr += len;
-		retval = len;
-		WMT_INFO_FUNC("wmt_dev:after read,wmt for dump info buffer len(%d)\n", g_dump_info_buf_len);
-	} else {
-		WMT_INFO_FUNC("wmt_dev: no data available for dump info\n");
-		retval = 0;
-	}
-
-dump_info_err_exit:
 	osal_unlock_sleepable_lock(&g_dump_info_read_lock);
 
 	return retval;
 }
 
-static ssize_t wmt_dev_proc_for_dump_info_write(struct file *filp, const char __user *buf, size_t count,
+static ssize_t wmt_dev_proc_for_dump_info_write(struct file *filp, char *buf, size_t count,
 		loff_t *f_pos)
 {
 	WMT_TRC_FUNC();
@@ -144,18 +108,10 @@ static ssize_t wmt_dev_proc_for_dump_info_write(struct file *filp, const char __
 
 INT32 wmt_dev_proc_for_dump_info_setup(VOID)
 {
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5, 6, 0))
-	static const struct file_operations wmt_dump_info_fops = {
-		.owner = THIS_MODULE,
-		.read = wmt_dev_proc_for_dump_info_read,
-		.write = wmt_dev_proc_for_dump_info_write,
-	};
-#else
 	static const struct proc_ops wmt_dump_info_fops = {
-		.proc_read = wmt_dev_proc_for_dump_info_read,
-		.proc_write = wmt_dev_proc_for_dump_info_write,
+		.proc_read_buf = wmt_dev_proc_for_dump_info_read,
+		.proc_write_buf = wmt_dev_proc_for_dump_info_write,
 	};
-#endif
 
 	osal_sleepable_lock_init(&g_dump_info_read_lock);
 
@@ -179,7 +135,7 @@ INT32 wmt_dev_proc_for_dump_info_remove(VOID)
 #endif /* CFG_WMT_PROC_FOR_DUMP_INFO */
 
 #if CFG_WMT_PROC_FOR_AEE
-static ssize_t wmt_dev_proc_for_aee_read(struct file *filp, char __user *buf, size_t count,
+static ssize_t wmt_dev_proc_for_aee_read(struct file *filp, char *buf, size_t count,
 		loff_t *f_pos)
 {
 	INT32 retval = 0;
@@ -198,46 +154,14 @@ static ssize_t wmt_dev_proc_for_aee_read(struct file *filp, char __user *buf, si
 		WMT_INFO_FUNC("wmt_dev:wmt for aee buffer len(%d)\n", g_buf_len);
 	}
 
-	if (g_buf_len >= count) {
-		retval = copy_to_user(buf, pBuf, count);
-		if (retval) {
-			WMT_ERR_FUNC("copy to aee buffer failed, ret:%d\n", retval);
-			retval = -EFAULT;
-			goto err_exit;
-		}
+	retval = memory_read_from_buffer(buf, count, f_pos, pBuf, g_buf_len);
 
-		*f_pos += count;
-		g_buf_len -= count;
-		pBuf += count;
-		WMT_INFO_FUNC("wmt_dev:after read,wmt for aee buffer len(%d)\n", g_buf_len);
-
-		retval = count;
-	} else if (g_buf_len != 0) {
-		retval = copy_to_user(buf, pBuf, g_buf_len);
-		if (retval) {
-			WMT_ERR_FUNC("copy to aee buffer failed, ret:%d\n", retval);
-			retval = -EFAULT;
-			goto err_exit;
-		}
-
-		*f_pos += g_buf_len;
-		len = g_buf_len;
-		g_buf_len = 0;
-		pBuf += len;
-		retval = len;
-		WMT_INFO_FUNC("wmt_dev:after read,wmt for aee buffer len(%d)\n", g_buf_len);
-	} else {
-		WMT_INFO_FUNC("wmt_dev: no data available for aee\n");
-		retval = 0;
-	}
-
-err_exit:
 	osal_unlock_sleepable_lock(&g_aee_read_lock);
 
 	return retval;
 }
 
-static ssize_t wmt_dev_proc_for_aee_write(struct file *filp, const char __user *buf, size_t count,
+static ssize_t wmt_dev_proc_for_aee_write(struct file *filp, char *buf, size_t count,
 		loff_t *f_pos)
 {
 	WMT_TRC_FUNC();
@@ -246,18 +170,10 @@ static ssize_t wmt_dev_proc_for_aee_write(struct file *filp, const char __user *
 
 INT32 wmt_dev_proc_for_aee_setup(VOID)
 {
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5, 6, 0))
-	static const struct file_operations wmt_aee_fops = {
-		.owner = THIS_MODULE,
-		.read = wmt_dev_proc_for_aee_read,
-		.write = wmt_dev_proc_for_aee_write,
-	};
-#else
 	static const struct proc_ops wmt_aee_fops = {
-		.proc_read = wmt_dev_proc_for_aee_read,
-		.proc_write = wmt_dev_proc_for_aee_write,
+		.proc_read_buf = wmt_dev_proc_for_aee_read,
+		.proc_write_buf = wmt_dev_proc_for_aee_write,
 	};
-#endif
 
 	osal_sleepable_lock_init(&g_aee_read_lock);
 	gWmtAeeEntry = proc_create(WMT_AEE_PROCNAME, 0664, NULL, &wmt_aee_fops);

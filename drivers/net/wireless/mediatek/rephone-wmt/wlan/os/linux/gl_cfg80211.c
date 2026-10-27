@@ -2491,7 +2491,7 @@ int mtk_cfg80211_remain_on_channel(struct wiphy *wiphy,
 		if (!IS_BSS_INDEX_VALID(ucBssIndex))
 			return -EINVAL;
 
-		*cookie = prGlueInfo->u8Cookie++;
+		/* Cookie supplied by cfg80211 in Linux 7.3; do not allocate another. */
 
 		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter,
 			   RAM_TYPE_MSG, sizeof(struct MSG_REMAIN_ON_CHANNEL));
@@ -2619,7 +2619,7 @@ int _mtk_cfg80211_mgmt_tx(struct wiphy *wiphy,
 		WIPHY_PRIV(wiphy, prGlueInfo);
 		ASSERT(prGlueInfo);
 
-		*cookie = prGlueInfo->u8Cookie++;
+		/* Cookie supplied by cfg80211 in Linux 7.3; do not allocate another. */
 
 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter,
 				RAM_TYPE_MSG,

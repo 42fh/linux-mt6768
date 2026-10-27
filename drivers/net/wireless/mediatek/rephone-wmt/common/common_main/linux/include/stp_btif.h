@@ -37,3 +37,6 @@ INT32 mtk_wcn_consys_stp_btif_tx_has_pending_data(VOID);
 P_OSAL_THREAD mtk_wcn_consys_stp_btif_rx_thread_get(VOID);
 
 #endif
+
+/* Public legacy entry point, required prototype for modern builds. */
+INT32 mtk_wcn_consys_stp_btif_rx(PUINT8 pBuf, UINT32 len);

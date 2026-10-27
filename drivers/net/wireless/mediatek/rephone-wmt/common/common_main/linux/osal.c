@@ -31,6 +31,7 @@
 ********************************************************************************
 */
 
+#include <linux/gpio/consumer.h>
 #include "osal.h"
 #include "connectivity_build_in_adapter.h"
 
@@ -120,12 +121,17 @@ INT32 osal_strncmp(const PINT8 dst, const PINT8 src, UINT32 len)
 
 PINT8 osal_strcpy(PINT8 dst, const PINT8 src)
 {
-	return strncpy(dst, src, strlen(src)+1);
+	return memcpy(dst, src, strlen(src) + 1);
 }
 
 PINT8 osal_strncpy(PINT8 dst, const PINT8 src, UINT32 len)
 {
-	return strncpy(dst, src, len);
+	size_t copied = strnlen(src, len);
+
+	memcpy(dst, src, copied);
+	if (copied < len)
+		memset(dst + copied, 0, len - copied);
+	return dst;
 }
 
 PINT8 osal_strcat(PINT8 dst, const PINT8 src)
@@ -241,10 +247,10 @@ INT32 osal_dbg_assert(INT32 expr, const PINT8 file, INT32 line)
 		/*BUG_ON(!expr); */
 #ifdef CFG_COMMON_GPIO_DBG_PIN
 /* package this part */
-		gpio_direction_output(GPIO_ASSERT, 0);
+		gpiod_direction_output_raw(gpio_to_desc(GPIO_ASSERT), 0);
 		pr_warn("toggle GPIO_ASSERT = %d\n", GPIO_ASSERT);
 		udelay(10);
-		gpio_set_value(GPIO_ASSERT, 1);
+		gpiod_set_raw_value(gpio_to_desc(GPIO_ASSERT), 1);
 #endif
 		return 1;
 	}
@@ -858,7 +864,7 @@ INT32 osal_timer_stop(P_OSAL_TIMER pTimer)
 {
 	struct timer_list *timer = &pTimer->timer;
 
-	del_timer(timer);
+	timer_delete(timer);
 	return 0;
 }
 
@@ -866,7 +872,7 @@ INT32 osal_timer_stop_sync(P_OSAL_TIMER pTimer)
 {
 	struct timer_list *timer = &pTimer->timer;
 
-	del_timer_sync(timer);
+	timer_delete_sync(timer);
 	return 0;
 }
 
@@ -877,7 +883,7 @@ INT32 osal_timer_modify(P_OSAL_TIMER pTimer, UINT32 ms)
 	return 0;
 }
 
-INT32 _osal_fifo_init(OSAL_FIFO *pFifo, PUINT8 buf, UINT32 size)
+static INT32 _osal_fifo_init(OSAL_FIFO *pFifo, PUINT8 buf, UINT32 size)
 {
 	struct kfifo *fifo = NULL;
 	INT32 ret = -1;
@@ -910,7 +916,7 @@ INT32 _osal_fifo_init(OSAL_FIFO *pFifo, PUINT8 buf, UINT32 size)
 	return (ret < 0) ? (-1) : (0);
 }
 
-INT32 _osal_fifo_deinit(OSAL_FIFO *pFifo)
+static INT32 _osal_fifo_deinit(OSAL_FIFO *pFifo)
 {
 	struct kfifo *fifo = NULL;
 
@@ -927,7 +933,7 @@ INT32 _osal_fifo_deinit(OSAL_FIFO *pFifo)
 	return 0;
 }
 
-INT32 _osal_fifo_size(OSAL_FIFO *pFifo)
+static INT32 _osal_fifo_size(OSAL_FIFO *pFifo)
 {
 	struct kfifo *fifo = NULL;
 	INT32 ret = 0;
@@ -946,7 +952,7 @@ INT32 _osal_fifo_size(OSAL_FIFO *pFifo)
 }
 
 /*returns unused bytes in fifo*/
-INT32 _osal_fifo_avail_size(OSAL_FIFO *pFifo)
+static INT32 _osal_fifo_avail_size(OSAL_FIFO *pFifo)
 {
 	struct kfifo *fifo = NULL;
 	INT32 ret = 0;
@@ -965,7 +971,7 @@ INT32 _osal_fifo_avail_size(OSAL_FIFO *pFifo)
 }
 
 /*returns used bytes in fifo*/
-INT32 _osal_fifo_len(OSAL_FIFO *pFifo)
+static INT32 _osal_fifo_len(OSAL_FIFO *pFifo)
 {
 	struct kfifo *fifo = NULL;
 	INT32 ret = 0;
@@ -983,7 +989,7 @@ INT32 _osal_fifo_len(OSAL_FIFO *pFifo)
 	return ret;
 }
 
-INT32 _osal_fifo_is_empty(OSAL_FIFO *pFifo)
+static INT32 _osal_fifo_is_empty(OSAL_FIFO *pFifo)
 {
 	struct kfifo *fifo = NULL;
 	INT32 ret = 0;
@@ -1001,7 +1007,7 @@ INT32 _osal_fifo_is_empty(OSAL_FIFO *pFifo)
 	return ret;
 }
 
-INT32 _osal_fifo_is_full(OSAL_FIFO *pFifo)
+static INT32 _osal_fifo_is_full(OSAL_FIFO *pFifo)
 {
 	struct kfifo *fifo = NULL;
 	INT32 ret = 0;
@@ -1019,7 +1025,7 @@ INT32 _osal_fifo_is_full(OSAL_FIFO *pFifo)
 	return ret;
 }
 
-INT32 _osal_fifo_data_in(OSAL_FIFO *pFifo, const PVOID buf, UINT32 len)
+static INT32 _osal_fifo_data_in(OSAL_FIFO *pFifo, const PVOID buf, UINT32 len)
 {
 	struct kfifo *fifo = NULL;
 	INT32 ret = 0;
@@ -1043,7 +1049,7 @@ INT32 _osal_fifo_data_in(OSAL_FIFO *pFifo, const PVOID buf, UINT32 len)
 	return ret;
 }
 
-INT32 _osal_fifo_data_out(OSAL_FIFO *pFifo, PVOID buf, UINT32 len)
+static INT32 _osal_fifo_data_out(OSAL_FIFO *pFifo, PVOID buf, UINT32 len)
 {
 	struct kfifo *fifo = NULL;
 	INT32 ret = 0;
@@ -1067,7 +1073,7 @@ INT32 _osal_fifo_data_out(OSAL_FIFO *pFifo, PVOID buf, UINT32 len)
 	return ret;
 }
 
-INT32 _osal_fifo_reset(OSAL_FIFO *pFifo)
+static INT32 _osal_fifo_reset(OSAL_FIFO *pFifo)
 {
 	struct kfifo *fifo = NULL;
 

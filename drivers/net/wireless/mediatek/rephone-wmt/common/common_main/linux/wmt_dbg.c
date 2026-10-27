@@ -60,8 +60,8 @@ static UINT8 gEmiBuf[WMT_EMI_DEBUG_BUF_SIZE];
 PUINT8 buf_emi;
 static OSAL_SLEEPABLE_LOCK g_dbg_emi_lock;
 
-static ssize_t wmt_dbg_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos);
-static ssize_t wmt_dbg_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos);
+static ssize_t wmt_dbg_write(struct file *filp, char *buf, size_t count, loff_t *f_pos);
+static ssize_t wmt_dbg_read(struct file *filp, char *buf, size_t count, loff_t *f_pos);
 
 
 static INT32 wmt_dbg_psm_ctrl(INT32 par1, INT32 par2, INT32 par3);
@@ -1391,10 +1391,9 @@ static INT32 wmt_dbg_lte_coex_test(INT32 par1, INT32 par2, INT32 par3)
 }
 #endif /* CFG_WMT_LTE_COEX_HANDLING */
 
-ssize_t wmt_dbg_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
+ssize_t wmt_dbg_read(struct file *filp, char *buf, size_t count, loff_t *f_pos)
 {
 	INT32 retval = 0;
-	INT32 i_ret = 0;
 	PINT8 warn_msg = "no data available, please run echo 15 xx > /proc/driver/wmt_psm first\n";
 
 	if (*f_pos > 0)
@@ -1407,12 +1406,7 @@ ssize_t wmt_dbg_read(struct file *filp, char __user *buf, size_t count, loff_t *
 			retval = osal_strlen(warn_msg) + 1;
 			if (count < retval)
 				retval = count;
-			i_ret = copy_to_user(buf, warn_msg, retval);
-			if (i_ret) {
-				WMT_ERR_FUNC("copy to buffer failed, ret:%d\n", retval);
-				retval = -EFAULT;
-				goto err_exit;
-			}
+			memcpy(buf, warn_msg, retval);
 			*f_pos += retval;
 		} else {
 			INT32 i = 0;
@@ -1420,13 +1414,8 @@ ssize_t wmt_dbg_read(struct file *filp, char __user *buf, size_t count, loff_t *
 			INT8 msg_info[512];
 			INT32 max_num = 0;
 
-			/*we do not check page buffer, because there are only 100 bytes in g_coex_buf, */
-			/* no reason page buffer is not enough, */
-			/* a bomb is placed here on unexpected condition */
 			WMT_INFO_FUNC("%d bytes available\n", gCoexBuf.availSize);
-			max_num =
-			    ((osal_sizeof(msg_info) >
-			      count ? osal_sizeof(msg_info) : count) - 1) / 5;
+			max_num = (sizeof(msg_info) - 2) / 5;
 
 			if (max_num > gCoexBuf.availSize) {
 				max_num = gCoexBuf.availSize;
@@ -1440,20 +1429,14 @@ ssize_t wmt_dbg_read(struct file *filp, char __user *buf, size_t count, loff_t *
 				len += osal_sprintf(msg_info + len, "0x%02x ", gCoexBuf.buffer[i]);
 
 			len += osal_sprintf(msg_info + len, "\n");
-			retval = len;
+			retval = min_t(size_t, len, count);
 
-			i_ret = copy_to_user(buf, msg_info, retval);
-			if (i_ret) {
-				WMT_ERR_FUNC("copy to buffer failed, ret:%d\n", retval);
-				retval = -EFAULT;
-				goto err_exit;
-			}
+			memcpy(buf, msg_info, retval);
 			*f_pos += retval;
 		}
 	}
 	gCoexBuf.availSize = 0;
 
-err_exit:
 	return retval;
 }
 
@@ -1490,7 +1473,7 @@ static VOID wmt_dbg_delay_work(INT32 x, INT32 y, INT32 z)
 	schedule_work(&dbgWork->work);
 }
 
-ssize_t wmt_dbg_write(struct file *filp, const char __user *buffer, size_t count, loff_t *f_pos)
+ssize_t wmt_dbg_write(struct file *filp, char *buffer, size_t count, loff_t *f_pos)
 {
 	ULONG len = count;
 	INT8 buf[256];
@@ -1508,8 +1491,7 @@ ssize_t wmt_dbg_write(struct file *filp, const char __user *buffer, size_t count
 		return -1;
 	}
 
-	if (copy_from_user(buf, buffer, len))
-		return -EFAULT;
+	memcpy(buf, buffer, len);
 
 	buf[len] = '\0';
 	WMT_INFO_FUNC("write parameter data = %s\n\r", buf);
@@ -1585,18 +1567,10 @@ ssize_t wmt_dbg_write(struct file *filp, const char __user *buffer, size_t count
 
 INT32 wmt_dev_dbg_setup(VOID)
 {
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5, 6, 0))
-	static const struct file_operations wmt_dbg_fops = {
-		.owner = THIS_MODULE,
-		.read = wmt_dbg_read,
-		.write = wmt_dbg_write,
-	};
-#else
 	static const struct proc_ops wmt_dbg_fops = {
-		.proc_read = wmt_dbg_read,
-		.proc_write = wmt_dbg_write,
+		.proc_read_buf = wmt_dbg_read,
+		.proc_write_buf = wmt_dbg_write,
 	};
-#endif
 	INT32 i_ret = 0;
 
 	gWmtDbgEntry = proc_create(WMT_DBG_PROCNAME, 0664, NULL, &wmt_dbg_fops);

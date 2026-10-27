@@ -41,7 +41,7 @@
 #include "wmt_ic.h"
 #include <linux/of_reserved_mem.h>
 #include <linux/pinctrl/consumer.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <connectivity_build_in_adapter.h>
 #include "wmt_lib.h"
 
@@ -73,7 +73,7 @@
 ********************************************************************************
 */
 static INT32 mtk_wmt_probe(struct platform_device *pdev);
-static INT32 mtk_wmt_remove(struct platform_device *pdev);
+static void mtk_wmt_remove(struct platform_device *pdev);
 static int mtk_wmt_suspend(void);
 static int mtk_wmt_resume(void);
 
@@ -494,7 +494,13 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
 		}
 	}
 
-	wifi_ant_swap_gpio_pin_num = of_get_named_gpio(pdev->dev.of_node, "wifi_ant_swap_gpio", 0);
+	{
+		struct gpio_desc *ant = devm_gpiod_get_optional(&pdev->dev, "wifi-ant-swap", GPIOD_IN);
+
+		if (IS_ERR(ant))
+			return PTR_ERR(ant);
+		wifi_ant_swap_gpio_pin_num = ant ? desc_to_gpio(ant) : -ENOENT;
+	}
 	WMT_PLAT_PR_INFO("ant swap pin number:%d\n", wifi_ant_swap_gpio_pin_num);
 
 	if (wmt_consys_ic_ops->consys_ic_store_reset_control)
@@ -513,7 +519,7 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static INT32 mtk_wmt_remove(struct platform_device *pdev)
+static void mtk_wmt_remove(struct platform_device *pdev)
 {
 	if (wmt_consys_ic_ops->consys_ic_need_store_pdev) {
 		if (wmt_consys_ic_ops->consys_ic_need_store_pdev() == MTK_WCN_BOOL_TRUE)
@@ -534,7 +540,6 @@ static INT32 mtk_wmt_remove(struct platform_device *pdev)
 	osal_sleepable_lock_deinit(&g_adie_chipid_lock);
 
 	atomic_set(&g_probe_called, 0);
-	return 0;
 }
 
 static int mtk_wmt_suspend(void)

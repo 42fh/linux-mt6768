@@ -307,10 +307,10 @@ struct PRIV_CONFIG_ENTRY {
 	uint8_t ucValue;
 };
 
-typedef uint32_t(*PFN_OID_HANDLER_FUNC_REQ) (
-	IN void *prAdapter,
-	IN OUT void *pvBuf, IN uint32_t u4BufLen,
-	OUT uint32_t *pu4OutInfoLen);
+struct OID_REQ_HANDLER {
+ uint32_t (*core)(struct ADAPTER *, void *, uint32_t, uint32_t *);
+ uint32_t (*glue)(struct GLUE_INFO *, void *, uint32_t, uint32_t *);
+};
 
 enum ENUM_OID_METHOD {
 	ENUM_OID_GLUE_ONLY,
@@ -326,8 +326,8 @@ struct WLAN_REQ_ENTRY {
 	u_int8_t fgSetBufLenChecking;
 	enum ENUM_OID_METHOD eOidMethod;
 	uint32_t u4InfoBufLen;
-	PFN_OID_HANDLER_FUNC_REQ pfOidQueryHandler; /* PFN_OID_HANDLER_FUNC */
-	PFN_OID_HANDLER_FUNC_REQ pfOidSetHandler; /* PFN_OID_HANDLER_FUNC */
+	struct OID_REQ_HANDLER pfOidQueryHandler; /* PFN_OID_HANDLER_FUNC */
+	struct OID_REQ_HANDLER pfOidSetHandler; /* PFN_OID_HANDLER_FUNC */
 };
 
 struct NDIS_TRANSPORT_STRUCT {

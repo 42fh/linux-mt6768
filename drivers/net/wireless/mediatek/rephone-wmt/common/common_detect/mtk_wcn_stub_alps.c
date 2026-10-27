@@ -59,6 +59,7 @@ do { \
 *                    E X T E R N A L   R E F E R E N C E S
 ********************************************************************************
 */
+#include <linux/gpio/consumer.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/vmalloc.h>
@@ -498,7 +499,7 @@ static void mtk_wcn_cmb_sdio_request_eirq(msdc_sdio_irq_handler_t irq_handler, v
 		gpio_wifi_eint_pin = of_get_gpio(node, 5);
 		CMB_STUB_LOG_PR_INFO("WIFI EINT pin %d !!\n",
 				gpio_wifi_eint_pin);
-		wifi_irq = gpio_to_irq(gpio_wifi_eint_pin);
+		wifi_irq = gpiod_to_irq(gpio_to_desc(gpio_wifi_eint_pin));
 #else
 		wifi_irq = irq_of_parse_and_map(node, 0);/* get wifi eint num */
 #endif

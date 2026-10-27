@@ -181,41 +181,27 @@ static struct stp_sdio_rxdbg stp_sdio_rxdbg_buffer[STP_SDIO_RXDBG_COUNT];
 static struct timespec64 old = {0};
 #define TX_NO_ACK_TIMEOUT_ASSERT 5 /* tx no ack timeout assert, unit:second*/
 
-static ssize_t stp_sdio_rxdbg_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos);
-static ssize_t stp_sdio_rxdbg_write(struct file *filp, const char __user *buf, size_t count,
+static ssize_t stp_sdio_rxdbg_read(struct file *filp, char *buf, size_t count, loff_t *f_pos);
+static ssize_t stp_sdio_rxdbg_write(struct file *filp, char *buf, size_t count,
 			     loff_t *f_pos);
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5, 6, 0))
-static const struct file_operations stp_sdio_rxdbg_fops = {
-	.read = stp_sdio_rxdbg_read,
-	.write = stp_sdio_rxdbg_write,
-};
-#else
 static const struct proc_ops stp_sdio_rxdbg_fops = {
-	.proc_read = stp_sdio_rxdbg_read,
-	.proc_write = stp_sdio_rxdbg_write,
+	.proc_read_buf = stp_sdio_rxdbg_read,
+	.proc_write_buf = stp_sdio_rxdbg_write,
 };
-#endif
 
 #endif
 
 #if STP_SDIO_DBG_SUPPORT && STP_SDIO_OWNBACKDBG
 #define STP_SDIO_OWNDBG_PROCNAME "driver/stp_sdio_own"
 static struct proc_dir_entry *gStpSdioOwnEntry;
-static ssize_t stp_sdio_own_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos);
-static ssize_t stp_sdio_own_write(struct file *filp, const char __user *buf, size_t count,
+static ssize_t stp_sdio_own_read(struct file *filp, char *buf, size_t count, loff_t *f_pos);
+static ssize_t stp_sdio_own_write(struct file *filp, char *buf, size_t count,
 			   loff_t *f_pos);
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5, 6, 0))
-static const struct file_operations stp_sdio_own_fops = {
-	.read = stp_sdio_own_read,
-	.write = stp_sdio_own_write,
-};
-#else
 static const struct proc_ops stp_sdio_own_fops = {
-	.proc_read = stp_sdio_own_read,
-	.proc_write = stp_sdio_own_write,
+	.proc_read_buf = stp_sdio_own_read,
+	.proc_write_buf = stp_sdio_own_write,
 };
-#endif
 
 #endif
 
@@ -223,20 +209,13 @@ static const struct proc_ops stp_sdio_own_fops = {
 #define STP_SDIO_TXDBG_PROCNAME "driver/stp_sdio_txdbg"
 static struct proc_dir_entry *gStpSdioTxDbgEntry;
 
-static ssize_t stp_sdio_txdbg_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos);
-static ssize_t stp_sdio_txdbg_write(struct file *filp, const char __user *buf, size_t count,
+static ssize_t stp_sdio_txdbg_read(struct file *filp, char *buf, size_t count, loff_t *f_pos);
+static ssize_t stp_sdio_txdbg_write(struct file *filp, char *buf, size_t count,
 			     loff_t *f_pos);
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5, 6, 0))
-static const struct file_operations stp_sdio_txdbg_fops = {
-	.read = stp_sdio_txdbg_read,
-	.write = stp_sdio_txdbg_write,
-};
-#else
 static const struct proc_ops stp_sdio_txdbg_fops = {
-	.proc_read = stp_sdio_txdbg_read,
-	.proc_write = stp_sdio_txdbg_write,
+	.proc_read_buf = stp_sdio_txdbg_read,
+	.proc_write_buf = stp_sdio_txdbg_write,
 };
-#endif
 
 #if STP_SDIO_TXDBG
 static INT32 stp_sdio_txdbg_cnt;
@@ -2934,7 +2913,7 @@ exit:
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_rxdbg_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
+ssize_t stp_sdio_rxdbg_read(struct file *filp, char *buf, size_t count, loff_t *f_pos)
 {
 	UINT32 idx;
 	UINT32 i;
@@ -2978,7 +2957,7 @@ ssize_t stp_sdio_rxdbg_read(struct file *filp, char __user *buf, size_t count, l
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_rxdbg_write(struct file *filp, const char __user *buf, size_t count,
+ssize_t stp_sdio_rxdbg_write(struct file *filp, char *buf, size_t count,
 			     loff_t *f_pos)
 {
 	ULONG len = count;
@@ -3186,7 +3165,7 @@ VOID stp_sdio_txdbg_dump(VOID)
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_txdbg_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
+ssize_t stp_sdio_txdbg_read(struct file *filp, char *buf, size_t count, loff_t *f_pos)
 {
 	if (*f_pos > 0)
 		return 0;
@@ -3204,7 +3183,7 @@ ssize_t stp_sdio_txdbg_read(struct file *filp, char __user *buf, size_t count, l
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_txdbg_write(struct file *filp, const char __user *buf, size_t count,
+ssize_t stp_sdio_txdbg_write(struct file *filp, char *buf, size_t count,
 			     loff_t *f_pos)
 {
 	ULONG len = count;
@@ -3221,7 +3200,7 @@ ssize_t stp_sdio_txdbg_write(struct file *filp, const char __user *buf, size_t c
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_own_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
+ssize_t stp_sdio_own_read(struct file *filp, char *buf, size_t count, loff_t *f_pos)
 {
 	if (*f_pos > 0)
 		return 0;
@@ -3236,7 +3215,7 @@ ssize_t stp_sdio_own_read(struct file *filp, char __user *buf, size_t count, lof
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_own_write(struct file *filp, const char __user *buffer, size_t count,
+ssize_t stp_sdio_own_write(struct file *filp, char *buffer, size_t count,
 			   loff_t *f_pos)
 {
 	ULONG len = count;
@@ -3253,10 +3232,7 @@ ssize_t stp_sdio_own_write(struct file *filp, const char __user *buffer, size_t 
 		return -1;
 	}
 
-	if (copy_from_user(buf, buffer, len)) {
-		STPSDIO_PR_ERR("copy_from_user error.\n");
-		return -EFAULT;
-	}
+	memcpy(buf, buffer, len);
 
 	buf[len] = '\0';
 	pBuf = buf;

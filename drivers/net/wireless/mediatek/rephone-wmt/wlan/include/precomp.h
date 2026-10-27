@@ -343,7 +343,7 @@
 #if CFG_SUPPORT_CABLE_DETECT
 #include <linux/of_platform.h>
 #include <linux/of_device.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #endif
 /*******************************************************************************
  *                              C O N S T A N T S

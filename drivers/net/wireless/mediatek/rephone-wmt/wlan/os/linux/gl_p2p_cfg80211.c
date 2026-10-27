@@ -2359,7 +2359,7 @@ int mtk_p2p_cfg80211_remain_on_channel(struct wiphy *wiphy,
 
 		prGlueP2pDevInfo = prGlueInfo->prP2PDevInfo;
 
-		*cookie = prGlueP2pDevInfo->u8Cookie++;
+		/* Cookie supplied by cfg80211 in Linux 7.3; do not allocate another. */
 
 		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter,
 			RAM_TYPE_MSG, sizeof(struct MSG_P2P_CHNL_REQUEST));
@@ -2495,7 +2495,7 @@ int _mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
 			}
 		}
 
-		*cookie = prGlueInfo->prP2PDevInfo->u8Cookie++;
+		/* Cookie supplied by cfg80211 in Linux 7.3; do not allocate another. */
 
 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter,
 				RAM_TYPE_MSG,

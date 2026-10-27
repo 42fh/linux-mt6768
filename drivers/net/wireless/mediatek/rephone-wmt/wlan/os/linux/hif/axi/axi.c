@@ -921,7 +921,7 @@ exit:
 	return ret;
 }
 
-static int mtk_axi_remove(IN struct platform_device *pdev)
+static void mtk_axi_remove(IN struct platform_device *pdev)
 {
 #if (CFG_SUPPORT_POWER_THROTTLING == 1)
 	conn_pwr_register_event_cb(CONN_PWR_DRV_WIFI, NULL);
@@ -943,7 +943,6 @@ static int mtk_axi_remove(IN struct platform_device *pdev)
 	hifAxiRemove();
 #endif
 	platform_set_drvdata(pdev, NULL);
-	return 0;
 }
 
 static int mtk_axi_suspend(IN struct platform_device *pdev,

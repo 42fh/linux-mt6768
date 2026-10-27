@@ -73,6 +73,7 @@
  *******************************************************************************
  */
 #include "precomp.h"
+#include <net/gro.h>
 #include "gl_os.h"
 #include "gl_kal.h"
 #include "gl_wext.h"
@@ -237,13 +238,10 @@ u_int8_t wlan_perf_monitor_force_enable = TRUE;
 u_int8_t wlan_perf_monitor_force_enable = FALSE;
 #endif
 
-static int wlan_fb_notifier_callback(struct notifier_block
-				*self, unsigned long event, void *data);
+
 
 void *wlan_fb_notifier_priv_data;
-static struct notifier_block wlan_fb_notifier = {
-	.notifier_call = wlan_fb_notifier_callback
-};
+
 
 static struct miscdevice wlan_object;
 
@@ -5511,7 +5509,7 @@ u_int8_t kalSetTimer(IN struct GLUE_INFO *prGlueInfo,
 		mod_timer(&prGlueInfo->tickfn,
 			  jiffies + u4Interval * HZ / MSEC_PER_SEC);
 	} else {
-		del_timer_sync(&(prGlueInfo->tickfn));
+		timer_delete_sync(&(prGlueInfo->tickfn));
 
 		prGlueInfo->tickfn.expires = jiffies + u4Interval * HZ /
 					     MSEC_PER_SEC;
@@ -5537,7 +5535,7 @@ u_int8_t kalCancelTimer(IN struct GLUE_INFO *prGlueInfo)
 
 	clear_bit(GLUE_FLAG_TIMEOUT_BIT, &prGlueInfo->ulFlag);
 
-	if (del_timer_sync(&(prGlueInfo->tickfn)) >= 0)
+	if (timer_delete_sync(&(prGlueInfo->tickfn)) >= 0)
 		return TRUE;
 	else
 		return FALSE;
@@ -5658,7 +5656,7 @@ void kalTimeoutHandler(unsigned long arg)
 {
 #if KERNEL_VERSION(4, 15, 0) <= LINUX_VERSION_CODE
 	struct GLUE_INFO *prGlueInfo =
-		from_timer(prGlueInfo, timer, tickfn);
+		timer_container_of(prGlueInfo, timer, tickfn);
 #else
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)arg;
 #endif
@@ -7162,18 +7160,17 @@ static ssize_t kalMetWriteProcfs(struct file *file,
 }
 #endif
 static ssize_t kalMetCtrlWriteProcfs(struct file *file,
-		     const char __user *buffer, size_t count, loff_t *off)
+		     char *buffer, size_t count, loff_t *off)
 {
 	char acBuf[128 + 1];	/* + 1 for "\0" */
 	uint32_t u4CopySize;
 	int u8MetProfEnable;
-	ssize_t result;
 
 	IN struct GLUE_INFO *prGlueInfo;
 
 	u4CopySize = (count < (sizeof(acBuf) - 1)) ? count :
 		     (sizeof(acBuf) - 1);
-	result = copy_from_user(acBuf, buffer, u4CopySize);
+	memcpy(acBuf, buffer, u4CopySize);
 	acBuf[u4CopySize] = '\0';
 
 	if (sscanf(acBuf, " %d", &u8MetProfEnable) == 1)
@@ -7187,18 +7184,17 @@ static ssize_t kalMetCtrlWriteProcfs(struct file *file,
 }
 
 static ssize_t kalMetPortWriteProcfs(struct file *file,
-		     const char __user *buffer, size_t count, loff_t *off)
+		     char *buffer, size_t count, loff_t *off)
 {
 	char acBuf[128 + 1];	/* + 1 for "\0" */
 	uint32_t u4CopySize;
 	int u16MetUdpPort;
-	ssize_t result;
 
 	IN struct GLUE_INFO *prGlueInfo;
 
 	u4CopySize = (count < (sizeof(acBuf) - 1)) ? count :
 		     (sizeof(acBuf) - 1);
-	result = copy_from_user(acBuf, buffer, u4CopySize);
+	memcpy(acBuf, buffer, u4CopySize);
 	acBuf[u4CopySize] = '\0';
 
 	if (sscanf(acBuf, " %d", &u16MetUdpPort) == 1)
@@ -7216,23 +7212,13 @@ const struct file_operations rMetProcFops = {
 	.write = kalMetWriteProcfs
 };
 #endif
-#if KERNEL_VERSION(5, 6, 0) <= CFG80211_VERSION_CODE
 const struct proc_ops rMetProcCtrlFops = {
-	.proc_write = kalMetCtrlWriteProcfs
+	.proc_write_buf = kalMetCtrlWriteProcfs
 };
 
 const struct proc_ops rMetProcPortFops = {
-	.proc_write = kalMetPortWriteProcfs
+	.proc_write_buf = kalMetPortWriteProcfs
 };
-#else
-const struct file_operations rMetProcCtrlFops = {
-	.write = kalMetCtrlWriteProcfs
-};
-
-const struct file_operations rMetProcPortFops = {
-	.write = kalMetPortWriteProcfs
-};
-#endif
 
 int kalMetInitProcfs(IN struct GLUE_INFO *prGlueInfo)
 {
@@ -7293,7 +7279,7 @@ u_int8_t kalSendUevent(const char *src)
 	envp[1] = NULL;
 
 	/*send uevent*/
-	strlcpy(event_string, src, sizeof(event_string));
+	strscpy(event_string, src, sizeof(event_string));
 	if (event_string[0] == '\0') { /*string is null*/
 		return FALSE;
 	}
@@ -8930,69 +8916,14 @@ int32_t kalPerMonSetForceEnableFlag(uint8_t uFlag)
 	return 0;
 }
 
-static int wlan_fb_notifier_callback(struct notifier_block
-				     *self, unsigned long event, void *data)
-{
-	struct fb_event *evdata = data;
-	int32_t blank = 0;
-	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *)
-				       wlan_fb_notifier_priv_data;
-
-	/* If we aren't interested in this event, skip it immediately ... */
-	if ((event != FB_EVENT_BLANK) || !prGlueInfo)
-		return 0;
-
-	if (kalHaltTryLock())
-		return 0;
-
-	if (kalIsHalted()) {
-		kalHaltUnlock();
-		return 0;
-	}
-
-	if (!wlanIsDriverReady(prGlueInfo)) {
-		DBGLOG(REQ, WARN, "driver is not ready\n");
-		return 0;
-	}
-
-	blank = *(int32_t *)evdata->data;
-
-	switch (blank) {
-	case FB_BLANK_UNBLANK:
-		kalPerMonEnable(prGlueInfo);
-		wlan_fb_power_down = FALSE;
-		break;
-	case FB_BLANK_POWERDOWN:
-		wlan_fb_power_down = TRUE;
-		if (!wlan_perf_monitor_force_enable)
-			kalPerMonDisable(prGlueInfo);
-		break;
-	default:
-		break;
-	}
-
-	kalHaltUnlock();
-	return 0;
-}
-
 int32_t kalFbNotifierReg(IN struct GLUE_INFO *prGlueInfo)
 {
-	int32_t i4Ret;
-
 	wlan_fb_notifier_priv_data = prGlueInfo;
-
-	i4Ret = fb_register_client(&wlan_fb_notifier);
-	if (i4Ret)
-		DBGLOG(SW4, WARN, "Register wlan_fb_notifier failed:%d\n",
-		       i4Ret);
-	else
-		DBGLOG(SW4, TRACE, "Register wlan_fb_notifier succeed\n");
-	return i4Ret;
+	return 0;
 }
 
 void kalFbNotifierUnReg(void)
 {
-	fb_unregister_client(&wlan_fb_notifier);
 	wlan_fb_notifier_priv_data = NULL;
 }
 
@@ -9058,7 +8989,7 @@ void kalIndicateChannelSwitch(IN struct GLUE_INFO *prGlueInfo,
 	cfg80211_chandef_create(&chandef, prChannel, rChannelType);
 #if (KERNEL_VERSION(6, 3, 0) <= CFG80211_VERSION_CODE)
 	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef,
-		linkIdx, 0);
+		linkIdx);
 #elif (KERNEL_VERSION(5, 19, 2) <= CFG80211_VERSION_CODE)
 	cfg80211_ch_switch_notify(prGlueInfo->prDevHandler, &chandef,
 		linkIdx);
@@ -11046,5 +10977,4 @@ void kalBatNotifierUnReg(void)
 #endif
 
 #if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
 #endif

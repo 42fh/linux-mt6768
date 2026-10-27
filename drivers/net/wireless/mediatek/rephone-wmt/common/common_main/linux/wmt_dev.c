@@ -45,16 +45,7 @@
 #include <linux/device.h>
 #endif
 #include <linux/version.h>
-#ifdef CONFIG_EARLYSUSPEND
-#include <linux/earlysuspend.h>
-#else
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
-#include <linux/of.h>
-#include "mtk_disp_notify.h"
-#else
-#include <linux/fb.h>
-#endif
-#endif
+/* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 #include <linux/proc_fs.h>
 #include <mtk_wcn_cmb_stub.h>
 #include "osal_typedef.h"
@@ -191,116 +182,7 @@ static atomic_t g_late_pwr_on_for_blank = ATOMIC_INIT(0); /* PwrOnOff Late flag 
 static OSAL_UNSLEEPABLE_LOCK g_temp_query_spinlock;
 static OSAL_UNSLEEPABLE_LOCK g_patch_num_spinlock;
 
-#ifdef CONFIG_EARLYSUSPEND
-static VOID wmt_dev_early_suspend(struct early_suspend *h)
-{
-	atomic_set(&g_es_lr_flag_for_quick_sleep, 1);
-	atomic_set(&g_es_lr_flag_for_lpbk_onoff, 0);
-	atomic_set(&g_es_lr_flag_for_blank, 0);
-
-	WMT_WARN_FUNC("@@@@@@@@@@wmt enter early suspend@@@@@@@@@@@@@@\n");
-
-	schedule_work(&gPwrOnOffWork);
-}
-
-static VOID wmt_dev_late_resume(struct early_suspend *h)
-{
-	atomic_set(&g_es_lr_flag_for_quick_sleep, 0);
-	atomic_set(&g_es_lr_flag_for_lpbk_onoff, 1);
-	atomic_set(&g_es_lr_flag_for_blank, 1);
-
-	WMT_WARN_FUNC("@@@@@@@@@@wmt enter late resume@@@@@@@@@@@@@@\n");
-
-	schedule_work(&gPwrOnOffWork);
-
-}
-
-struct early_suspend wmt_early_suspend_handler = {
-	.suspend = wmt_dev_early_suspend,
-	.resume = wmt_dev_late_resume,
-};
-
-#else
-
-static struct notifier_block wmt_fb_notifier;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
-static INT32 wmt_fb_notifier_callback(struct notifier_block *nb, ULONG value, PVOID v)
-{
-	int data = 0;
-
-	if (!v)
-		return 0;
-
-	data = *(int *)v;
-
-	WMT_DBG_FUNC("wmt_fb_notifier_callback\n");
-
-	if (value == MTK_DISP_EVENT_BLANK) {
-		pr_info("%s+\n", __func__);
-		if (data == MTK_DISP_BLANK_UNBLANK) {
-			atomic_set(&g_es_lr_flag_for_quick_sleep, 0);
-			atomic_set(&g_es_lr_flag_for_lpbk_onoff, 1);
-			atomic_set(&g_es_lr_flag_for_blank, 1);
-			WMT_WARN_FUNC("@@@@@@@@@@wmt enter UNBLANK @@@@@@@@@@@@@@\n");
-			if (hif_info == 0)
-				atomic_set(&g_late_pwr_on_for_blank, 1);
-			else
-				schedule_work(&gPwrOnOffWork);
-		} else if (data == MTK_DISP_BLANK_POWERDOWN) {
-			atomic_set(&g_es_lr_flag_for_quick_sleep, 1);
-			atomic_set(&g_es_lr_flag_for_lpbk_onoff, 0);
-			atomic_set(&g_es_lr_flag_for_blank, 0);
-			WMT_WARN_FUNC("@@@@@@@@@@wmt enter early POWERDOWN @@@@@@@@@@@@@@\n");
-			schedule_work(&gPwrOnOffWork);
-		} else {
-			WMT_WARN_FUNC("@@@@@@@@@@data(%d) is not UNBLANK or POWERDOWN @@@@@@@@@@@@@@\n", data);
-		}
-		pr_info("%s-\n", __func__);
-	}
-
-	return 0;
-}
-#else
-static INT32 wmt_fb_notifier_callback(struct notifier_block *self, ULONG event, PVOID data)
-{
-	struct fb_event *evdata = data;
-	INT32 blank;
-
-	WMT_DBG_FUNC("wmt_fb_notifier_callback\n");
-
-	/* If we aren't interested in this event, skip it immediately ... */
-	if (event != FB_EVENT_BLANK)
-		return 0;
-
-	blank = *(INT32 *)evdata->data;
-	WMT_DBG_FUNC("fb_notify(blank=%d)\n", blank);
-
-	switch (blank) {
-	case FB_BLANK_UNBLANK:
-		atomic_set(&g_es_lr_flag_for_quick_sleep, 0);
-		atomic_set(&g_es_lr_flag_for_lpbk_onoff, 1);
-		atomic_set(&g_es_lr_flag_for_blank, 1);
-		WMT_WARN_FUNC("@@@@@@@@@@wmt enter UNBLANK @@@@@@@@@@@@@@\n");
-		if (hif_info == 0) {
-			atomic_set(&g_late_pwr_on_for_blank, 1);
-			break;
-		}
-		schedule_work(&gPwrOnOffWork);
-		break;
-	case FB_BLANK_POWERDOWN:
-		atomic_set(&g_es_lr_flag_for_quick_sleep, 1);
-		atomic_set(&g_es_lr_flag_for_lpbk_onoff, 0);
-		atomic_set(&g_es_lr_flag_for_blank, 0);
-		WMT_WARN_FUNC("@@@@@@@@@@wmt enter early POWERDOWN @@@@@@@@@@@@@@\n");
-		schedule_work(&gPwrOnOffWork);
-		break;
-	default:
-		break;
-	}
-	return 0;
-}
-#endif
-#endif /* CONFIG_EARLYSUSPEND */
+/* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 /*******************************************************************************
 *                          F U N C T I O N S
 ********************************************************************************
@@ -1747,23 +1629,7 @@ static INT32 WMT_init(VOID)
 	wake_up(&gWmtInitWq);
 
 	INIT_WORK(&gPwrOnOffWork, wmt_pwr_on_off_handler);
-#ifdef CONFIG_EARLYSUSPEND
-	register_early_suspend(&wmt_early_suspend_handler);
-	WMT_INFO_FUNC("register_early_suspend finished\n");
-#else
-	wmt_fb_notifier.notifier_call = wmt_fb_notifier_callback;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
-#if IS_ENABLED(CONFIG_DEVICE_MODULES_DRM_MEDIATEK)
-	ret = mtk_disp_notifier_register("wmt_driver", &wmt_fb_notifier);
-#endif
-#else
-	ret = fb_register_client(&wmt_fb_notifier);
-#endif
-	if (ret)
-		WMT_ERR_FUNC("wmt register fb_notifier failed! ret(%d)\n", ret);
-	else
-		WMT_DBG_FUNC("wmt register fb_notifier OK!\n");
-#endif /* CONFIG_EARLYSUSPEND */
+/* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 	WMT_DBG_FUNC("success\n");
 
 #if (MTK_WCN_REMOVE_KO)
@@ -1813,18 +1679,7 @@ static VOID WMT_exit(VOID)
 
 	osal_unsleepable_lock_deinit(&g_temp_query_spinlock);
 	osal_unsleepable_lock_deinit(&g_patch_num_spinlock);
-#ifdef CONFIG_EARLYSUSPEND
-	unregister_early_suspend(&wmt_early_suspend_handler);
-	WMT_INFO_FUNC("unregister_early_suspend finished\n");
-#else
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
-#if IS_ENABLED(CONFIG_DEVICE_MODULES_DRM_MEDIATEK)
-	mtk_disp_notifier_unregister(&wmt_fb_notifier);
-#endif
-#else
-	fb_unregister_client(&wmt_fb_notifier);
-#endif
-#endif /* CONFIG_EARLYSUSPEND */
+/* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 
 	wmt_dev_patch_info_free();
 	mtk_wcn_stp_uart_drv_exit();
