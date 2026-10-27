@@ -1,0 +1,459 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Native MT6768 CONSYS resource ownership, initially reset-held only.
+ * Resource sequence derives from the Rephone-verified identity diagnostic.
+ * MPU/remap ABI: MediaTek mt6768.c (pinned in ../SOURCE.json), Rephone vendor
+ * kernel-4.14 mpu_v1.c and the verified read/SET/restore hardware experiment.
+ */
+#include <linux/arm-smccc.h>
+#include <linux/clk.h>
+#include <linux/iopoll.h>
+#include <linux/mfd/syscon.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/of_platform.h>
+#include <linux/of_reserved_mem.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
+#include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
+#include <linux/reset.h>
+#include <linux/sizes.h>
+#include "consys_memory_types.h"
+#include "consys_native.h"
+
+static DEFINE_MUTEX(owner_lock);
+static struct device_node *held_node;
+static struct reset_control *held_reset;
+struct consys_native {
+	struct device *dev;
+	void __iomem *mcu, *misc;
+	struct clk *clock;
+	struct regulator_bulk_data rails[3];
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *active_pins, *sleep_pins;
+	struct regmap *infra;
+	struct consys_memory memory;
+	bool active, quarantined, pinned;
+	bool rails_on, clock_on, pins_dirty, domain_on;
+	u32 ip, hw, fw;
+	unsigned int cycles;
+	int last_error;
+};
+static struct consys_native *owner;
+
+static int native_mpu_read(u32 table[32][4])
+{
+	unsigned int r, f;
+
+	for (r = 0; r < 32; r++)
+		for (f = 0; f < 4; f++) {
+			struct arm_smccc_res res;
+
+			arm_smccc_smc(0xc2000261UL, 0x100 + f * 0x100 + r * 4,
+					0, 0, 0, 0, 0, 0, &res);
+			if (res.a0 > U32_MAX || res.a0 >= 0xfffffff0UL)
+				return -EOPNOTSUPP;
+			table[r][f] = res.a0;
+		}
+	return 0;
+}
+static int native_mpu_set(u64 start, u64 end, unsigned int group, u32 apc)
+{
+	struct arm_smccc_res res;
+
+	if (group > 1 || (apc & 0xff000000U))
+		return -EINVAL;
+	arm_smccc_smc(0xc2000262UL, (start >> 16) | (26UL << 24),
+			(end >> 16) | ((unsigned long)group << 24), apc,
+			0, 0, 0, 0, &res);
+	return res.a0 ? -EIO : 0;
+}
+static int native_remap_read(struct consys_native *d, u32 offset, u32 *value)
+{
+	int ret = regmap_read(d->infra, offset, value);
+
+	if (!ret)
+		d->memory.last_remap[offset == 0x388] = *value;
+	return ret;
+}
+static int native_remap_update(struct consys_native *d, u32 offset, u32 mask, u32 value)
+{
+	return regmap_update_bits(d->infra, offset, mask, value);
+}
+#include "consys_memory.h"
+
+static int quarantine(struct consys_native *d, int error)
+{
+	d->quarantined = true;
+	if (!d->pinned) {
+		__module_get(THIS_MODULE);
+		d->pinned = true;
+	}
+	dev_err(d->dev, "CONSYS restoration unverified (%d); recovery required\n", error);
+	return error;
+}
+
+/* Must be called with owner_lock held, including during failed acquisition. */
+static int release_resources(struct consys_native *d)
+{
+	int ret;
+
+	ret = reset_control_assert(held_reset);
+	if (ret)
+		return quarantine(d, ret);
+	if (d->domain_on) {
+		ret = pm_runtime_put_sync_suspend(d->dev);
+		if (ret < 0) {
+			pm_runtime_get_noresume(d->dev);
+			return quarantine(d, ret);
+		}
+		d->domain_on = false;
+	}
+	/* Never remove memory access while CONN could still be a bus master. */
+	ret = memory_release(d);
+	if (ret)
+		return quarantine(d, ret);
+	if (d->pins_dirty) {
+		ret = pinctrl_select_state(d->pinctrl, d->sleep_pins);
+		if (ret)
+			return quarantine(d, ret);
+		d->pins_dirty = false;
+	}
+	if (d->clock_on) {
+		clk_disable_unprepare(d->clock);
+		d->clock_on = false;
+	}
+	if (d->rails_on) {
+		ret = regulator_bulk_disable(ARRAY_SIZE(d->rails), d->rails);
+		if (ret)
+			return quarantine(d, ret);
+		d->rails_on = false;
+	}
+	d->active = false;
+	if (d->pinned) {
+		d->pinned = false;
+		module_put(THIS_MODULE);
+	}
+	return 0;
+}
+static int acquire_resources(struct consys_native *d)
+{
+	int ret, cleanup;
+
+	if (d->quarantined)
+		return -EUCLEAN;
+	if (d->active)
+		return -EALREADY;
+	__module_get(THIS_MODULE);
+	d->pinned = true;
+	ret = regulator_bulk_enable(ARRAY_SIZE(d->rails), d->rails);
+	if (ret)
+		return quarantine(d, ret);
+	d->rails_on = true;
+	ret = clk_prepare_enable(d->clock);
+	if (ret)
+		goto restore;
+	d->clock_on = true;
+	d->pins_dirty = true;
+	ret = pinctrl_select_state(d->pinctrl, d->active_pins);
+	if (ret)
+		goto restore;
+	ret = reset_control_assert(held_reset);
+	if (ret)
+		goto restore;
+	ret = pm_runtime_resume_and_get(d->dev);
+	if (ret < 0)
+		goto restore;
+	d->domain_on = true;
+	ret = readl_poll_timeout(d->misc + 0x10, d->ip,
+				d->ip == 0x10020501, 20000, 200000);
+	if (ret)
+		goto restore;
+	d->hw = readl(d->mcu);
+	d->fw = readl(d->mcu + 4);
+	ret = memory_acquire(d);
+	if (ret)
+		goto restore;
+	d->active = true;
+	return 0;
+restore:
+	cleanup = release_resources(d);
+	return cleanup ? cleanup : ret;
+}
+
+int rephone_consys_get(void)
+{
+	int ret;
+
+	mutex_lock(&owner_lock);
+	ret = owner ? acquire_resources(owner) : -EPROBE_DEFER;
+	if (owner)
+		owner->last_error = ret;
+	mutex_unlock(&owner_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_get);
+int rephone_consys_put(void)
+{
+	int ret;
+
+	mutex_lock(&owner_lock);
+	ret = !owner ? -ENODEV : owner->quarantined ? -EUCLEAN :
+		owner->active ? release_resources(owner) : 0;
+	if (owner)
+		owner->last_error = ret;
+	mutex_unlock(&owner_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_put);
+int rephone_consys_memory_info(phys_addr_t *base, u64 *size)
+{
+	int ret = 0;
+
+	if (!base || !size)
+		return -EINVAL;
+	mutex_lock(&owner_lock);
+	if (!owner)
+		ret = -EPROBE_DEFER;
+	else if (owner->quarantined)
+		ret = -EUCLEAN;
+	else {
+		*base = owner->memory.base;
+		*size = owner->memory.size;
+	}
+	mutex_unlock(&owner_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_memory_info);
+
+static ssize_t state_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct consys_native *d = dev_get_drvdata(dev);
+	ssize_t size;
+
+	mutex_lock(&owner_lock);
+	size = sysfs_emit(buf, "active=%u quarantined=%u cycles=%u error=%d ip=%08x hw=%08x fw=%08x mpu_dirty=%u remap0_dirty=%u remap1_dirty=%u\n",
+		d->active, d->quarantined, d->cycles, d->last_error,
+		d->ip, d->hw, d->fw, d->memory.mpu_dirty,
+		d->memory.remap_dirty[0], d->memory.remap_dirty[1]);
+	mutex_unlock(&owner_lock);
+	return size;
+}
+static DEVICE_ATTR_RO(state);
+static ssize_t remap_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ ssize_t size;
+ mutex_lock(&owner_lock);
+ size = sysfs_emit(buf, "base=%llx size=%llx before0=%08x before1=%08x last0=%08x last1=%08x\n",
+ d->memory.base, d->memory.size, d->memory.saved_remap[0], d->memory.saved_remap[1],
+ d->memory.last_remap[0], d->memory.last_remap[1]);
+ mutex_unlock(&owner_lock);
+ return size;
+}
+static DEVICE_ATTR_RO(remap);
+static ssize_t table_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ const u32 (*table)[4];
+ bool valid;
+ unsigned int r;
+ ssize_t size;
+ mutex_lock(&owner_lock);
+ if (!strcmp(attr->attr.name, "before")) {table = d->memory.original; valid = d->memory.before_valid;}
+ else if (!strcmp(attr->attr.name, "programmed")) {table = d->memory.programmed; valid = d->memory.programmed_valid;}
+ else {table = d->memory.restored; valid = d->memory.restored_valid;}
+ size = sysfs_emit(buf, "valid=%u\n", valid);
+ if (valid)
+  for (r = 0; r < 32; r++)
+   size += sysfs_emit_at(buf, size, "%u %08x %08x %08x %08x\n", r, table[r][0], table[r][1], table[r][2], table[r][3]);
+ mutex_unlock(&owner_lock);
+ return size;
+}
+static DEVICE_ATTR(before, 0444, table_show, NULL);
+static DEVICE_ATTR(programmed, 0444, table_show, NULL);
+static DEVICE_ATTR(after, 0444, table_show, NULL);
+static ssize_t cycle_store(struct device *dev, struct device_attribute *attr,
+			   const char *buf, size_t count)
+{
+	struct consys_native *d = dev_get_drvdata(dev);
+	int ret;
+
+	if (!sysfs_streq(buf, "cycle"))
+		return -EINVAL;
+	if (!mutex_trylock(&owner_lock))
+		return -EBUSY;
+	if (d->quarantined || d->active) {
+		mutex_unlock(&owner_lock);
+		return -EBUSY;
+	}
+	d->cycles++;
+	ret = acquire_resources(d);
+	if (!ret)
+		ret = release_resources(d);
+	d->last_error = ret;
+	mutex_unlock(&owner_lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(cycle);
+static struct attribute *native_attrs[] = { &dev_attr_state.attr, &dev_attr_cycle.attr, &dev_attr_remap.attr, &dev_attr_before.attr,
+ &dev_attr_programmed.attr, &dev_attr_after.attr, NULL };
+ATTRIBUTE_GROUPS(native);
+
+static int native_probe(struct platform_device *pdev)
+{
+	struct consys_native *d;
+	struct device_node *node;
+	struct reserved_mem *mem;
+	int ret;
+
+	d = devm_kzalloc(&pdev->dev, sizeof(*d), GFP_KERNEL);
+	if (!d)
+		return -ENOMEM;
+	d->dev = &pdev->dev;
+	if (d->dev->of_node != held_node || !held_reset)
+		return -ENODEV;
+	d->mcu = devm_platform_ioremap_resource_byname(pdev, "mcu");
+	if (IS_ERR(d->mcu))
+		return PTR_ERR(d->mcu);
+	d->misc = devm_platform_ioremap_resource_byname(pdev, "misc-off");
+	if (IS_ERR(d->misc))
+		return PTR_ERR(d->misc);
+	d->infra = syscon_regmap_lookup_by_phandle(d->dev->of_node, "mediatek,infracfg");
+	if (IS_ERR(d->infra))
+		return PTR_ERR(d->infra);
+	d->clock = devm_clk_get(d->dev, "reference");
+	if (IS_ERR(d->clock))
+		return PTR_ERR(d->clock);
+	if (clk_get_rate(d->clock) != 26000000)
+		return -EINVAL;
+	d->rails[0].supply = "vcn18";
+	d->rails[1].supply = "vcn28";
+	d->rails[2].supply = "vcn33";
+	ret = devm_regulator_bulk_get(d->dev, ARRAY_SIZE(d->rails), d->rails);
+	if (ret)
+		return ret;
+	ret = regulator_set_voltage(d->rails[2].consumer, 3300000, 3300000);
+	if (ret)
+		return ret;
+	d->pinctrl = devm_pinctrl_get(d->dev);
+	if (IS_ERR(d->pinctrl))
+		return PTR_ERR(d->pinctrl);
+	d->active_pins = pinctrl_lookup_state(d->pinctrl, "active");
+	if (IS_ERR(d->active_pins))
+		return PTR_ERR(d->active_pins);
+	d->sleep_pins = pinctrl_lookup_state(d->pinctrl, "sleep");
+	if (IS_ERR(d->sleep_pins))
+		return PTR_ERR(d->sleep_pins);
+	ret = pinctrl_select_state(d->pinctrl, d->sleep_pins);
+	if (ret)
+		return ret;
+	node = of_parse_phandle(d->dev->of_node, "memory-region", 0);
+	if (!node)
+		return -EINVAL;
+	mem = of_reserved_mem_lookup(node);
+	if (!mem || !of_property_read_bool(node, "no-map")) {
+		of_node_put(node);
+		return -EINVAL;
+	}
+	d->memory.base = mem->base;
+	d->memory.size = mem->size;
+	of_node_put(node);
+	if (mem->size != SZ_4M || !IS_ALIGNED(mem->base, SZ_16M) ||
+	    mem->base < 0x40000000 || mem->base > 0xc0000000ULL - mem->size)
+		return -EINVAL;
+	platform_set_drvdata(pdev, d);
+	ret = devm_pm_runtime_set_active_enabled(d->dev);
+	if (ret)
+		return ret;
+	pm_runtime_get_noresume(d->dev);
+	ret = pm_runtime_put_sync_suspend(d->dev);
+	if (ret < 0) {
+		pm_runtime_get_noresume(d->dev);
+		d->domain_on = true;
+		d->last_error = quarantine(d, ret);
+	}
+	/* A failed initial idle remains bound/quarantined for recovery inspection. */
+	mutex_lock(&owner_lock);
+	owner = d;
+	mutex_unlock(&owner_lock);
+	return 0;
+}
+static void native_remove(struct platform_device *pdev)
+{
+	mutex_lock(&owner_lock);
+	owner = NULL;
+	mutex_unlock(&owner_lock);
+}
+static const struct of_device_id native_of_match[] = {
+	{ .compatible = "mediatek,mt6768-consys" }, { }
+};
+MODULE_DEVICE_TABLE(of, native_of_match);
+static struct platform_driver native_driver = {
+	.probe = native_probe,
+	.remove = native_remove,
+	.driver = {
+		.name = "rephone-consys-native",
+		.of_match_table = native_of_match,
+		.dev_groups = native_groups,
+		.suppress_bind_attrs = true,
+	},
+};
+static int __init native_init(void)
+{
+	struct platform_device *pdev;
+	struct device_node *other;
+	int ret;
+
+	held_node = of_find_compatible_node(NULL, NULL,
+					   "mediatek,mt6768-consys");
+	if (!held_node)
+		return -ENODEV;
+	other = of_find_compatible_node(of_node_get(held_node), NULL,
+					"mediatek,mt6768-consys");
+	if (other) {
+		of_node_put(other);
+		ret = -EINVAL;
+		goto put_node;
+	}
+	pdev = of_find_device_by_node(held_node);
+	if (!pdev) {
+		ret = -ENODEV;
+		goto put_node;
+	}
+	held_reset = reset_control_get_exclusive(&pdev->dev, "mcu");
+	put_device(&pdev->dev);
+	if (IS_ERR(held_reset)) {
+		ret = PTR_ERR(held_reset);
+		held_reset = NULL;
+		goto put_node;
+	}
+	ret = reset_control_assert(held_reset);
+	if (ret)
+		goto put_reset;
+	ret = platform_driver_register(&native_driver);
+	if (!ret)
+		return 0;
+put_reset:
+	reset_control_put(held_reset);
+	held_reset = NULL;
+put_node:
+	of_node_put(held_node);
+	held_node = NULL;
+	return ret;
+}
+
+static void __exit native_exit(void)
+{
+	platform_driver_unregister(&native_driver);
+	/* Leave MCU reset asserted with CONN off; never start it during teardown. */
+	reset_control_put(held_reset);
+	held_reset = NULL;
+	of_node_put(held_node);
+	held_node = NULL;
+}
+module_init(native_init);
+module_exit(native_exit);
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Native MT6768 CONSYS reset-held resource and memory owner");
