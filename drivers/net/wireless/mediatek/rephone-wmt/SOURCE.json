@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/mt6768-mainline/android_kernel_samsung_mt6768",
+  "commit": "98ed03615457ba6648858a42f6f90cb049fd1b53",
+  "paths": [
+    "vendor/mediatek/kernel_modules/connectivity/common",
+    "vendor/mediatek/kernel_modules/connectivity/wlan/core/gen4m_s1",
+    "vendor/mediatek/kernel_modules/connectivity/wlan/adaptor",
+    "kernel/kernel_device_modules-6.6/drivers/misc/mediatek/btif/common",
+    "kernel/kernel_device_modules-6.6/drivers/misc/mediatek/connectivity/common",
+    "kernel/kernel_device_modules-6.6/drivers/misc/mediatek/include/mt-plat/mtk_wcn_cmb_stub.h"
+  ],
+  "scope": "Unmodified reference import, unintegrated. Original authors and license headers retained; see subsequent adaptation commits."
+}
