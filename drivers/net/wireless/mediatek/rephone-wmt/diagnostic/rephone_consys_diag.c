@@ -5,12 +5,19 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/of_platform.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
 #include <linux/sizes.h>
+
+/* Platform-core genpd attachment precedes ->probe and powers CONN on. Hold
+ * MCU reset before registering this deliberately singleton diagnostic driver.
+ */
+static struct reset_control *held_reset;
+static struct device_node *held_node;
 
 struct consys_diag {
 	struct device *dev;
@@ -160,9 +167,9 @@ static int consys_diag_probe(struct platform_device *pdev)
 		return dev_err_probe(d->dev, PTR_ERR(d->clock), "reference clock\n");
 	if (clk_get_rate(d->clock) != 26000000)
 		return dev_err_probe(d->dev, -EINVAL, "expected 26MHz reference\n");
-	d->reset = devm_reset_control_get_exclusive(d->dev, "mcu");
-	if (IS_ERR(d->reset))
-		return dev_err_probe(d->dev, PTR_ERR(d->reset), "MCU reset\n");
+	if (d->dev->of_node != held_node || !held_reset)
+		return -ENODEV;
+	d->reset = held_reset;
 	d->rails[0].supply = "vcn18";
 	d->rails[1].supply = "vcn28";
 	d->rails[2].supply = "vcn33";
@@ -218,6 +225,60 @@ static struct platform_driver consys_diag_driver = {
 		.suppress_bind_attrs = true,
 	},
 };
-module_platform_driver(consys_diag_driver);
+static int __init consys_diag_init(void)
+{
+	struct platform_device *pdev;
+	struct device_node *other;
+	int ret;
+
+	held_node = of_find_compatible_node(NULL, NULL,
+					   "mediatek,mt6768-consys-diagnostic");
+	if (!held_node)
+		return -ENODEV;
+	other = of_find_compatible_node(of_node_get(held_node), NULL,
+					"mediatek,mt6768-consys-diagnostic");
+	if (other) {
+		of_node_put(other);
+		ret = -EINVAL;
+		goto put_node;
+	}
+	pdev = of_find_device_by_node(held_node);
+	if (!pdev) {
+		ret = -ENODEV;
+		goto put_node;
+	}
+	held_reset = reset_control_get_exclusive(&pdev->dev, "mcu");
+	put_device(&pdev->dev);
+	if (IS_ERR(held_reset)) {
+		ret = PTR_ERR(held_reset);
+		held_reset = NULL;
+		goto put_node;
+	}
+	ret = reset_control_assert(held_reset);
+	if (ret)
+		goto put_reset;
+	ret = platform_driver_register(&consys_diag_driver);
+	if (!ret)
+		return 0;
+put_reset:
+	reset_control_put(held_reset);
+	held_reset = NULL;
+put_node:
+	of_node_put(held_node);
+	held_node = NULL;
+	return ret;
+}
+
+static void __exit consys_diag_exit(void)
+{
+	platform_driver_unregister(&consys_diag_driver);
+	/* Leave MCU reset asserted with CONN off; never start it during teardown. */
+	reset_control_put(held_reset);
+	held_reset = NULL;
+	of_node_put(held_node);
+	held_node = NULL;
+}
+module_init(consys_diag_init);
+module_exit(consys_diag_exit);
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Bounded Rephone MT6768 CONSYS identity diagnostic");
