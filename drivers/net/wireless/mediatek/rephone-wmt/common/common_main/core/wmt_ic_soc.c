@@ -2595,9 +2595,13 @@ static INT32 wmt_stp_init_wifi_ant_swap(VOID)
 	if (ant_swap_mode <= 0 || ant_swap_mode > 2)
 		return 0;
 
-	if (ant_swap_mode == 2 &&
-		mtk_consys_is_ant_swap_enable_by_hwid() == 0)
-		return 0;
+	if (ant_swap_mode == 2) {
+		iRet = mtk_consys_is_ant_swap_enable_by_hwid();
+		if (iRet < 0)
+			return iRet;
+		if (!iRet)
+			return 0;
+	}
 
 	wifi_ant_swap_table[0].cmd[6] = polarity;
 

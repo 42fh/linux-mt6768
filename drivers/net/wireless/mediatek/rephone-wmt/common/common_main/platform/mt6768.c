@@ -149,7 +149,6 @@ static INT32 consys_calibration_backup_restore_support(VOID);
 static VOID consys_devapc_violation_cb(VOID);
 static VOID consyc_register_devapc_cb(VOID);
 #endif
-static INT32 consys_is_ant_swap_enable_by_hwid(INT32 pin_num);
 static UINT64 consys_get_options(VOID);
 
 static INT32 dump_conn_mcu_pc_log_wrapper(VOID);
@@ -275,7 +274,6 @@ WMT_CONSYS_IC_OPS consys_ic_ops_mt6768 = {
 #ifdef WMT_DEVAPC_CALLBACK
 	.consys_ic_register_devapc_cb = consyc_register_devapc_cb,
 #endif
-	.consys_ic_is_ant_swap_enable_by_hwid = consys_is_ant_swap_enable_by_hwid,
 	.consys_ic_get_options = consys_get_options,
 
 	/* debug dump */
@@ -1708,11 +1706,6 @@ static VOID consyc_register_devapc_cb(VOID)
 	register_devapc_vio_callback(&devapc_handle);
 }
 #endif
-
-static INT32 consys_is_ant_swap_enable_by_hwid(INT32 pin_num)
-{
-	return !connectivity_export_gpio_get_tristate_input(pin_num);
-}
 
 #if (COMMON_KERNEL_CLK_SUPPORT)
 static MTK_WCN_BOOL consys_need_store_pdev(VOID)

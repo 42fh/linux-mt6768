@@ -1375,7 +1375,7 @@ INT32 mtk_consys_is_ant_swap_enable_by_hwid(VOID)
 	if (wmt_consys_ic_ops->consys_ic_is_ant_swap_enable_by_hwid)
 		return wmt_consys_ic_ops->consys_ic_is_ant_swap_enable_by_hwid(wifi_ant_swap_gpio_pin_num);
 	else
-		return 0;
+		return -EOPNOTSUPP;
 }
 
 INT32 mtk_consys_dump_osc_state(P_CONSYS_STATE state)
