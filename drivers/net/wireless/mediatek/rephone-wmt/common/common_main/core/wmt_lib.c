@@ -643,7 +643,17 @@ INT32 wmt_lib_set_hif(ULONG hifconf)
 	UINT32 val;
 	P_WMT_HIF_CONF pHif = &gDevWmt.rWmtHifConf;
 
+	/* Validate both fields before changing the transport or stored state. */
+	val = (hifconf & 0xF0) >> 4;
+	if (val != WMT_FM_COMM && val != WMT_FM_I2C)
+		return -EINVAL;
 	val = hifconf & 0xF;
+#if IS_ENABLED(CONFIG_MTK_COMBO_CHIP_CONSYS_6768)
+	/* Rephone's internal command transport is BTIF; never fall into SDIO/UART. */
+	if (val != STP_BTIF_FULL)
+		return -EOPNOTSUPP;
+#endif
+
 	switch (val) {
 	case STP_UART_FULL:
 		pHif->hifType = WMT_HIF_UART;
