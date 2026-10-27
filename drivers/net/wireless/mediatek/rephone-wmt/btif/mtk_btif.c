@@ -37,6 +37,8 @@
 
 /*-----------static function declearation----------------*/
 static int mtk_btif_probe(struct platform_device *pdev);
+int hal_btif_platform_resources(struct platform_device *pdev);
+int hal_btif_dma_platform_resources(struct platform_device *pdev);
 static void mtk_btif_remove(struct platform_device *pdev);
 static int mtk_btif_suspend(struct platform_device *pdev, pm_message_t state);
 static int mtk_btif_resume(struct platform_device *pdev);
@@ -254,6 +256,7 @@ static spinlock_t g_bbs_lock;
 
 static int mtk_btif_probe(struct platform_device *pdev)
 {
+	int ret;
 /*Chaozhong: ToDo: to be implement*/
 /*register IRQ for BTIF and Tx Rx DMA and disable them by default*/
 	BTIF_INFO_FUNC("DO BTIF PROBE\n");
@@ -261,7 +264,15 @@ static int mtk_btif_probe(struct platform_device *pdev)
 	g_btif[0].private_data = (struct device *)&pdev->dev;
 
 #if !defined(CONFIG_MTK_CLKMGR)
-	hal_btif_clk_get_and_prepare(pdev);
+	ret = hal_btif_platform_resources(pdev);
+	if (ret)
+		return ret;
+	ret = hal_btif_dma_platform_resources(pdev);
+	if (ret)
+		return ret;
+	ret = hal_btif_clk_get_and_prepare(pdev);
+	if (ret)
+		return ret;
 #endif
 
 	btif_probed = 1;

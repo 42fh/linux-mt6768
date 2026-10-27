@@ -199,38 +199,26 @@ static int _btif_tx_fifo_reset(struct _MTK_BTIF_INFO_STR_ *p_btif_info)
 #endif
 
 #ifdef CONFIG_OF
+int hal_btif_platform_resources(struct platform_device *pdev)
+{
+ void __iomem *base;
+ int irq = platform_get_irq(pdev, 0);
+ if (irq < 0)
+  return irq;
+ base = devm_platform_ioremap_resource(pdev, 0);
+ if (IS_ERR(base))
+  return PTR_ERR(base);
+ mtk_btif_info.base = (unsigned long)base;
+ mtk_btif_irq.irq_id = irq;
+ mtk_btif_irq.irq_flags = irq_get_trigger_type(irq);
+ return 0;
+}
+
 static void _btif_set_default_setting(void)
 {
-	struct device_node *node = NULL;
-	unsigned int phy_base;
-
-	if (!g_btif[0].private_data) {
-		BTIF_INFO_FUNC("g_btif[0].private_data is NULL");
-		return;
-	}
-
-	node = ((struct device *)(g_btif[0].private_data))->of_node;
-	if (node) {
-		mtk_btif_info.p_irq->irq_id = irq_of_parse_and_map(node, 0);
-		/*fixme, be compitable arch 64bits*/
-		mtk_btif_info.base = (unsigned long)of_iomap(node, 0);
-		BTIF_INFO_FUNC("get btif irq(%d),register base(0x%lx)\n",
-			mtk_btif_info.p_irq->irq_id, mtk_btif_info.base);
-
-		/* get the IRQ flags */
-		mtk_btif_info.p_irq->irq_flags = irq_get_trigger_type(mtk_btif_info.p_irq->irq_id);
-		BTIF_INFO_FUNC("get interrupt flag(0x%x)\n",
-				mtk_btif_info.p_irq->irq_flags);
-	} else {
-		BTIF_ERR_FUNC("get btif device node fail\n");
-	}
-
-	if (of_property_read_u32_index(node, "reg", 1, &phy_base))
-		BTIF_ERR_FUNC("get register phy base from DTS fail\n");
-	else
-		BTIF_INFO_FUNC("get register phy base(0x%x)\n",
-				(unsigned int)phy_base);
+ /* All resources were validated and acquired at platform probe. */
 }
+
 #endif
 
 /*****************************************************************************
@@ -300,6 +288,7 @@ int hal_btif_clk_get_and_prepare(struct platform_device *pdev)
 		i_ret = clk_prepare(clk_btif_apdma);
 		if (i_ret != 0) {
 			BTIF_ERR_FUNC("clk_prepare failed! ret:%d\n", i_ret);
+			clk_unprepare(clk_btif);
 			return i_ret;
 		}
 		return i_ret;

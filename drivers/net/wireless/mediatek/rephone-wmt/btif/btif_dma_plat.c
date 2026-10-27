@@ -153,82 +153,36 @@ void hal_dma_dump_clk_reg(void)
 }
 
 #ifdef CONFIG_OF
+int hal_btif_dma_platform_resources(struct platform_device *pdev)
+{
+ void __iomem *tx, *rx;
+ int tx_irq, rx_irq;
+ tx_irq = platform_get_irq(pdev, 1);
+ if (tx_irq < 0)
+  return tx_irq;
+ rx_irq = platform_get_irq(pdev, 2);
+ if (rx_irq < 0)
+  return rx_irq;
+ tx = devm_platform_ioremap_resource(pdev, 1);
+ if (IS_ERR(tx))
+  return PTR_ERR(tx);
+ rx = devm_platform_ioremap_resource(pdev, 2);
+ if (IS_ERR(rx))
+  return PTR_ERR(rx);
+ mtk_btif_tx_dma.base = (unsigned long)tx;
+ mtk_btif_rx_dma.base = (unsigned long)rx;
+ mtk_btif_tx_dma_irq.irq_id = tx_irq;
+ mtk_btif_rx_dma_irq.irq_id = rx_irq;
+ mtk_btif_tx_dma_irq.irq_flags = irq_get_trigger_type(tx_irq);
+ mtk_btif_rx_dma_irq.irq_flags = irq_get_trigger_type(rx_irq);
+ return dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
+}
+
 static void hal_dma_set_default_setting(enum _ENUM_DMA_DIR_ dma_dir)
 {
-	struct device_node *node = NULL;
-	unsigned int phy_base;
-
-	if (!g_btif[0].private_data) {
-		BTIF_INFO_FUNC("g_btif[0].private_data is NULL");
-		return;
-	}
-
-	node = ((struct device *)(g_btif[0].private_data))->of_node;
-	if (!node) {
-		BTIF_ERR_FUNC("get device node fail\n");
-		return;
-	}
-
-	if (!g_btif[0].dma_clk_addr) {
-		g_btif[0].dma_clk_addr = of_iomap(node, 3);
-		BTIF_INFO_FUNC("dma clock reg (0x%p)\n", g_btif[0].dma_clk_addr);
-	}
-
-	if (!g_btif[0].dma_idle_en_addr) {
-		g_btif[0].dma_idle_en_addr = of_iomap(node, 4);
-		if (g_btif[0].dma_idle_en_addr != NULL) {
-			BTIF_SET_BIT(g_btif[0].dma_idle_en_addr, 0x1);
-			BTIF_INFO_FUNC("set idle en (0x%p)\n", g_btif[0].dma_idle_en_addr);
-		}
-	}
-
-	if (dma_dir == DMA_DIR_RX) {
-		mtk_btif_rx_dma.p_irq->irq_id =
-				irq_of_parse_and_map(node, 2);
-		/*fixme, be compitable arch 64bits*/
-		mtk_btif_rx_dma.base = (unsigned long)of_iomap(node, 2);
-		BTIF_INFO_FUNC("rx_dma irq(%d),register base(0x%lx)\n",
-				mtk_btif_rx_dma.p_irq->irq_id,
-				mtk_btif_rx_dma.base);
-
-		/* get the IRQ flags */
-		mtk_btif_rx_dma.p_irq->irq_flags =
-				irq_get_trigger_type(mtk_btif_rx_dma.p_irq->irq_id);
-		BTIF_INFO_FUNC("get interrupt flag(0x%x)\n",
-			mtk_btif_rx_dma.p_irq->irq_flags);
-
-		if (of_property_read_u32_index(node, "reg", 9, &phy_base)) {
-			BTIF_ERR_FUNC("get phy base fail,dma_dir(%d)\n",
-					dma_dir);
-		} else {
-			BTIF_INFO_FUNC("get phy base dma_dir(%d)(0x%x)\n",
-					dma_dir, (unsigned int)phy_base);
-		}
-	} else if (dma_dir == DMA_DIR_TX) {
-		mtk_btif_tx_dma.p_irq->irq_id =
-				irq_of_parse_and_map(node, 1);
-		/*fixme, be compitable arch 64bits*/
-		mtk_btif_tx_dma.base = (unsigned long)of_iomap(node, 1);
-		BTIF_INFO_FUNC("tx_dma irq(%d),register base(0x%lx)\n",
-				mtk_btif_tx_dma.p_irq->irq_id,
-				mtk_btif_tx_dma.base);
-
-		/* get the IRQ flags */
-		mtk_btif_tx_dma.p_irq->irq_flags =
-				irq_get_trigger_type(mtk_btif_tx_dma.p_irq->irq_id);
-		BTIF_INFO_FUNC("get interrupt flag(0x%x)\n",
-			mtk_btif_tx_dma.p_irq->irq_flags);
-
-		if (of_property_read_u32_index(node, "reg", 5, &phy_base)) {
-			BTIF_ERR_FUNC("get phy base fail,dma_dir(%d)\n",
-				dma_dir);
-		} else {
-			BTIF_INFO_FUNC("get phy base dma_dir(%d)(0x%x)\n",
-					dma_dir, (unsigned int)phy_base);
-		}
-	}
-
+ /* Acquired once at probe. Do not map optional global DMA clock registers. */
 }
+
 #endif
 
 /*****************************************************************************
