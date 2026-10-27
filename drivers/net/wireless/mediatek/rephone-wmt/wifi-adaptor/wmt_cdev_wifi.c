@@ -513,8 +513,8 @@ static void WIFI_write_off(int32_t *retval, struct net_device *netdev, size_t co
 		WIFI_INFO_FUNC("WMT turn off WIFI success!\n");
 		*retval = count;
 		wlan_mode = WLAN_MODE_HALT;
+		powered = 0;
 	}
-	powered = 0;
 }
 
 static void WIFI_write_on(int32_t *retval, size_t count)

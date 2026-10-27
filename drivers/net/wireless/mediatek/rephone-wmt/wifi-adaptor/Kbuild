@@ -1,0 +1,7 @@
+# CONNAC1x-only character adapter for the isolated Rephone port.
+obj-m += wmt_chrdev_wifi.o
+wmt_chrdev_wifi-y := wmt_cdev_wifi.o
+ccflags-y += -DCFG_SUPPORT_CONNAC1X=1 -DCFG_ANDORID_CONNINFRA_SUPPORT=0
+ccflags-y += -DCFG_ANDORID_CONNINFRA_COREDUMP_SUPPORT=0
+ccflags-y += -DMTK_WCN_WMT_STP_EXP_SYMBOL_ABSTRACT -DCREATE_NODE_DYNAMIC=1
+ccflags-y += -DWMT_IDC_SUPPORT=0
