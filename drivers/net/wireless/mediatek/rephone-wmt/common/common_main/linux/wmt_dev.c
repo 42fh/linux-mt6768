@@ -325,32 +325,32 @@ INT32 wmt_dev_rx_timeout(P_OSAL_EVENT pEvent)
 /* TODO: [ChangeFeature][George] refine this function name for general filesystem read operation, not patch only. */
 INT32 wmt_dev_patch_get(PUINT8 pPatchName, osal_firmware **ppPatch)
 {
-	INT32 iRet = -1;
+	INT32 ret;
+	unsigned int attempt;
 	osal_firmware *fw = NULL;
 
-	if (!ppPatch) {
-		WMT_ERR_FUNC("invalid ppBufptr!\n");
-		return -1;
-	}
+	if (!ppPatch || !pPatchName || !pPatchName[0])
+		return -EINVAL;
 	*ppPatch = NULL;
-	do {
-		iRet = request_firmware((const struct firmware **)&fw, pPatchName, NULL);
-		if (iRet == -EAGAIN) {
-			WMT_ERR_FUNC("failed to open or read!(%s), retry again!\n", pPatchName);
+	for (attempt = 0; attempt < 3; attempt++) {
+		ret = request_firmware((const struct firmware **)&fw,
+				       pPatchName, NULL);
+		if (ret != -EAGAIN)
+			break;
+		if (attempt < 2)
 			osal_sleep_ms(100);
-		}
-	} while (iRet == -EAGAIN);
-	if (iRet != 0) {
-		WMT_ERR_FUNC("failed to open or read!(%s)\n", pPatchName);
-		release_firmware(fw);
-		return -1;
 	}
-	WMT_DBG_FUNC("loader firmware %s  ok!!\n", pPatchName);
-	iRet = 0;
+	if (ret)
+		return ret;
+	/* MT6768 owns at most4MiB EMI; do not truncate size_t to UINT32. */
+	if (!fw->size || fw->size > 4 * 1024 * 1024 + 48) {
+		release_firmware((const struct firmware *)fw);
+		return -EFBIG;
+	}
 	*ppPatch = fw;
-
-	return iRet;
+	return 0;
 }
+
 EXPORT_SYMBOL(wmt_dev_patch_get);
 
 INT32 wmt_dev_patch_put(osal_firmware **ppPatch)

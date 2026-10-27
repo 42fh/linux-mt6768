@@ -37,6 +37,7 @@
 *                    E X T E R N A L   R E F E R E N C E S
 ********************************************************************************
 */
+#include "wmt_fw_bounds.h"
 #include "osal_typedef.h"
 #include "wmt_ic.h"
 #include "wmt_core.h"
@@ -3241,6 +3242,10 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 	/* patch file with header:
 	 * |<-patch header: 28 Bytes->|<-patch body: X Bytes ----->|
 	 */
+	if (patchSize <= sizeof(WMT_PATCH)) {
+		iRet = -EINVAL;
+		goto done;
+	}
 	pPatchBuf = osal_malloc(patchSize);
 	if (pPatchBuf == NULL) {
 		WMT_ERR_FUNC("vmalloc pPatchBuf for patch download fail\n");
@@ -3278,6 +3283,10 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 	pPatchBuf += sizeof(WMT_PATCH);
 
 	if (wmt_ic_ops_soc.options & OPT_PATCH_CHECKSUM) {
+		if (patchSize <= BCNT_PATCH_BUF_CHECKSUM) {
+			iRet = -EINVAL;
+			goto done;
+		}
 		/* remove patch checksum:
 		 * |<-patch checksum: 2Bytes->|<-patch body: X Bytes (X=patchSize)--->|
 		 */
@@ -3564,8 +3573,12 @@ INT32 mtk_wcn_soc_rom_patch_dwn(UINT32 ip_ver, UINT32 fw_ver)
 
 		/* |<-BCNT_PATCH_BUF_HEADROOM(8) bytes dummy allocated->|<-patch file->|
 		 * patch file with header:
-		 * |<-patch header: 32 Bytes->|<-patch body: X Bytes ----->|
+		 * |<-patch header: 48 Bytes->|<-patch body: X Bytes ----->|
 		 */
+		if (patchSize <= sizeof(struct wmt_rom_patch)) {
+			iRet = -EINVAL;
+			goto done;
+		}
 		pPatchBuf = osal_malloc(patchSize);
 		if (pPatchBuf == NULL) {
 			WMT_ERR_FUNC("vmalloc pPatchBuf for patch download fail\n");
@@ -3610,7 +3623,7 @@ INT32 mtk_wcn_soc_rom_patch_dwn(UINT32 ip_ver, UINT32 fw_ver)
 			goto done;
 		}
 
-		if (patchEmiOffset + patchSize < emiInfo->emi_size) {
+		if (wmt_fw_range_valid(emiInfo->emi_size, patchEmiOffset, patchSize)) {
 			WMT_INFO_FUNC("[Rom Patch] emiInfo: emi_ap_phy_addr=0x%x emi_size=%d emi_phy_addr=0x%x\n",
 				emiInfo->emi_ap_phy_addr, emiInfo->emi_size, emiInfo->emi_phy_addr);
 			WMT_INFO_FUNC("[Rom Patch]Name=%s,EmiOffset=0x%x,Size=0x%x\n",
@@ -3628,8 +3641,10 @@ INT32 mtk_wcn_soc_rom_patch_dwn(UINT32 ip_ver, UINT32 fw_ver)
 			if (patchAddr) {
 				osal_memcpy_toio(patchAddr, pPatchBuf, patchSize);
 				iounmap(patchAddr);
-			} else
+			} else {
 				WMT_ERR_FUNC("ioremap fail\n");
+				iRet = -ENOMEM;
+			}
 
 			if (type == WMTDRV_TYPE_BT)
 				patchBuildTimeOffset = emiInfo->emi_ram_bt_buildtime_offset;
@@ -3638,7 +3653,11 @@ INT32 mtk_wcn_soc_rom_patch_dwn(UINT32 ip_ver, UINT32 fw_ver)
 			else if (type == WMTDRV_TYPE_WMT)
 				patchBuildTimeOffset = emiInfo->emi_ram_mcu_buildtime_offset;
 			/* Set ROM patch buildtime into EMI for debugging */
-			if (patchBuildTimeOffset) {
+			if (!iRet && patchBuildTimeOffset) {
+				if (!wmt_fw_range_valid(emiInfo->emi_size, patchBuildTimeOffset, PATCH_BUILD_TIME_SIZE)) {
+					iRet = -EFBIG;
+					goto restore_mpu;
+				}
 				patchBuildTimeAddr = ioremap(emiInfo->emi_ap_phy_addr +
 						patchBuildTimeOffset, PATCH_BUILD_TIME_SIZE);
 				if (patchBuildTimeAddr) {
@@ -3649,13 +3668,16 @@ INT32 mtk_wcn_soc_rom_patch_dwn(UINT32 ip_ver, UINT32 fw_ver)
 					WMT_ERR_FUNC("ioremap fail\n");
 			}
 
+restore_mpu:
 			if (type == WMTDRV_TYPE_WIFI) {
 				if (mtk_wcn_wlan_emi_mpu_set_protection)
 					(*mtk_wcn_wlan_emi_mpu_set_protection)(true);
 				wmt_lib_mpu_lock_release();
 			}
-		} else
-			WMT_ERR_FUNC("The rom patch is too big to overflow on EMI\n");
+		} else {
+			WMT_ERR_FUNC("The rom patch exceeds reserved EMI\n");
+			iRet = -EFBIG;
+		}
 
 done:
 		if (patchHdr != NULL) {
