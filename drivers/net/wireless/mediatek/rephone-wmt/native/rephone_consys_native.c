@@ -145,7 +145,8 @@ static int acquire_resources(struct consys_native *d)
 		return -EUCLEAN;
 	if (d->active)
 		return -EALREADY;
-	__module_get(THIS_MODULE);
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
 	d->pinned = true;
 	ret = regulator_bulk_enable(ARRAY_SIZE(d->rails), d->rails);
 	if (ret)
