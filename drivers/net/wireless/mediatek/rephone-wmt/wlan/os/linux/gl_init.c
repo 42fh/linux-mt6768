@@ -1761,98 +1761,7 @@ u16 wlanSelectQueue(struct net_device *dev,
 }
 #endif
 
-/* +  liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info start */
-uint8_t char2Hex(uint8_t mByte)
-{
-    uint8_t temp = 0x0;
-    if (mByte >= 'A' && mByte <= 'F') {
-        temp = mByte - 'A' + 10;
-    } else if (mByte >= 'a' && mByte <= 'f') {
-        temp = mByte - 'a' + 10;
-    } else if (mByte >= '0' && mByte <= '9') {
-        temp = mByte - '0';
-    } else {
-        temp = 0xff;
-    }
-    return temp;
-}
 
-uint8_t catChar2Hex(uint8_t hByte, uint8_t lByte)
-{
-    return (char2Hex(hByte) << 4) | char2Hex(lByte);
-}
-
-void print_nv_data(char *title, char *data, int len)
-{
-    char str[1536] = {0};
-    int i = 0, j = 0;
-
-    if(strlen(title) + len*5 > 1500)
-        return;
-    if(snprintf(str, sizeof(str), "[%s] ", title) < 0) {
-        DBGLOG(INIT, ERROR,"snprintf error!\n");
-        return;
-    }
-    j += 3 + strlen(title);
-    for(i = 0; i < len; i++) {
-        if(snprintf(str + j, sizeof(str) - j, "0x%02X ", *(data + i)) < 0) {
-            DBGLOG(INIT, ERROR,"snprintf error!\n");
-            return;
-        }
-        j += 5;
-    }
-    DBGLOG(INIT, ERROR,"%s\n", str);
-}
-
-void fetch_vendor_addr(struct GLUE_INFO *prGlueInfo, struct REG_INFO *prRegInfo)
-{
-	//uint8_t *pucConfigBuf = NULL;
-	uint8_t macAddr[32];
-	uint32_t u4ConfigReadLen = 0;
-	int i;
-	int macAddr_length = sizeof(macAddr) / sizeof(macAddr[0]);
-
-	pr_info("%s: [llpp_get_mac_address_from_efs] name = %s\n", WLAN_MODULE_NAME, WIFI_MAC_ADDRESS_FILE);
-
-// Android V new function
-	if (kalRequestFirmware(WIFI_MAC_ADDRESS_FILE, macAddr,
-			WLAN_CFG_FILE_BUF_SIZE, &u4ConfigReadLen,
-			prGlueInfo->prDev) != 0) {
-		pr_info("%s:llpp_Open mac info file fail\n", WLAN_MODULE_NAME);
-		return;
-	}
-	if (macAddr_length == 0 || u4ConfigReadLen == 0) {
-		return;
-	}
-	macAddr[u4ConfigReadLen] = '\0';
-	pr_info("%s: llpp_Get mac address:%s\n", WLAN_MODULE_NAME, macAddr);
-	if (WIFI_MAC_ADDRESS_STR_LEN_12 == u4ConfigReadLen) {
-		for (i = 0; i < WIFI_MAC_ADDRESS_STR_LEN_12; i += 2) {
-			if (char2Hex(macAddr[i]) == 0xff || char2Hex(macAddr[i + 1]) == 0xff) {
-				pr_info("%s: llpp_[1]Invalid MAC from efs: %s\n", WLAN_MODULE_NAME, macAddr);
-			} else {
-				prRegInfo->prNvramSettings->aucMacAddress[i / 2] = catChar2Hex(macAddr[i], macAddr[i + 1]);
-				prRegInfo->aucMacAddr[i / 2] = catChar2Hex(macAddr[i], macAddr[i + 1]);
-			}
-		}
-	} else if (WIFI_MAC_ADDRESS_STR_LEN_17 == u4ConfigReadLen) {
-		for (i = 0; i < WIFI_MAC_ADDRESS_STR_LEN_17; i += 3) {
-			if (char2Hex(macAddr[i]) == 0xff || char2Hex(macAddr[i + 1]) == 0xff) {
-				pr_info("%s: llpp_[1]Invalid MAC from efs: %s\n", WLAN_MODULE_NAME, macAddr);
-			} else {
-				prRegInfo->prNvramSettings->aucMacAddress[i / 3] = catChar2Hex(macAddr[i], macAddr[i + 1]);
-				prRegInfo->aucMacAddr[i / 3] = catChar2Hex(macAddr[i], macAddr[i + 1]);
-			}
-		}
-	} else {
-		pr_info("%s:llpp_mac address len error, len = %d\n", WLAN_MODULE_NAME, u4ConfigReadLen );
-	}
-
-	//print_nv_data("aucMacAddress",prNvramSettings->aucMacAddress,sizeof(prNvramSettings->aucMacAddress));
-	print_nv_data("prRegInfo",prRegInfo->aucMacAddr,sizeof(prRegInfo->aucMacAddr));
-}
-
-/*- liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info end */
 
 /*----------------------------------------------------------------------------*/
 /*!
@@ -1892,26 +1801,18 @@ static void glLoadNvram(struct GLUE_INFO *prGlueInfo,
 	prRegInfo->prNvramSettings =
 		(struct WIFI_CFG_PARAM_STRUCT *)&g_aucNvram[0];
 	prNvramSettings = prRegInfo->prNvramSettings;
-/* +   liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info start */
-        fetch_vendor_addr(prGlueInfo, prRegInfo);
-/* -  liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info end */
+
 #if CFG_TC1_FEATURE
 		TC1_FAC_NAME(FacReadWifiMacAddr)(prRegInfo->aucMacAddr);
 		DBGLOG(INIT, ERROR,
 			"llpp_MAC address: " MACSTR, MAC2STR(prRegInfo->aucMacAddr));
-/* +  liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info start */
-		DBGLOG(INIT, ERROR,"Read MAC addr from prRegInfo");
-		print_nv_data("prRegInfo",prRegInfo->aucMacAddr,sizeof(prRegInfo->aucMacAddr));
-/* -  liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info end */
+
 #else
 	/* load MAC Address */
 	kalMemCopy(prRegInfo->aucMacAddr,
 			prNvramSettings->aucMacAddress,
 			PARAM_MAC_ADDR_LEN*sizeof(uint8_t));
-/* +  liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info start */
-	DBGLOG(INIT, ERROR,"llpp_Copy MAC addr from prNvramSettings");
-	print_nv_data("prNvramSettings",prNvramSettings->aucMacAddress,sizeof(prNvramSettings->aucMacAddress));
-/* -  liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info end */
+
 #endif
 		/* load country code */
 		/* cast to wide characters */

@@ -6134,40 +6134,22 @@ int32_t kalRequestFirmware(const uint8_t *pucPath,
 			   uint32_t *pu4ReadSize, struct device *dev)
 {
 	const struct firmware *fw;
-	int ret = 0;
+	int ret;
 
-	/*
-	 * Driver support request_firmware() to get files
-	 * Android path: "/etc/firmware", "/vendor/firmware", "/firmware/image"
-	 * Linux path: "/lib/firmware", "/lib/firmware/update"
-	 */
+	if (!pucPath || !pucData || !pu4ReadSize)
+		return -EINVAL;
+	*pu4ReadSize = 0;
 	ret = _kalRequestFirmware(&fw, pucPath, dev);
-
-	if (ret != 0) {
-		DBGLOG(INIT, TRACE, "kalRequestFirmware %s Fail, errno[%d]!!\n",
-		       pucPath, ret);
-		pucData = NULL;
-		*pu4ReadSize = 0;
+	if (ret)
 		return ret;
+	if (fw->size > u4Size) {
+		release_firmware(fw);
+		return -EFBIG;
 	}
-
-	DBGLOG(INIT, INFO, "kalRequestFirmware(): %s OK\n",
-	       pucPath);
-
-	if (fw->size < u4Size)
-		u4Size = (uint32_t) fw->size;
-	else
-		DBGLOG(INIT, WARN,
-			"FW size[%u] is lager than buffer size[%u]\n",
-			fw->size, u4Size);
-
-	memcpy(pucData, fw->data, u4Size);
-	if (pu4ReadSize)
-		*pu4ReadSize = u4Size;
-
+	memcpy(pucData, fw->data, fw->size);
+	*pu4ReadSize = fw->size;
 	release_firmware(fw);
-
-	return ret;
+	return 0;
 }
 
 /*----------------------------------------------------------------------------*/
