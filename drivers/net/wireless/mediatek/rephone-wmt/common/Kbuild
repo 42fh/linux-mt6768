@@ -156,7 +156,7 @@ ifeq ($(COMBO_CHIP_SUPPORT), true)
     ccflags-y += -D MTK_WCN_COMBO_CHIP_SUPPORT
 endif
 
-KO_CODE_PATH := $(if $(filter /%,$(src)),,$(srctree)/)$(src)
+KO_CODE_PATH := $(abspath $(src))
 
 ccflags-y += -I$(KO_CODE_PATH)/common_main/linux/include
 ccflags-y += -I$(KO_CODE_PATH)/common_detect/drv_init/inc

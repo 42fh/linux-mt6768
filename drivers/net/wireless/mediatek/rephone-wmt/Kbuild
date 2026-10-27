@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Explicit external build only. Nothing in the board kernel selects these yet.
+obj-m += common/ btif/ wlan/ wifi-adaptor/
