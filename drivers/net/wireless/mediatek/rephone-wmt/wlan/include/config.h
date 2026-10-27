@@ -1098,7 +1098,8 @@
 
 #define CFG_SUPPORT_TX_LATENCY_STATS 1
 
-#define CFG_SUPPORT_LLS 1
+/* Android multi-link shared-EMI statistics are not supported on this port. */
+#define CFG_SUPPORT_LLS 0
 
 /* Before (including) Android T, use single interface report structure */
 #ifndef AOSP_LLS_V1_SINGLE_INTERFACE

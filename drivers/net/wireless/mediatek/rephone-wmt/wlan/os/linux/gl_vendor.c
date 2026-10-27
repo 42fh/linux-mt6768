@@ -1246,7 +1246,7 @@ static uint8_t bandMaskByBssIdx(struct ADAPTER *prAdapter, uint8_t bss_idx)
 		return 0;
 	}
 
-	if (prBssInfo->eBand > BAND_NULL && prBssInfo->eBand < BAND_NUM)
+	if (prBssInfo->eBand < ENUM_BAND_NUM)
 		ucHwBandIdxBitmap = BIT(prBssInfo->eBand);
 
 #if (defined CFG_SUPPORT_802_11BE_MLO && CFG_SUPPORT_802_11BE_MLO == 1)

@@ -53,17 +53,19 @@ static int mtk73_start_radar_detection(struct wiphy *w, struct net_device *d,
 #if (CFG_ENABLE_WIFI_DIRECT_CFG_80211 != 0)
 static int mtk73_change_beacon(struct wiphy *w, struct net_device *d,
  struct cfg80211_ap_update *p)
-{ return mtk_cfg_change_beacon(w,d,&p->beacon); }
+{ if (p->fils_discovery.update || p->unsol_bcast_probe_resp.update ||
+      p->s1g_short_beacon.update) return -EOPNOTSUPP;
+ return mtk_cfg_change_beacon(w,d,&p->beacon); }
 static int mtk73_set_wiphy_params(struct wiphy *w, int radio, u32 changed)
 { if (radio > 0) return -EOPNOTSUPP;
  return mtk_cfg_set_wiphy_params(w,changed); }
 static int mtk73_set_txpower(struct wiphy *w, struct wireless_dev *d,
- int link_id, enum nl80211_tx_power_setting t, int mbm)
-{ if (link_id > 0) return -EOPNOTSUPP;
+ int radio_idx, enum nl80211_tx_power_setting t, int mbm)
+{ if (radio_idx > 0) return -EOPNOTSUPP;
  return mtk_cfg_set_txpower(w,d,t,mbm); }
 static int mtk73_get_txpower(struct wiphy *w, struct wireless_dev *d,
- int link_id, unsigned int radio, int *dbm)
-{ if (link_id > 0 || radio) return -EOPNOTSUPP;
+ int radio_idx, unsigned int link_id, int *dbm)
+{ if (radio_idx > 0 || link_id) return -EOPNOTSUPP;
  return mtk_cfg_get_txpower(w,d,dbm); }
 #endif
 

@@ -5204,10 +5204,10 @@ int32_t nicRxGetLastRxRssi(struct ADAPTER *prAdapter, IN char *pcCommand,
 /**
  * For MLO, it should read prSwRfb->ucHwBandIdx to match the RX link.
  */
+#if CFG_SUPPORT_LLS
 static void updateLinkStatsMpduAc(struct ADAPTER *prAdapter,
 				struct SW_RFB *prSwRfb)
 {
-#if CFG_SUPPORT_LLS
 	static const uint8_t Tid2LinkStatsAc[] = {
 		STATS_LLS_WIFI_AC_BE,
 		STATS_LLS_WIFI_AC_BK,
@@ -5249,8 +5249,9 @@ static void updateLinkStatsMpduAc(struct ADAPTER *prAdapter,
 #endif
 		prBssInfo->u4RxMpduAc[ac]++;
 	}
-#endif
+
 }
+#endif
 
 void nicRxProcessRxvLinkStats(struct ADAPTER *prAdapter,
 			      struct SW_RFB *prRetSwRfb, uint32_t *pu4RxV)
