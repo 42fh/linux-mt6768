@@ -72,6 +72,7 @@
  *******************************************************************************
  */
 #if (CFG_SUPPORT_IGMP_OFLD == 1)
+#include "rephone_nvram.h"
 #include <linux/igmp.h>
 #endif
 
@@ -3155,6 +3156,14 @@ static uint8_t wlanNvramBufHandler(void *ctx,
 			uint16_t length)
 {
 	DBGLOG(INIT, INFO, "buf = %p, length = %u\n", buf, length);
+#if defined(CFG_TALBOT)
+	/* Provision once while off; never mutate live factory data. */
+	if (u4WlanDevNum)
+		return -EBUSY;
+	g_NvramFsm = NVRAM_STATE_INIT;
+	if (length != 2048)
+		return -EINVAL;
+#endif
 	if (buf == NULL || length <= 0)
 		return -EFAULT;
 
@@ -3172,6 +3181,12 @@ static uint8_t wlanNvramBufHandler(void *ctx,
 		return -EINVAL;
 	}
 
+#if defined(CFG_TALBOT)
+	if (!rephone_nvram_valid(g_aucNvram, length)) {
+		kalMemZero(g_aucNvram, sizeof(g_aucNvram));
+		return -EINVAL;
+	}
+#endif
 	g_NvramFsm = NVRAM_STATE_READY;
 
 	/*do nvram update on test mode then driver sent new NVRAM to FW*/
@@ -6176,6 +6191,7 @@ static int32_t wlanOnAtReset(void)
 /*----------------------------------------------------------------------------*/
 static int32_t wlanProbe(void *pvData, void *pvDriverData)
 {
+
 	struct wireless_dev *prWdev = NULL;
 	enum ENUM_PROBE_FAIL_REASON {
 		BUS_INIT_FAIL,
@@ -6201,6 +6217,12 @@ static int32_t wlanProbe(void *pvData, void *pvDriverData)
 	uint32_t u4Idx = 0;
 #if (CFG_SUPPORT_POWER_THROTTLING == 1)
 	struct mt66xx_hif_driver_data *prHifDriverData;
+#endif
+
+#if defined(CFG_TALBOT)
+	if (g_NvramFsm != NVRAM_STATE_READY &&
+	    g_NvramFsm != NVRAM_STATE_SEND_TO_FW)
+		return -ENODATA;
 #endif
 
 #if CFG_MTK_MDDP_SUPPORT
