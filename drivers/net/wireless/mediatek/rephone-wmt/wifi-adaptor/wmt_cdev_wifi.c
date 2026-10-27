@@ -1116,3 +1116,5 @@ module_init(WIFI_init);
 module_exit(WIFI_exit);
 
 #endif
+
+MODULE_DESCRIPTION("Rephone CONNAC1x Wi-Fi power and factory-record adapter");

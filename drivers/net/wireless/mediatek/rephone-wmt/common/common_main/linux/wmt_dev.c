@@ -1544,7 +1544,7 @@ static INT32 WMT_init(VOID)
 #if (MTK_WCN_REMOVE_KO)
 	/* called in do_common_drv_init() */
 #else
-	mtk_wcn_hif_sdio_drv_init();
+	/* Internal BTIF/AXI port does not register an SDIO driver. */
 #endif
 	stp_drv_init();
 
@@ -1635,8 +1635,8 @@ static INT32 WMT_init(VOID)
 #if (MTK_WCN_REMOVE_KO)
 	/* called in do_common_drv_init() */
 #else
-	mtk_wcn_stp_uart_drv_init();
-	mtk_wcn_stp_sdio_drv_init();
+	/* Only internal BTIF transport is supported by this port. */
+	/* Only internal BTIF transport is supported by this port. */
 #endif
 
 	return 0;
@@ -1682,8 +1682,8 @@ static VOID WMT_exit(VOID)
 /* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 
 	wmt_dev_patch_info_free();
-	mtk_wcn_stp_uart_drv_exit();
-	mtk_wcn_stp_sdio_drv_exit();
+	/* Only internal BTIF transport is supported by this port. */
+	/* Only internal BTIF transport is supported by this port. */
 
 	wmt_dev_bgw_desense_deinit();
 
@@ -1714,7 +1714,7 @@ static VOID WMT_exit(VOID)
 	gWmtMajor = -1;
 
 	stp_drv_exit();
-	mtk_wcn_hif_sdio_driver_exit();
+
 	gWmtInitStatus = WMT_INIT_NOT_START;
 	WMT_INFO_FUNC("done\n");
 }
