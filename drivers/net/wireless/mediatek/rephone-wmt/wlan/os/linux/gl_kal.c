@@ -74,6 +74,7 @@
  */
 #include "precomp.h"
 #include <net/gro.h>
+#include <linux/sched/debug.h>
 #include "gl_os.h"
 #include "gl_kal.h"
 #include "gl_wext.h"
@@ -10959,4 +10960,13 @@ void kalBatNotifierUnReg(void)
 #endif
 
 #if KERNEL_VERSION(5, 4, 0) <= CFG80211_VERSION_CODE
+#endif
+
+#if CFG_MTK_ANDROID_WMT
+/* Use the exported mainline task dump rather than Android built-in glue. */
+void connectivity_export_show_stack(struct task_struct *task, unsigned long *sp)
+{
+ (void)sp;
+ sched_show_task(task ? task : current);
+}
 #endif

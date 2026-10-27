@@ -14,6 +14,8 @@
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sched/debug.h>
+#include <linux/sched/signal.h>
+#include <linux/sched/task.h>
 //#include <mtk-clkbuf-bridge.h>
 #include <linux/notifier.h>
 
@@ -183,8 +185,36 @@ extern void __flush_dcache_area(void *addr, size_t len);
 extern void v7_flush_kern_dcache_area(void *addr, size_t len);
 #endif
 
-void connectivity_export_show_stack(struct task_struct *tsk, unsigned long *sp);
-void connectivity_export_dump_thread_state(const char *name);
+/* Mainline's exported task dump owns task-state/backtrace synchronization. */
+static inline void connectivity_export_show_stack(struct task_struct *tsk,
+                                                   unsigned long *sp)
+{
+ (void)sp;
+ sched_show_task(tsk ? tsk : current);
+}
+static inline void connectivity_export_dump_thread_state(const char *name)
+{
+ struct task_struct *group, *task, *found = NULL;
+ char comm[TASK_COMM_LEN];
+ size_t len;
+ if (!name || !(len = strnlen(name, TASK_COMM_LEN)) || len == TASK_COMM_LEN)
+  return;
+ rcu_read_lock();
+ for_each_process_thread(group, task) {
+  get_task_comm(comm, task);
+  if (!strncmp(comm, name, len)) {
+   get_task_struct(task);
+   found = task;
+   goto unlock;
+  }
+ }
+unlock:
+ rcu_read_unlock();
+ if (found) {
+  sched_show_task(found);
+  put_task_struct(found);
+ }
+}
 void connectivity_export_tracing_record_cmdline(struct task_struct *tsk);
 
 
