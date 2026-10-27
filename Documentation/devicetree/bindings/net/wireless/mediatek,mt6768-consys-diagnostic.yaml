@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/net/wireless/mediatek,mt6768-consys-diagnostic.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Experimental MediaTek MT6768 CONSYS identity diagnostic
+
+maintainers:
+  - Rephone bring-up <rephone@example.invalid>
+
+description: |
+  Local development binding for a bounded identity diagnostic, not a proposed
+  production Wi-Fi binding. The MCU remains in reset, no firmware is executed,
+  and only the MCU identity and TOP_MISC_OFF IP version registers are read while
+  the CONN domain is held active. Firmware memory is reserved but not accessed.
+  The external 26MHz clock buffer remains firmware-owned; the reference clock
+  describes the rate, not independent validation of that buffer's state.
+
+properties:
+  compatible:
+    const: mediatek,mt6768-consys-diagnostic
+  reg:
+    items:
+      - description: CONSYS MCU registers
+      - description: CONSYS TOP_MISC_OFF registers
+  reg-names:
+    items:
+      - const: mcu
+      - const: misc-off
+  clocks:
+    maxItems: 1
+  clock-names:
+    const: reference
+  resets:
+    maxItems: 1
+  reset-names:
+    const: mcu
+  power-domains:
+    maxItems: 1
+  vcn18-supply: true
+  vcn28-supply: true
+  vcn33-supply: true
+  memory-region:
+    maxItems: 1
+  pinctrl-names:
+    items:
+      - const: active
+      - const: sleep
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - clock-names
+  - resets
+  - reset-names
+  - power-domains
+  - vcn18-supply
+  - vcn28-supply
+  - vcn33-supply
+  - memory-region
+  - pinctrl-names
+  - pinctrl-0
+  - pinctrl-1
+
+additionalProperties: false

@@ -1,0 +1,1 @@
+obj-m += rephone_consys_diag.o
