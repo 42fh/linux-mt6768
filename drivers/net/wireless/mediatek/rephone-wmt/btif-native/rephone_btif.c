@@ -20,6 +20,7 @@
 #include <linux/wait.h>
 #include <linux/workqueue.h>
 #include "mtk_btif_exp.h"
+#include "rephone_btif.h"
 
 #define DATA 0x00
 #define IER 0x04
@@ -226,7 +227,9 @@ int mtk_wcn_btif_write(unsigned long id, const unsigned char *bytes, unsigned in
  if (!d || id != READ_ONCE(d->id) || !bytes || !n)
   return -EINVAL;
  spin_lock_irqsave(&d->lock, flags);
- ret = !d->open || id != d->id ? -ENODEV : d->error ? d->error : kfifo_in(&d->tx, bytes, n);
+ if (!d->open || id != d->id) ret = -ENODEV;
+ else if (d->error) ret = d->error;
+ else ret = kfifo_in(&d->tx, bytes, n);
  if (ret > 0)
   schedule_work(&d->tx_work);
  spin_unlock_irqrestore(&d->lock, flags);
@@ -332,6 +335,12 @@ int mtk_wcn_btif_dbg_ctrl(unsigned long id, enum _ENUM_BTIF_DBG_ID_ flag)
  return 0;
 }
 EXPORT_SYMBOL_GPL(mtk_wcn_btif_dbg_ctrl);
+bool rephone_btif_active(void)
+{
+ struct btif *d = READ_ONCE(port);
+ return d && READ_ONCE(d->open);
+}
+EXPORT_SYMBOL_GPL(rephone_btif_active);
 static ssize_t state_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
  struct btif *d = dev_get_drvdata(dev);
