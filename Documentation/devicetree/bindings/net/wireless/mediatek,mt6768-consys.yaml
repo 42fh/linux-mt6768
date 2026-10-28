@@ -55,7 +55,15 @@ properties:
   vcn28-supply: true
   vcn33-supply: true
   memory-region:
-    maxItems: 1
+    minItems: 1
+    items:
+      - description: Reserved MCU, Bluetooth and WLAN firmware memory
+      - description: Separate reserved coherent WLAN host DMA pool
+  memory-region-names:
+    minItems: 1
+    items:
+      - const: firmware
+      - const: wlan-dma
   pinctrl-names:
     items:
       - const: active
@@ -80,6 +88,13 @@ required:
   - pinctrl-1
 
 allOf:
+  - if:
+      properties:
+        memory-region:
+          minItems: 2
+    then:
+      required:
+        - memory-region-names
   - if:
       properties:
         reg-names:

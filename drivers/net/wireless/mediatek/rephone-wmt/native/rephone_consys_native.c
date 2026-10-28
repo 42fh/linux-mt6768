@@ -23,6 +23,7 @@
 #include <linux/reset.h>
 #include <linux/sizes.h>
 #include "consys_memory_types.h"
+#include "consys_dma_types.h"
 #include "consys_native.h"
 #include "consys_rom.h"
 #include "consys_boot_types.h"
@@ -43,6 +44,7 @@ struct consys_native {
 	struct pinctrl_state *active_pins, *sleep_pins;
 	struct regmap *infra;
 	struct consys_memory memory;
+ struct consys_dma dma;
 	struct consys_boot boot;
 	void __iomem *rom_map;
 	u8 *rom_check;
@@ -83,6 +85,15 @@ static int native_mpu_set(u64 start, u64 end, unsigned int group, u32 apc)
 			0, 0, 0, 0, &res);
 	return res.a0 ? -EIO : 0;
 }
+static int native_dma_mpu_set(u64 start, u64 end, unsigned int group, u32 apc)
+{
+ struct arm_smccc_res res;
+ if (group > 1 || (apc & 0xff000000U)) return -EINVAL;
+ arm_smccc_smc(0xc2000262UL, (start >> 16) | (27UL << 24),
+               (end >> 16) | ((unsigned long)group << 24), apc,
+               0, 0, 0, 0, &res);
+ return res.a0 ? -EIO : 0;
+}
 static int native_remap_read(struct consys_native *d, u32 offset, u32 *value)
 {
 	int ret = regmap_read(d->infra, offset, value);
@@ -96,6 +107,7 @@ static int native_remap_update(struct consys_native *d, u32 offset, u32 mask, u3
 	return regmap_update_bits(d->infra, offset, mask, value);
 }
 #include "consys_memory.h"
+#include "consys_dma.h"
 
 static int quarantine(struct consys_native *d, int error)
 {
@@ -284,7 +296,12 @@ static ssize_t table_show(struct device *dev, struct device_attribute *attr, cha
  unsigned int r;
  ssize_t size;
  mutex_lock(&owner_lock);
- if (!strcmp(attr->attr.name, "before")) {table = d->memory.original; valid = d->memory.before_valid;}
+ if (!strncmp(attr->attr.name, "dma_", 4)) {
+  if (!strcmp(attr->attr.name, "dma_before")) {table = d->dma.before;valid = d->dma.before_valid;}
+  else if (!strcmp(attr->attr.name, "dma_programmed")) {table = d->dma.programmed;valid = d->dma.programmed_valid;}
+  else {table = d->dma.after;valid = d->dma.after_valid;}
+ }
+ else if (!strcmp(attr->attr.name, "before")) {table = d->memory.original; valid = d->memory.before_valid;}
  else if (!strcmp(attr->attr.name, "programmed")) {table = d->memory.programmed; valid = d->memory.programmed_valid;}
  else {table = d->memory.restored; valid = d->memory.restored_valid;}
  size = sysfs_emit(buf, "valid=%u\n", valid);
@@ -297,6 +314,9 @@ static ssize_t table_show(struct device *dev, struct device_attribute *attr, cha
 static DEVICE_ATTR(before, 0444, table_show, NULL);
 static DEVICE_ATTR(programmed, 0444, table_show, NULL);
 static DEVICE_ATTR(after, 0444, table_show, NULL);
+static DEVICE_ATTR(dma_before, 0444, table_show, NULL);
+static DEVICE_ATTR(dma_programmed, 0444, table_show, NULL);
+static DEVICE_ATTR(dma_after, 0444, table_show, NULL);
 /* All files are validated before power/MPU acquisition. Stage-only keeps MCU
  * reset held; the separately triggered start test runs a bounded MCU handshake.
  * No BTIF/WLAN client or host DMA engine is started.
@@ -502,7 +522,7 @@ int rephone_consys_mmio_put(struct device *consumer)
  int ret = 0;
  mutex_lock(&owner_lock);
  if (!owner || !consumer || owner->mmio_consumer != consumer) ret = -EINVAL;
- else if (owner->wlan_dma_active || owner->quarantined) ret = -EBUSY;
+ else if (owner->wlan_dma_active || owner->dma.dirty || owner->quarantined) ret = -EBUSY;
  else {
   device_link_del(owner->mmio_link);owner->mmio_link = NULL;
   owner->mmio_consumer = NULL;module_put(THIS_MODULE);
@@ -655,7 +675,45 @@ static ssize_t cycle_store(struct device *dev, struct device_attribute *attr,
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_WO(cycle);
-static struct attribute *native_attrs[] = { &dev_attr_start.attr, &dev_attr_startup.attr, &dev_attr_prelude.attr, &dev_attr_stage.attr, &dev_attr_staging.attr, &dev_attr_state.attr, &dev_attr_cycle.attr, &dev_attr_remap.attr, &dev_attr_before.attr,
+static ssize_t dma_state_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ ssize_t size;
+ mutex_lock(&owner_lock);
+ size = sysfs_emit(buf, "base=%llx size=%llx tests=%u dirty=%u active=%u error=%d before=%u programmed=%u after=%u\n",
+                   d->dma.base, d->dma.size, d->dma.tests, d->dma.dirty,
+                   d->wlan_dma_active, d->dma.error, d->dma.before_valid,
+                   d->dma.programmed_valid, d->dma.after_valid);
+ mutex_unlock(&owner_lock);
+ return size;
+}
+static DEVICE_ATTR_RO(dma_state);
+static ssize_t dma_cycle_store(struct device *dev, struct device_attribute *attr,
+                               const char *buf, size_t count)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ int ret, cleanup;
+ if (!sysfs_streq(buf, "test")) return -EINVAL;
+ if (!mutex_trylock(&owner_lock)) return -EBUSY;
+ if (d->active || d->quarantined || d->dma.tests || !d->dma.size) {
+  ret = -EBUSY;goto out;
+ }
+ d->dma.tests++;
+ ret = acquire_resources(d); /* MCU reset remains held throughout. */
+ if (!ret) ret = dma_permission_acquire(d);
+ cleanup = dma_permission_restore(d);
+ if (cleanup) ret = quarantine(d, cleanup);
+ else if (!d->quarantined && d->active) {
+  cleanup = release_resources(d);
+  if (cleanup) ret = cleanup;
+ }
+ d->dma.error = ret;d->last_error = ret;
+out:
+ mutex_unlock(&owner_lock);
+ return ret ?: count;
+}
+static DEVICE_ATTR_WO(dma_cycle);
+static struct attribute *native_attrs[] = { &dev_attr_dma_before.attr, &dev_attr_dma_programmed.attr, &dev_attr_dma_after.attr, &dev_attr_dma_state.attr, &dev_attr_dma_cycle.attr, &dev_attr_start.attr, &dev_attr_startup.attr, &dev_attr_prelude.attr, &dev_attr_stage.attr, &dev_attr_staging.attr, &dev_attr_state.attr, &dev_attr_cycle.attr, &dev_attr_remap.attr, &dev_attr_before.attr,
  &dev_attr_programmed.attr, &dev_attr_after.attr, NULL };
 ATTRIBUTE_GROUPS(native);
 
@@ -738,6 +796,20 @@ static int native_probe(struct platform_device *pdev)
 	if (mem->size != SZ_4M || !IS_ALIGNED(mem->base, SZ_16M) ||
 	    mem->base < 0x40000000 || mem->base > 0xc0000000ULL - mem->size)
 		return -EINVAL;
+ node = of_parse_phandle(d->dev->of_node, "memory-region", 1);
+ if (node) {
+  mem = of_reserved_mem_lookup(node);
+  if (!mem || !of_property_read_bool(node, "no-map") ||
+      !of_device_is_compatible(node, "shared-dma-pool") || mem->size != SZ_4M ||
+      !IS_ALIGNED(mem->base, SZ_64K) || mem->base < 0x40000000 ||
+      mem->base > 0xc0000000ULL - mem->size ||
+      (mem->base < d->memory.base + d->memory.size &&
+       mem->base + mem->size > d->memory.base)) {
+   of_node_put(node);return -EINVAL;
+  }
+  d->dma.base = mem->base;d->dma.size = mem->size;
+  of_node_put(node);
+ }
 	platform_set_drvdata(pdev, d);
 	ret = devm_pm_runtime_set_active_enabled(d->dev);
 	if (ret)
