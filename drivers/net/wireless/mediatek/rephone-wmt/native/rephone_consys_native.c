@@ -235,7 +235,7 @@ int rephone_consys_put(void)
 
 	mutex_lock(&owner_lock);
 	ret = !owner ? -ENODEV : owner->quarantined ? -EUCLEAN :
-		owner->rom_map ? -EBUSY : owner->active ? release_resources(owner) : 0;
+		owner->rom_map || owner->wlan_dma_active || owner->dma.dirty ? -EBUSY : owner->active ? release_resources(owner) : 0;
 	if (owner)
 		owner->last_error = ret;
 	mutex_unlock(&owner_lock);
@@ -455,6 +455,7 @@ int rephone_consys_session_stop(void)
  if (!owner) { ret = -ENODEV; goto out; }
  if (owner->quarantined) { ret = -EUCLEAN; goto out; }
  if (!owner->rom_map || !owner->rom_check) { ret = -ENOTCONN; goto out; }
+ if (owner->wlan_dma_active || owner->dma.dirty) { ret = -EBUSY;goto out; }
  ret = finish_roms(owner, owner->rom_map, owner->rom_check, true);
  if (!owner->quarantined) {
   kfree(owner->rom_check);
@@ -531,6 +532,88 @@ int rephone_consys_mmio_put(struct device *consumer)
  return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_mmio_put);
+/* All client helpers are serialized by owner_lock; the MMIO borrower pins
+ * the provider and its device link. No pointer into firmware memory escapes.
+ */
+static int dma_client_ready(struct device *consumer, bool running)
+{
+ if (!owner || !consumer || owner->mmio_consumer != consumer) return -ENODEV;
+ if (owner->quarantined) return -EUCLEAN;
+ if (!owner->shared_mmio || !owner->dma.size) return -EOPNOTSUPP;
+ if (running && (!owner->active || !owner->rom_map)) return -ENOTCONN;
+ return 0;
+}
+int rephone_consys_wlan_dma_info(struct device *consumer, phys_addr_t *base, u64 *size)
+{
+ int ret;
+ if (!base || !size) return -EINVAL;
+ mutex_lock(&owner_lock);ret = dma_client_ready(consumer, false);
+ if (!ret) { *base = owner->dma.base;*size = owner->dma.size; }
+ mutex_unlock(&owner_lock);return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_info);
+int rephone_consys_wlan_dma_get(struct device *consumer)
+{
+ int ret, cleanup;
+ mutex_lock(&owner_lock);ret = dma_client_ready(consumer, true);
+ if (ret) goto out;
+ if (owner->wlan_dma_active || owner->dma.dirty) { ret = -EBUSY;goto out; }
+ ret = dma_permission_acquire(owner);
+ if (ret) {
+  cleanup = dma_permission_restore(owner);
+  if (cleanup) ret = quarantine(owner, cleanup);
+ } else { owner->wlan_dma_active = true;owner->dma.armed = false; }
+ owner->dma.error = ret;
+out:
+ mutex_unlock(&owner_lock);return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_get);
+int rephone_consys_wlan_dma_arm(struct device *consumer)
+{
+ int ret;
+ mutex_lock(&owner_lock);ret = dma_client_ready(consumer, true);
+ if (!ret) {
+  if (!owner->wlan_dma_active || !owner->dma.dirty) ret = -ENOTCONN;
+  else owner->dma.armed = true;
+ }
+ mutex_unlock(&owner_lock);return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_arm);
+int rephone_consys_wlan_dma_quiesce(struct device *consumer)
+{
+ u32 value;
+ int ret;
+ mutex_lock(&owner_lock);ret = dma_client_ready(consumer, true);
+ if (ret) goto out;
+ if (!owner->wlan_dma_active || !owner->dma.dirty) { ret = -ENOTCONN;goto out; }
+ if (!owner->dma.armed) goto out;
+ /* MT6768 CONNAC host WPDMA_GLO_CFG: AP aperture0x4208, enable/busy0..3.
+  * Caller has just disabled DMA in this accessible bank; do not defer the
+  * read until after firmware shutdown/sleep-protection has closed the bus.
+  */
+ ret = readl_poll_timeout(owner->shared_mmio + 0x4208, value, !(value & 0xf), 10, 100000);
+ if (ret) ret = quarantine(owner, ret);
+ else owner->dma.armed = false;
+ owner->dma.error = ret;
+out:
+ mutex_unlock(&owner_lock);return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_quiesce);
+int rephone_consys_wlan_dma_put(struct device *consumer)
+{
+ int ret;
+ mutex_lock(&owner_lock);ret = dma_client_ready(consumer, true);
+ if (ret) goto out;
+ if (!owner->wlan_dma_active || !owner->dma.dirty) { ret = -ENOTCONN;goto out; }
+ if (owner->dma.armed) { ret = quarantine(owner, -EBUSY);goto out; }
+ owner->wlan_dma_active = false;
+ ret = dma_permission_restore(owner);
+ if (ret) { owner->wlan_dma_active = true;ret = quarantine(owner, ret); }
+ owner->dma.error = ret;
+out:
+ mutex_unlock(&owner_lock);return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_put);
 int rephone_consys_memory_read(u32 offset, void *data, size_t size)
 {
  int ret = 0;
@@ -680,10 +763,10 @@ static ssize_t dma_state_show(struct device *dev, struct device_attribute *attr,
  struct consys_native *d = dev_get_drvdata(dev);
  ssize_t size;
  mutex_lock(&owner_lock);
- size = sysfs_emit(buf, "base=%llx size=%llx tests=%u dirty=%u active=%u error=%d before=%u programmed=%u after=%u\n",
+ size = sysfs_emit(buf, "base=%llx size=%llx tests=%u dirty=%u active=%u error=%d before=%u programmed=%u after=%u armed=%u\n",
                    d->dma.base, d->dma.size, d->dma.tests, d->dma.dirty,
                    d->wlan_dma_active, d->dma.error, d->dma.before_valid,
-                   d->dma.programmed_valid, d->dma.after_valid);
+                   d->dma.programmed_valid, d->dma.after_valid, d->dma.armed);
  mutex_unlock(&owner_lock);
  return size;
 }

@@ -6,7 +6,7 @@
 struct consys_dma {
  u64 base, size;
  u32 before[32][4], programmed[32][4], after[32][4];
- bool before_valid, programmed_valid, after_valid, dirty;
+ bool before_valid, programmed_valid, after_valid, dirty, armed;
  unsigned int tests;
  int error;
 };

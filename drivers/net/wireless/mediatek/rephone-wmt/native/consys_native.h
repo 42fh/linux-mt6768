@@ -26,4 +26,13 @@ struct device;
  */
 int rephone_consys_mmio_get(struct device *consumer, void __iomem **base, size_t *size);
 int rephone_consys_mmio_put(struct device *consumer);
+/* Host DMA is a separate permission lease. Arm precedes engine enable;
+ * quiesce follows engine disable while its registers are still accessible.
+ * Put never reads a powered-down WLAN bank and refuses an armed engine.
+ */
+int rephone_consys_wlan_dma_info(struct device *consumer, phys_addr_t *base, u64 *size);
+int rephone_consys_wlan_dma_get(struct device *consumer);
+int rephone_consys_wlan_dma_arm(struct device *consumer);
+int rephone_consys_wlan_dma_quiesce(struct device *consumer);
+int rephone_consys_wlan_dma_put(struct device *consumer);
 #endif
