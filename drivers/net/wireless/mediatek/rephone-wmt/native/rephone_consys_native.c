@@ -800,6 +800,17 @@ static struct attribute *native_attrs[] = { &dev_attr_dma_before.attr, &dev_attr
  &dev_attr_programmed.attr, &dev_attr_after.attr, NULL };
 ATTRIBUTE_GROUPS(native);
 
+/* Children borrow the parent's register aperture; never create overlapping
+ * independent MMIO owners. Publish the provider before any child can probe.
+ */
+static int populate_wlan(struct consys_native *d)
+{
+ int ret;
+ if (d->quarantined) return 0;
+ ret = of_platform_populate(d->dev->of_node, NULL, NULL, d->dev);
+ if (ret) of_platform_depopulate(d->dev);
+ return ret;
+}
 static int native_probe(struct platform_device *pdev)
 {
 	struct consys_native *d;
@@ -908,10 +919,17 @@ static int native_probe(struct platform_device *pdev)
 	mutex_lock(&owner_lock);
 	owner = d;
 	mutex_unlock(&owner_lock);
+ ret = populate_wlan(d);
+ if (ret) {
+  mutex_lock(&owner_lock);owner = NULL;mutex_unlock(&owner_lock);
+  return ret;
+ }
+
 	return 0;
 }
 static void native_remove(struct platform_device *pdev)
 {
+ of_platform_depopulate(&pdev->dev);
 	mutex_lock(&owner_lock);
 	owner = NULL;
 	mutex_unlock(&owner_lock);

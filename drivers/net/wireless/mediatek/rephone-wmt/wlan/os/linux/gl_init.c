@@ -6909,7 +6909,7 @@ static int initWlan(void)
 
 	gPrDev = NULL;
 
-#if CFG_MTK_ANDROID_WMT && (CFG_SUPPORT_CONNINFRA == 0)
+#if CFG_MTK_ANDROID_WMT && (CFG_SUPPORT_CONNINFRA == 0) && !defined(REPHONE_NATIVE_CONSYS)
 	mtk_wcn_wmt_mpu_lock_aquire();
 #endif
 
@@ -6926,7 +6926,7 @@ static int initWlan(void)
 	/* Set WIFI EMI protection to consys permitted on system boot up */
 	kalSetEmiMpuProtection(gConEmiPhyBaseFinal, true);
 #endif
-#if CFG_MTK_ANDROID_WMT && (CFG_SUPPORT_CONNINFRA == 0)
+#if CFG_MTK_ANDROID_WMT && (CFG_SUPPORT_CONNINFRA == 0) && !defined(REPHONE_NATIVE_CONSYS)
 	mtk_wcn_wmt_mpu_lock_release();
 #endif
 

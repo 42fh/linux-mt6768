@@ -69,6 +69,31 @@ properties:
       - const: active
       - const: sleep
 
+  wifi:
+    type: object
+    description: WLAN client sharing the controller register aperture
+    properties:
+      compatible:
+        items:
+          - const: mediatek,mt6768-wifi
+          - const: mediatek,wifi
+      interrupts:
+        maxItems: 1
+      mediatek,consys:
+        $ref: /schemas/types.yaml#/definitions/phandle
+        description: Resource owner providing shared registers and DMA permissions
+      memory-region:
+        maxItems: 1
+      memory-region-names:
+        const: wlan-dma
+    required:
+      - compatible
+      - interrupts
+      - mediatek,consys
+      - memory-region
+      - memory-region-names
+    additionalProperties: false
+
 required:
   - compatible
   - reg
@@ -88,6 +113,16 @@ required:
   - pinctrl-1
 
 allOf:
+  - if:
+      required:
+        - wifi
+    then:
+      properties:
+        reg-names:
+          items:
+            - const: conn
+        memory-region:
+          minItems: 2
   - if:
       properties:
         memory-region:
