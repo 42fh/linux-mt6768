@@ -19,4 +19,11 @@ int rephone_consys_session_state(void);
 int rephone_consys_identity(u32 *ip, u32 *hw, u32 *fw);
 int rephone_consys_memory_read(u32 offset, void *data, size_t size);
 int rephone_consys_memory_write(u32 offset, const void *data, size_t size);
+struct device;
+/* Single WLAN borrower of the parent's AP1MiB register aperture. The borrower
+ * pins the parent module and device link until put; access is legal only while
+ * its WMT firmware/function lease is active. This does not grant DMA access.
+ */
+int rephone_consys_mmio_get(struct device *consumer, void __iomem **base, size_t *size);
+int rephone_consys_mmio_put(struct device *consumer);
 #endif

@@ -21,17 +21,23 @@ properties:
   compatible:
     const: mediatek,mt6768-consys
   reg:
-    items:
-      - description: CONSYS MCU registers
-      - description: CONSYS TOP_MISC_OFF registers
-      - description: CONSYS TOP_MISC_ON registers
-      - description: CONSYS AFE registers
+    oneOf:
+      - items:
+          - description: Shared CONSYS AP register aperture, including WLAN
+      - items:
+          - description: CONSYS MCU registers
+          - description: CONSYS TOP_MISC_OFF registers
+          - description: CONSYS TOP_MISC_ON registers
+          - description: CONSYS AFE registers
   reg-names:
-    items:
-      - const: mcu
-      - const: misc-off
-      - const: misc-on
-      - const: afe
+    oneOf:
+      - items:
+          - const: conn
+      - items:
+          - const: mcu
+          - const: misc-off
+          - const: misc-on
+          - const: afe
   mediatek,infracfg:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: Shared infracfg syscon containing CONSYS remap fields
@@ -72,5 +78,20 @@ required:
   - pinctrl-names
   - pinctrl-0
   - pinctrl-1
+
+allOf:
+  - if:
+      properties:
+        reg-names:
+          contains:
+            const: conn
+    then:
+      properties:
+        reg:
+          maxItems: 1
+    else:
+      properties:
+        reg:
+          minItems: 4
 
 additionalProperties: false

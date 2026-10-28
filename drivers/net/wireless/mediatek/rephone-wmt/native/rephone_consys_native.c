@@ -33,6 +33,10 @@ static struct reset_control *held_reset;
 struct consys_native {
 	struct device *dev;
 	void __iomem *mcu, *misc, *misc_on, *afe;
+ void __iomem *shared_mmio;
+ struct device *mmio_consumer;
+ struct device_link *mmio_link;
+ bool wlan_dma_active;
 	struct clk *clock;
 	struct regulator_bulk_data rails[3];
 	struct pinctrl *pinctrl;
@@ -467,6 +471,46 @@ int rephone_consys_identity(u32 *ip, u32 *hw, u32 *fw)
  return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_identity);
+int rephone_consys_mmio_get(struct device *consumer, void __iomem **base, size_t *size)
+{
+ struct device_node *node;
+ int ret = 0;
+ if (!consumer || !base || !size) return -EINVAL;
+ node = of_parse_phandle(consumer->of_node, "mediatek,consys", 0);
+ if (!node) return -EINVAL;
+ mutex_lock(&owner_lock);
+ if (!owner || owner->dev->of_node != node) ret = -EPROBE_DEFER;
+ else if (owner->quarantined) ret = -EUCLEAN;
+ else if (!owner->shared_mmio) ret = -EOPNOTSUPP;
+ else if (owner->mmio_consumer) ret = -EBUSY;
+ else if (!try_module_get(THIS_MODULE)) ret = -ENODEV;
+ else {
+  owner->mmio_link = device_link_add(consumer, owner->dev, DL_FLAG_STATELESS);
+  if (!owner->mmio_link) { module_put(THIS_MODULE);ret = -ENOMEM; }
+  else {
+   owner->mmio_consumer = consumer;
+   *base = owner->shared_mmio;*size = SZ_1M;
+  }
+ }
+ mutex_unlock(&owner_lock);
+ of_node_put(node);
+ return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_mmio_get);
+int rephone_consys_mmio_put(struct device *consumer)
+{
+ int ret = 0;
+ mutex_lock(&owner_lock);
+ if (!owner || !consumer || owner->mmio_consumer != consumer) ret = -EINVAL;
+ else if (owner->wlan_dma_active || owner->quarantined) ret = -EBUSY;
+ else {
+  device_link_del(owner->mmio_link);owner->mmio_link = NULL;
+  owner->mmio_consumer = NULL;module_put(THIS_MODULE);
+ }
+ mutex_unlock(&owner_lock);
+ return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_mmio_put);
 int rephone_consys_memory_read(u32 offset, void *data, size_t size)
 {
  int ret = 0;
@@ -628,6 +672,16 @@ static int native_probe(struct platform_device *pdev)
 	d->dev = &pdev->dev;
 	if (d->dev->of_node != held_node || !held_reset)
 		return -ENODEV;
+ if (platform_get_resource_byname(pdev, IORESOURCE_MEM, "conn")) {
+  struct resource *res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "conn");
+  if (res->start != 0x18000000 || resource_size(res) != SZ_1M) return -EINVAL;
+  d->shared_mmio = devm_ioremap_resource(d->dev, res);
+  if (IS_ERR(d->shared_mmio)) return PTR_ERR(d->shared_mmio);
+  d->mcu = d->shared_mmio + 0x2000;
+  d->misc = d->shared_mmio + 0xb1000;
+  d->misc_on = d->shared_mmio + 0xc1000;
+  d->afe = d->shared_mmio + 0xb3000;
+ } else {
 	d->mcu = devm_platform_ioremap_resource_byname(pdev, "mcu");
 	if (IS_ERR(d->mcu))
 		return PTR_ERR(d->mcu);
@@ -640,6 +694,7 @@ static int native_probe(struct platform_device *pdev)
 	d->afe = devm_platform_ioremap_resource_byname(pdev, "afe");
 	if (IS_ERR(d->afe))
 		return PTR_ERR(d->afe);
+ }
 	d->infra = syscon_regmap_lookup_by_phandle(d->dev->of_node, "mediatek,infracfg");
 	if (IS_ERR(d->infra))
 		return PTR_ERR(d->infra);
