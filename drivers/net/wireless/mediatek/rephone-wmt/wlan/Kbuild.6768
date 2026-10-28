@@ -1,3 +1,6 @@
+ifeq ($(REPHONE_NATIVE_CONSYS),y)
+ccflags-y += -DREPHONE_NATIVE_CONSYS -I$(src)/../native
+endif
 # Sources path
 KO_CODE_PATH := $(abspath $(src))
 

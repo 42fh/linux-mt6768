@@ -88,6 +88,10 @@
 #include <linux/of_reserved_mem.h>
 
 #include "mt66xx_reg.h"
+#ifdef REPHONE_NATIVE_CONSYS
+#include "consys_native.h"
+static int native_csr_error;
+#endif
 
 #include <linux/of_irq.h>
 #include <linux/of_address.h>
@@ -474,6 +478,18 @@ exit:
 
 static bool axiCsrIoremap(struct platform_device *pdev)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ struct mt66xx_hif_driver_data *data = get_platform_driver_data();
+ void __iomem *base;
+ size_t size;
+ if (CSRBaseAddress) { native_csr_error = -EBUSY;return false; }
+ native_csr_error = rephone_consys_mmio_get(&pdev->dev, &base, &size);
+ if (native_csr_error) return false;
+ CSRBaseAddress = base;g_u8CsrOffset = 0x18000000;g_u4CsrSize = size;
+ data->chip_info->CSRBaseAddress = CSRBaseAddress;
+ return true;
+#else
+
 	struct mt66xx_hif_driver_data *prDriverData;
 	struct mt66xx_chip_info *prChipInfo;
 #ifdef CONFIG_OF
@@ -531,10 +547,18 @@ static bool axiCsrIoremap(struct platform_device *pdev)
 	       CSRBaseAddress, g_u4CsrSize, g_u8CsrOffset);
 
 	return true;
+#endif
 }
 
 static void axiCsrIounmap(struct platform_device *pdev)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ int ret = rephone_consys_mmio_put(&pdev->dev);
+ if (ret) { dev_err(&pdev->dev, "Native MMIO release refused: %d\n", ret);return; }
+ CSRBaseAddress = NULL;g_u8CsrOffset = 0;g_u4CsrSize = 0;
+ get_platform_driver_data()->chip_info->CSRBaseAddress = NULL;
+#else
+
 	if (!CSRBaseAddress)
 		return;
 
@@ -545,6 +569,7 @@ static void axiCsrIounmap(struct platform_device *pdev)
 	CSRBaseAddress = NULL;
 	g_u8CsrOffset = 0;
 	g_u4CsrSize = 0;
+#endif
 }
 
 #if AXI_CFG_PREALLOC_MEMORY_BUFFER
@@ -578,11 +603,12 @@ static bool axiGetRsvMemSizeRsvedByKernel(struct platform_device *pdev)
 
 static bool axiAllocRsvMem(uint32_t u4Size, struct HIF_MEM *prMem)
 {
-	/* 8 bytes alignment */
+	/* 8 bytes alignment, bounded without wrapping either sum. */
+ if (u4Size > U32_MAX - 7) return false;
 	if (u4Size & 7)
 		u4Size += 8 - (u4Size & 7);
 
-	if ((grMem.u4Offset + u4Size) >= gWifiRsvMemSize)
+	if (grMem.u4Offset > gWifiRsvMemSize || u4Size > gWifiRsvMemSize - grMem.u4Offset)
 		return false;
 
 	prMem->pa = grMem.pucRsvMemBase + grMem.u4Offset;
@@ -642,7 +668,7 @@ static int axiAllocHifMem(struct platform_device *pdev,
 			continue;
 		if (!axiAllocRsvMem(TX_RING_SIZE * TXD_SIZE,
 				    &grMem.rTxDesc[u4Idx]))
-			DBGLOG(INIT, ERROR, "TxDesc[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 
 	for (u4Idx = 0; u4Idx < NUM_OF_RX_RING; u4Idx++) {
@@ -651,49 +677,44 @@ static int axiAllocHifMem(struct platform_device *pdev,
 		else
 			u4Size = RX_RING1_SIZE;
 		if (!axiAllocRsvMem(u4Size * RXD_SIZE, &grMem.rRxDesc[u4Idx]))
-			DBGLOG(INIT, ERROR, "RxDesc[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 
 	for (u4Idx = 0; u4Idx < TX_RING_SIZE; u4Idx++) {
 		if (!axiAllocRsvMem(AXI_TX_CMD_BUFF_SIZE,
 				    &grMem.rTxCmdBuf[u4Idx]))
-			DBGLOG(INIT, ERROR, "TxCmdBuf[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 
 	for (u4Idx = 0; u4Idx < RX_RING0_SIZE; u4Idx++) {
 		if (!axiAllocRsvMem(CFG_RX_MAX_PKT_SIZE,
 				    &grMem.rRxDataBuf[u4Idx]))
-			DBGLOG(INIT, ERROR,
-			       "RxDataBuf[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 
 	for (u4Idx = 0; u4Idx < RX_RING1_SIZE; u4Idx++) {
 		if (!axiAllocRsvMem(RX_BUFFER_AGGRESIZE,
 				    &grMem.rRxEventBuf[u4Idx]))
-			DBGLOG(INIT, ERROR,
-			       "RxEventBuf[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 
 #if (CFG_SUPPORT_CONNAC2X == 1)
 	for (u4Idx = 0; u4Idx < RX_RING0_SIZE; u4Idx++) {
 		if (!axiAllocRsvMem(RX_BUFFER_AGGRESIZE,
 				    &grMem.rRxData1Buf[u4Idx]))
-			DBGLOG(INIT, ERROR,
-			       "RxData1Buf[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 
 	for (u4Idx = 0; u4Idx < RX_RING1_SIZE; u4Idx++) {
 		if (!axiAllocRsvMem(RX_BUFFER_AGGRESIZE,
 				    &grMem.rTxFreeDoneEvent0Buf[u4Idx]))
-			DBGLOG(INIT, ERROR,
-			       "TxFreeDoneEvent0Buf[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 
 	for (u4Idx = 0; u4Idx < RX_RING1_SIZE; u4Idx++) {
 		if (!axiAllocRsvMem(RX_BUFFER_AGGRESIZE,
 				    &grMem.rTxFreeDoneEvent1Buf[u4Idx]))
-			DBGLOG(INIT, ERROR,
-			       "TxFreeDoneEvent1Buf[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 #endif
 
@@ -702,7 +723,7 @@ static int axiAllocHifMem(struct platform_device *pdev,
 		if (!axiAllocRsvMem(AXI_TX_MAX_SIZE_PER_FRAME +
 				    prChipInfo->txd_append_size,
 				    &grMem.rMsduBuf[u4Idx]))
-			DBGLOG(INIT, ERROR, "MsduBuf[%u] alloc fail\n", u4Idx);
+   return -ENOMEM;
 	}
 #endif
 
@@ -723,7 +744,9 @@ static void axiFreeHifMem(struct platform_device *pdev)
 			wifi_rsrv_mems[i].size,
 			wifi_rsrv_mems[i].vir_base,
 			(dma_addr_t) wifi_rsrv_mems[i].phy_base);
+  memset(&wifi_rsrv_mems[i], 0, sizeof(wifi_rsrv_mems[i]));
 	}
+ memset(&grMem, 0, sizeof(grMem));
 }
 
 static int _init_resv_mem(struct platform_device *pdev)
@@ -736,7 +759,6 @@ static int _init_resv_mem(struct platform_device *pdev)
 	node = pdev->dev.of_node;
 	if (!node) {
 		DBGLOG(INIT, ERROR, "WIFI-OF: get wifi device node fail\n");
-		of_node_put(node);
 		return false;
 	}
 
@@ -753,7 +775,6 @@ static int _init_resv_mem(struct platform_device *pdev)
 		}
 	}
 
-	of_node_put(node);
 
 	return ret;
 #else
@@ -893,17 +914,23 @@ static int mtk_axi_probe(IN struct platform_device *pdev)
 
 	axiSetupFwFlavor(pdev, prDriverData);
 
-	if (!axiCsrIoremap(pdev))
-		goto exit;
+	if (!axiCsrIoremap(pdev)) {
+#ifdef REPHONE_NATIVE_CONSYS
+  ret = native_csr_error;
+#else
+  ret = -ENODEV;
+#endif
+  goto exit;
+ }
 
 	ret = axiDmaSetup(pdev, prDriverData);
 	if (ret)
-		goto exit;
+		goto unmap;
 
 #if AXI_CFG_PREALLOC_MEMORY_BUFFER
 	ret = axiAllocHifMem(pdev, prDriverData);
 	if (ret)
-		goto exit;
+		goto free_hif;
 #endif
 
 #if CFG_MTK_ANDROID_WMT
@@ -916,7 +943,16 @@ static int mtk_axi_probe(IN struct platform_device *pdev)
 	hifAxiProbe();
 #endif
 
+ goto exit;
+#if AXI_CFG_PREALLOC_MEMORY_BUFFER
+free_hif:
+ axiFreeHifMem(pdev);
+ of_reserved_mem_device_release(&pdev->dev);
+#endif
+unmap:
+ axiCsrIounmap(pdev);
 exit:
+ if (ret) { platform_set_drvdata(pdev, NULL);g_prPlatDev = NULL;prChipInfo->pdev = NULL; }
 	DBGLOG(INIT, INFO, "mtk_axi_probe() done, ret: %d\n", ret);
 	return ret;
 }
