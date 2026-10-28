@@ -47,12 +47,45 @@
 *                              C O N S T A N T S
 ********************************************************************************
 */
+#ifdef REPHONE_NATIVE_CONSYS
+#include <linux/srcu.h>
+#include <linux/slab.h>
+DEFINE_STATIC_SRCU(wlan_callbacks_srcu);
+static MTK_WCN_WMT_WLAN_CB_INFO __rcu *wlan_callbacks;
+
+/* Callers may sleep. Unregistration waits for every callback before the WLAN
+ * module can disappear; the WMT WLAN lock serializes probe/remove and updates.
+ */
+#define WLAN_DISPATCH(name, member, args, call, missing) \
+static INT32 name##_dispatch args { \
+ int index = srcu_read_lock(&wlan_callbacks_srcu); \
+ MTK_WCN_WMT_WLAN_CB_INFO *cb = srcu_dereference(wlan_callbacks, &wlan_callbacks_srcu); \
+ INT32 ret = cb && cb->member ? cb->member call : missing; \
+ srcu_read_unlock(&wlan_callbacks_srcu, index); \
+ return ret; \
+}
+WLAN_DISPATCH(mtk_wcn_wlan_probe, wlan_probe_cb, (void), (), -ENODEV)
+WLAN_DISPATCH(mtk_wcn_wlan_remove, wlan_remove_cb, (void), (), -ENODEV)
+WLAN_DISPATCH(mtk_wcn_wlan_bus_tx_cnt, wlan_bus_cnt_get_cb, (void), (), 0)
+WLAN_DISPATCH(mtk_wcn_wlan_bus_tx_cnt_clr, wlan_bus_cnt_clr_cb, (void), (), 0)
+WLAN_DISPATCH(mtk_wcn_wlan_emi_mpu_set_protection, wlan_emi_mpu_set_protection_cb, (bool enable), (enable), 0)
+WLAN_DISPATCH(mtk_wcn_wlan_is_wifi_drv_own, wlan_is_wifi_drv_own_cb, (void), (), 0)
+wmt_wlan_probe_cb const mtk_wcn_wlan_probe = mtk_wcn_wlan_probe_dispatch;
+wmt_wlan_remove_cb const mtk_wcn_wlan_remove = mtk_wcn_wlan_remove_dispatch;
+wmt_wlan_bus_cnt_get_cb const mtk_wcn_wlan_bus_tx_cnt = mtk_wcn_wlan_bus_tx_cnt_dispatch;
+wmt_wlan_bus_cnt_clr_cb const mtk_wcn_wlan_bus_tx_cnt_clr = mtk_wcn_wlan_bus_tx_cnt_clr_dispatch;
+wmt_wlan_emi_mpu_set_protection_cb const mtk_wcn_wlan_emi_mpu_set_protection = mtk_wcn_wlan_emi_mpu_set_protection_dispatch;
+wmt_wlan_is_wifi_drv_own_cb const mtk_wcn_wlan_is_wifi_drv_own = mtk_wcn_wlan_is_wifi_drv_own_dispatch;
+#undef WLAN_DISPATCH
+#else
 wmt_wlan_probe_cb mtk_wcn_wlan_probe;
 wmt_wlan_remove_cb mtk_wcn_wlan_remove;
 wmt_wlan_bus_cnt_get_cb mtk_wcn_wlan_bus_tx_cnt;
 wmt_wlan_bus_cnt_clr_cb mtk_wcn_wlan_bus_tx_cnt_clr;
 wmt_wlan_emi_mpu_set_protection_cb mtk_wcn_wlan_emi_mpu_set_protection;
 wmt_wlan_is_wifi_drv_own_cb mtk_wcn_wlan_is_wifi_drv_own;
+
+#endif
 
 /*******************************************************************************
 *                             D A T A   T Y P E S
@@ -574,6 +607,27 @@ INT32 mtk_wcn_wmt_system_state_reset(void)
 
 INT32 mtk_wcn_wmt_wlan_reg(P_MTK_WCN_WMT_WLAN_CB_INFO pWmtWlanCbInfo)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ MTK_WCN_WMT_WLAN_CB_INFO *cb;
+ int ret;
+ if (!pWmtWlanCbInfo || !pWmtWlanCbInfo->wlan_probe_cb || !pWmtWlanCbInfo->wlan_remove_cb)
+  return -EINVAL;
+ cb = kmemdup(pWmtWlanCbInfo, sizeof(*cb), GFP_KERNEL);
+ if (!cb) return -ENOMEM;
+ ret = wmt_lib_wlan_lock_aquire();
+ if (ret) { kfree(cb);return ret; }
+ if (rcu_access_pointer(wlan_callbacks)) { ret = -EBUSY;goto free; }
+ /* Late registration after a function-on request is deliberately rejected:
+  * first bind the driver idle, then request firmware/function power-on.
+  */
+ if (gWifiProbed) { ret = -EBUSY;goto free; }
+ rcu_assign_pointer(wlan_callbacks, cb);
+ wmt_lib_wlan_lock_release();
+ return 0;
+free:
+ wmt_lib_wlan_lock_release();kfree(cb);return ret;
+#else
+
 	INT32 iRet = -1;
 
 	if (!pWmtWlanCbInfo) {
@@ -601,11 +655,25 @@ INT32 mtk_wcn_wmt_wlan_reg(P_MTK_WCN_WMT_WLAN_CB_INFO pWmtWlanCbInfo)
 		}
 	}
 	return 0;
+#endif
 }
+
 EXPORT_SYMBOL(mtk_wcn_wmt_wlan_reg);
 
 INT32 mtk_wcn_wmt_wlan_unreg(void)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ MTK_WCN_WMT_WLAN_CB_INFO *cb;
+ /* Module exit cannot abandon callbacks because a signal interrupted wait. */
+ wmt_lib_wlan_lock_uninterruptible();
+ cb = rcu_dereference_protected(wlan_callbacks, 1);
+ RCU_INIT_POINTER(wlan_callbacks, NULL);
+ wmt_lib_wlan_lock_release();
+ synchronize_srcu(&wlan_callbacks_srcu);
+ kfree(cb);
+ return 0;
+#else
+
 	WMT_INFO_FUNC("wmt wlan cb unregister\n");
 	mtk_wcn_wlan_probe = NULL;
 	mtk_wcn_wlan_remove = NULL;
@@ -615,7 +683,9 @@ INT32 mtk_wcn_wmt_wlan_unreg(void)
 	mtk_wcn_wlan_is_wifi_drv_own = NULL;
 
 	return 0;
+#endif
 }
+
 EXPORT_SYMBOL(mtk_wcn_wmt_wlan_unreg);
 
 MTK_WCN_BOOL mtk_wcn_set_connsys_power_off_flag(MTK_WCN_BOOL value)

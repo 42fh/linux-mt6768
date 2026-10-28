@@ -170,6 +170,13 @@ INT32 wmt_lib_wlan_lock_aquire(VOID)
 	return osal_lock_sleepable_lock(&gDevWmt.wlan_lock);
 }
 
+#ifdef REPHONE_NATIVE_CONSYS
+VOID wmt_lib_wlan_lock_uninterruptible(VOID)
+{
+ mutex_lock(&gDevWmt.wlan_lock.lock);
+}
+#endif
+
 VOID wmt_lib_wlan_lock_release(VOID)
 {
 	osal_unlock_sleepable_lock(&gDevWmt.wlan_lock);

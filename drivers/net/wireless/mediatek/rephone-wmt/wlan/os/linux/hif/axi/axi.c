@@ -90,7 +90,12 @@
 #include "mt66xx_reg.h"
 #ifdef REPHONE_NATIVE_CONSYS
 #include "consys_native.h"
+#include <linux/srcu.h>
+DEFINE_STATIC_SRCU(native_glue_srcu);
 static int native_csr_error;
+static bool native_dma_lease, native_module_pin;
+static int native_dma_fault;
+static struct GLUE_INFO *native_probe_glue;
 #endif
 
 #include <linux/of_irq.h>
@@ -270,6 +275,15 @@ static int hifAxiProbe(void)
 
 	ASSERT(g_prPlatDev);
 
+#ifdef REPHONE_NATIVE_CONSYS
+ if (native_dma_lease || native_module_pin || g_fgDriverProbed) return -EBUSY;
+ if (!try_module_get(THIS_MODULE)) return -ENODEV;
+ native_module_pin = true;native_dma_fault = 0;
+ ret = rephone_consys_wlan_dma_get(&g_prPlatDev->dev);
+ if (ret) { native_module_pin = false;module_put(THIS_MODULE);return ret; }
+ native_dma_lease = true;
+#endif
+
 	prDriverData = get_platform_driver_data();
 	prChipInfo = prDriverData->chip_info;
 
@@ -301,9 +315,27 @@ static int hifAxiProbe(void)
 #endif
 		goto out;
 	}
+#ifdef REPHONE_NATIVE_CONSYS
+ if (native_dma_fault) {
+  pfWlanRemove();ret = native_dma_fault;goto out;
+ }
+ WRITE_ONCE(g_prGlueInfo, native_probe_glue);
+#endif
 	g_fgDriverProbed = TRUE;
 
 out:
+#ifdef REPHONE_NATIVE_CONSYS
+ if (ret) {
+  int cleanup;
+  WRITE_ONCE(g_prGlueInfo, NULL);
+ native_probe_glue = NULL;
+  synchronize_srcu(&native_glue_srcu);
+  cleanup = rephone_consys_wlan_dma_put(&g_prPlatDev->dev);
+  if (cleanup) return cleanup; /* Keep module/pool pinned for recovery. */
+  native_dma_lease = native_module_pin = false;
+  module_put(THIS_MODULE);
+ }
+#endif
 	DBGLOG(INIT, TRACE, "hifAxiProbe() done(%d)\n", ret);
 
 	return ret;
@@ -317,11 +349,25 @@ int hifAxiRemove(void)
 	prDriverData = get_platform_driver_data();
 	prChipInfo = prDriverData->chip_info;
 
+#ifdef REPHONE_NATIVE_CONSYS
+ WRITE_ONCE(g_prGlueInfo, NULL);
+ native_probe_glue = NULL;
+ synchronize_srcu(&native_glue_srcu);
+#endif
 	if (g_fgDriverProbed) {
 		pfWlanRemove();
+  g_fgDriverProbed = FALSE;
 		DBGLOG(INIT, TRACE, "pfWlanRemove done\n");
 	}
 
+#ifdef REPHONE_NATIVE_CONSYS
+ if (native_dma_lease) {
+  int ret = rephone_consys_wlan_dma_put(&g_prPlatDev->dev);
+  if (ret) return ret; /* Retain backing memory and module on unsafe stop. */
+  native_dma_lease = false;
+ }
+ if (native_module_pin) { native_module_pin = false;module_put(THIS_MODULE); }
+#endif
 #if (CFG_SUPPORT_CONNINFRA == 1)
 	if (prChipInfo->coexpccifoff) {
 		prChipInfo->coexpccifoff();
@@ -348,22 +394,58 @@ int hifAxiRemove(void)
 	return 0;
 }
 
+#ifdef REPHONE_NATIVE_CONSYS
+int rephone_axi_dma_enable(struct GLUE_INFO *glue)
+{
+ int ret;
+ if (native_dma_fault) return native_dma_fault;
+ ret = rephone_consys_wlan_dma_arm(glue->rHifInfo.prDmaDev);
+ if (ret) native_dma_fault = ret;
+ return ret;
+}
+int rephone_axi_dma_idle(struct GLUE_INFO *glue)
+{
+ int ret = rephone_consys_wlan_dma_quiesce(glue->rHifInfo.prDmaDev);
+ if (ret) native_dma_fault = ret;
+ return ret;
+}
+#endif
+
 #if CFG_MTK_ANDROID_WMT
 #if (CFG_SUPPORT_CONNINFRA == 0)
 static int hifAxiGetBusCnt(void)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ int index = srcu_read_lock(&native_glue_srcu);
+ struct GLUE_INFO *glue = READ_ONCE(g_prGlueInfo);
+ int ret = glue ? glue->rHifInfo.u4HifCnt : 0;
+ srcu_read_unlock(&native_glue_srcu, index);
+ return ret;
+#else
+
 	if (!g_prGlueInfo)
 		return 0;
 
 	return g_prGlueInfo->rHifInfo.u4HifCnt;
+#endif
 }
 
 static int hifAxiClrBusCnt(void)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ int index = srcu_read_lock(&native_glue_srcu);
+ struct GLUE_INFO *glue = READ_ONCE(g_prGlueInfo);
+ int ret = 0;
+ if (glue) glue->rHifInfo.u4HifCnt = 0;
+ srcu_read_unlock(&native_glue_srcu, index);
+ return ret;
+#else
+
 	if (g_prGlueInfo)
 		g_prGlueInfo->rHifInfo.u4HifCnt = 0;
 
 	return 0;
+#endif
 }
 
 static int hifAxiSetMpuProtect(bool enable)
@@ -377,13 +459,22 @@ static int hifAxiSetMpuProtect(bool enable)
 
 static int hifAxiIsWifiDrvOwn(void)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ int index = srcu_read_lock(&native_glue_srcu);
+ struct GLUE_INFO *glue = READ_ONCE(g_prGlueInfo);
+ int ret = glue && glue->prAdapter && !glue->prAdapter->fgIsFwOwn;
+ srcu_read_unlock(&native_glue_srcu, index);
+ return ret;
+#else
+
 	if (!g_prGlueInfo || !g_prGlueInfo->prAdapter)
 		return 0;
 
 	return (g_prGlueInfo->prAdapter->fgIsFwOwn == FALSE) ? 1 : 0;
+#endif
 }
 
-static void register_wmt_cb(void)
+static int register_wmt_cb(void)
 {
 	struct _MTK_WCN_WMT_WLAN_CB_INFO rWmtCb;
 
@@ -395,7 +486,7 @@ static void register_wmt_cb(void)
 	rWmtCb.wlan_emi_mpu_set_protection_cb = hifAxiSetMpuProtect;
 	rWmtCb.wlan_is_wifi_drv_own_cb = hifAxiIsWifiDrvOwn;
 
-	mtk_wcn_wmt_wlan_reg(&rWmtCb);
+	return mtk_wcn_wmt_wlan_reg(&rWmtCb);
 }
 
 #else
@@ -651,13 +742,24 @@ static int axiAllocHifMem(struct platform_device *pdev,
 	}
 	if (!grMem.pucRsvMemBase)
 		return -1;
+#ifdef REPHONE_NATIVE_CONSYS
+ {
+  phys_addr_t base;u64 size;
+  int ret = rephone_consys_wlan_dma_info(&pdev->dev, &base, &size);
+  if (ret) return ret;
+  if (grMem.pucRsvMemBase != base || grMem.u4RsvMemSize != size)
+   return -ERANGE;
+ }
+#endif
 	DBGLOG(INIT, INFO, "pucRsvMemBase[%pa], pucRsvMemVirBase[%pa]\n",
 	       &grMem.pucRsvMemBase,
 	       &grMem.pucRsvMemVirBase);
 
+#ifndef REPHONE_NATIVE_CONSYS
 	if (axiGetRsvMemSizeRsvedByKernel(pdev) == true)
 		kalSetDrvEmiMpuProtection(grMem.pucRsvMemBase, 0,
 			grMem.u4RsvMemSize);
+#endif
 
 	for (u4Idx = 0; u4Idx < NUM_OF_TX_RING; u4Idx++) {
 		if (u4Idx == TX_RING_DATA1_IDX_1 &&
@@ -751,6 +853,23 @@ static void axiFreeHifMem(struct platform_device *pdev)
 
 static int _init_resv_mem(struct platform_device *pdev)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ struct device_node *np;
+ struct reserved_mem *reserved;
+ phys_addr_t base;
+ u64 size;
+ int ret = rephone_consys_wlan_dma_info(&pdev->dev, &base, &size);
+ if (ret) return ret;
+ np = of_parse_phandle(pdev->dev.of_node, "memory-region", 0);
+ if (!np) return -EINVAL;
+ reserved = of_reserved_mem_lookup(np);
+ of_node_put(np);
+ if (!reserved || reserved->base != base || reserved->size != size || size != SZ_4M)
+  return -EINVAL;
+ gWifiRsvMemSize = size;
+ return 0;
+#else
+
 #ifdef CONFIG_OF
 	int ret = 0;
 	struct device_node *node = NULL;
@@ -780,6 +899,7 @@ static int _init_resv_mem(struct platform_device *pdev)
 #else
 	DBGLOG(INIT, ERROR, "kernel option CONFIG_OF not enabled.\n");
 	return -1;
+#endif
 #endif
 }
 
@@ -935,7 +1055,8 @@ static int mtk_axi_probe(IN struct platform_device *pdev)
 
 #if CFG_MTK_ANDROID_WMT
 #if (CFG_SUPPORT_CONNINFRA == 0)
-	register_wmt_cb();
+	ret = register_wmt_cb();
+ if (ret) goto free_hif;
 #else
 	register_conninfra_cb();
 #endif
@@ -944,8 +1065,8 @@ static int mtk_axi_probe(IN struct platform_device *pdev)
 #endif
 
  goto exit;
-#if AXI_CFG_PREALLOC_MEMORY_BUFFER
 free_hif:
+#if AXI_CFG_PREALLOC_MEMORY_BUFFER
  axiFreeHifMem(pdev);
  of_reserved_mem_device_release(&pdev->dev);
 #endif
@@ -959,26 +1080,30 @@ exit:
 
 static void mtk_axi_remove(IN struct platform_device *pdev)
 {
-#if (CFG_SUPPORT_POWER_THROTTLING == 1)
-	conn_pwr_register_event_cb(CONN_PWR_DRV_WIFI, NULL);
-#endif
-
-	axiCsrIounmap(pdev);
-
-#if AXI_CFG_PREALLOC_MEMORY_BUFFER
-	axiFreeHifMem(pdev);
-#endif
-
 #if CFG_MTK_ANDROID_WMT
 #if (CFG_SUPPORT_CONNINFRA == 0)
-	mtk_wcn_wmt_wlan_unreg();
+ if (mtk_wcn_wmt_wlan_unreg()) return;
 #else
-	mtk_wcn_wlan_unreg();
-#endif /*end of CFG_SUPPORT_CONNINFRA == 0*/
-#else
-	hifAxiRemove();
+ mtk_wcn_wlan_unreg();
 #endif
-	platform_set_drvdata(pdev, NULL);
+#else
+ if (hifAxiRemove()) return;
+#endif
+#if (CFG_SUPPORT_POWER_THROTTLING == 1)
+ conn_pwr_register_event_cb(CONN_PWR_DRV_WIFI, NULL);
+#endif
+
+#ifdef REPHONE_NATIVE_CONSYS
+ if (WARN_ON(native_dma_lease || native_module_pin || g_fgDriverProbed)) return;
+#endif
+#if AXI_CFG_PREALLOC_MEMORY_BUFFER
+ axiFreeHifMem(pdev);
+ of_reserved_mem_device_release(&pdev->dev);
+#endif
+ axiCsrIounmap(pdev);
+ platform_set_drvdata(pdev, NULL);
+ g_prPlatDev = NULL;
+ get_platform_driver_data()->chip_info->pdev = NULL;
 }
 
 static int mtk_axi_suspend(IN struct platform_device *pdev,
@@ -1012,6 +1137,9 @@ uint32_t glRegisterBus(probe_card pfProbe, remove_card pfRemove)
 	pfWlanProbe = pfProbe;
 	pfWlanRemove = pfRemove;
 
+#ifdef REPHONE_NATIVE_CONSYS
+ mtk_axi_driver.driver.suppress_bind_attrs = true;
+#endif
 	mtk_axi_driver.probe = mtk_axi_probe;
 	mtk_axi_driver.remove = mtk_axi_remove;
 
@@ -1035,7 +1163,11 @@ uint32_t glRegisterBus(probe_card pfProbe, remove_card pfRemove)
 void glUnregisterBus(remove_card pfRemove)
 {
 	if (g_fgDriverProbed) {
+#ifdef REPHONE_NATIVE_CONSYS
+  if (hifAxiRemove()) return;
+#else
 		pfRemove();
+#endif
 		g_fgDriverProbed = FALSE;
 	}
 	platform_driver_unregister(&mtk_axi_driver);
@@ -1056,7 +1188,14 @@ void glSetHifInfo(struct GLUE_INFO *prGlueInfo, unsigned long ulCookie)
 	struct GL_HIF_INFO *prHif = NULL;
 	struct HIF_MEM_OPS *prMemOps;
 
+#ifdef REPHONE_NATIVE_CONSYS
+ /* Publish to asynchronous telemetry only after wlanProbe succeeds. Failure
+  * unwinding may destroy this object before the probe callback returns.
+  */
+ native_probe_glue = prGlueInfo;
+#else
 	g_prGlueInfo = prGlueInfo;
+#endif
 	prHif = &prGlueInfo->rHifInfo;
 	prMemOps = &prHif->rMemOps;
 

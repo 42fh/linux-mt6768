@@ -3304,6 +3304,18 @@ uint32_t halHifPowerOffWifi(IN struct ADAPTER *prAdapter)
 
 	rStatus = wlanCheckWifiFunc(prAdapter, FALSE);
 
+#ifdef REPHONE_NATIVE_CONSYS
+ /* The off command used the DMA command ring. Wait for firmware completion
+  * before disabling that ring; do this while CONSYS is still held by WMT,
+  * before the callback returns and its permission lease can be released.
+  */
+ if (rStatus == WLAN_STATUS_SUCCESS && prBusInfo->pdmaSetup) {
+  prBusInfo->pdmaSetup(prAdapter->prGlueInfo, FALSE, false);
+  if (rephone_axi_dma_idle(prAdapter->prGlueInfo))
+   rStatus = WLAN_STATUS_FAILURE;
+ }
+#endif
+
 	if (prBusInfo->setPdmaIntMask)
 		prBusInfo->setPdmaIntMask(prAdapter->prGlueInfo, FALSE);
 

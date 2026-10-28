@@ -507,3 +507,7 @@ extern INT32 wmt_lib_get_firmware_version(char *buffer, UINT32 buffer_len);
 */
 
 #endif				/* _WMT_LIB_H_ */
+
+#ifdef REPHONE_NATIVE_CONSYS
+VOID wmt_lib_wlan_lock_uninterruptible(VOID);
+#endif

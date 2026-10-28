@@ -349,12 +349,22 @@ extern INT32 mtk_wcn_wmt_wlan_unreg(VOID);
 *                            P U B L I C   D A T A
 ********************************************************************************
 */
+#ifdef REPHONE_NATIVE_CONSYS
+extern wmt_wlan_probe_cb const mtk_wcn_wlan_probe;
+extern wmt_wlan_remove_cb const mtk_wcn_wlan_remove;
+extern wmt_wlan_bus_cnt_get_cb const mtk_wcn_wlan_bus_tx_cnt;
+extern wmt_wlan_bus_cnt_clr_cb const mtk_wcn_wlan_bus_tx_cnt_clr;
+extern wmt_wlan_emi_mpu_set_protection_cb const mtk_wcn_wlan_emi_mpu_set_protection;
+extern wmt_wlan_is_wifi_drv_own_cb const mtk_wcn_wlan_is_wifi_drv_own;
+#else
 extern wmt_wlan_probe_cb mtk_wcn_wlan_probe;
 extern wmt_wlan_remove_cb mtk_wcn_wlan_remove;
 extern wmt_wlan_bus_cnt_get_cb mtk_wcn_wlan_bus_tx_cnt;
 extern wmt_wlan_bus_cnt_clr_cb mtk_wcn_wlan_bus_tx_cnt_clr;
 extern wmt_wlan_emi_mpu_set_protection_cb mtk_wcn_wlan_emi_mpu_set_protection;
 extern wmt_wlan_is_wifi_drv_own_cb mtk_wcn_wlan_is_wifi_drv_own;
+#endif
+
 /*******************************************************************************
 *                           P R I V A T E   D A T A
 ********************************************************************************

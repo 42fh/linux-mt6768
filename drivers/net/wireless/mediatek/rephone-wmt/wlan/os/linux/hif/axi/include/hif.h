@@ -438,3 +438,8 @@ void glGetChipInfo(void **prChipInfo);
  *******************************************************************************
  */
 #endif /* _HIF_H */
+
+#ifdef REPHONE_NATIVE_CONSYS
+int rephone_axi_dma_enable(struct GLUE_INFO *glue);
+int rephone_axi_dma_idle(struct GLUE_INFO *glue);
+#endif

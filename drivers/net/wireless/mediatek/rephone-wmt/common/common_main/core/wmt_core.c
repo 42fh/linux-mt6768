@@ -3554,6 +3554,11 @@ static INT32 opfunc_wlan_remove(P_WMT_OP pWmtOp)
 
 	iRet = (*(gpWmtFuncOps[drvType]->func_off)) (gMtkWmtCtx.p_ic_ops, wmt_conf_get_cfg());
 
+#ifdef REPHONE_NATIVE_CONSYS
+ /* A failed DMA shutdown must retain function-on and firmware ownership. */
+ if (iRet) { wmt_lib_wlan_lock_release();goto done; }
+#endif
+
 	if (WMT_HIF_UART == gMtkWmtCtx.wmtHifConf.hifType) {
 		UINT32 iRet = 0;
 
