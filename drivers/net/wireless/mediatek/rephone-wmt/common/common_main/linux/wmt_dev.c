@@ -1520,7 +1520,12 @@ VOID wmt_dev_send_cmd_to_daemon(UINT32 cmd)
 
 UINT8 wmt_dev_is_close(VOID)
 {
-	return gWmtClose;
+#ifdef REPHONE_NATIVE_CONSYS
+ /* Native HCI/WLAN clients own their lifetime; there is no Android launcher FD. */
+ return 0;
+#else
+ return gWmtClose;
+#endif
 }
 
 static INT32 WMT_init(VOID)
