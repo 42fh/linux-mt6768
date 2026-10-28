@@ -1,0 +1,3 @@
+obj-m += rephone_hci.o
+ccflags-y += -I$(srctree)/drivers/bluetooth
+ccflags-y += -DMTK_WCN_WMT_STP_EXP_SYMBOL_ABSTRACT -DWMT_IDC_SUPPORT=0

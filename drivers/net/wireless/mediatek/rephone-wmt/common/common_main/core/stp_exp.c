@@ -76,8 +76,10 @@ static MTK_WCN_STP_TX_HAS_PENDING_DATA stp_btif_tx_has_pending_data;
 static MTK_WCN_STP_RX_THREAD_GET stp_btif_rx_thread_get;
 static ENUM_STP_TX_IF_TYPE g_stp_if_type = STP_MAX_IF_TX;
 static MTK_WCN_STP_IF_RX stp_if_rx;
-static MTK_WCN_STP_EVENT_CB event_callback_tbl[MTKSTP_MAX_TASK_NUM] = { 0x0 };
-static MTK_WCN_STP_EVENT_CB tx_event_callback_tbl[MTKSTP_MAX_TASK_NUM] = { 0x0 };
+#include <linux/srcu.h>
+DEFINE_STATIC_SRCU(event_srcu);
+static MTK_WCN_STP_EVENT_CB __rcu event_callback_tbl[MTKSTP_MAX_TASK_NUM] = { 0x0 };
+static MTK_WCN_STP_EVENT_CB __rcu tx_event_callback_tbl[MTKSTP_MAX_TASK_NUM] = { 0x0 };
 
 /******************************************************************************
 *                   F U N C T I O N   D E C L A R A T I O N S
@@ -132,27 +134,25 @@ static P_OSAL_THREAD mtk_wcn_sys_rx_thread_get(VOID)
 
 static INT32 mtk_wcn_sys_event_set(UINT8 function_type)
 {
-	if ((function_type < MTKSTP_MAX_TASK_NUM) && (event_callback_tbl[function_type] != 0x0))
-		(*event_callback_tbl[function_type])();
-	else {
-		/* FIXME: error handling */
-		osal_dbg_print("[%s] STP set event fail. It seems the function is not active.\n",
-			       __func__);
-	}
-
-	return 0;
+ MTK_WCN_STP_EVENT_CB cb;
+ int idx;
+ if (function_type >= MTKSTP_MAX_TASK_NUM) return -EINVAL;
+ idx = srcu_read_lock(&event_srcu);
+ cb = srcu_dereference(event_callback_tbl[function_type], &event_srcu);
+ if (cb) cb();
+ srcu_read_unlock(&event_srcu, idx);
+ return 0;
 }
-
 static INT32 mtk_wcn_sys_event_tx_resume(UINT8 winspace)
 {
-	int type = 0;
-
-	for (type = 0; type < MTKSTP_MAX_TASK_NUM; type++) {
-		if (tx_event_callback_tbl[type])
-			tx_event_callback_tbl[type]();
-	}
-
-	return 0;
+ MTK_WCN_STP_EVENT_CB cb;
+ int type, idx = srcu_read_lock(&event_srcu);
+ for (type = 0; type < MTKSTP_MAX_TASK_NUM; type++) {
+  cb = srcu_dereference(tx_event_callback_tbl[type], &event_srcu);
+  if (cb) cb();
+ }
+ srcu_read_unlock(&event_srcu, idx);
+ return 0;
 }
 
 static INT32 mtk_wcn_sys_check_function_status(UINT8 type, UINT8 op)
@@ -163,7 +163,7 @@ static INT32 mtk_wcn_sys_check_function_status(UINT8 type, UINT8 op)
 		return STATUS_FUNCTION_INVALID;
 
 	if (op == OP_FUNCTION_ACTIVE) {
-		if (event_callback_tbl[type] != 0x0)
+		if (rcu_access_pointer(event_callback_tbl[type]) != NULL)
 			return STATUS_FUNCTION_ACTIVE;
 		return STATUS_FUNCTION_INACTIVE;
 	}
@@ -226,7 +226,8 @@ INT32 mtk_wcn_stp_register_event_cb(INT32 type, MTK_WCN_STP_EVENT_CB func)
 #endif
 {
 	if ((type < MTKSTP_MAX_TASK_NUM) && (type >= BT_TASK_INDX)) {
-		event_callback_tbl[type] = func;
+		rcu_assign_pointer(event_callback_tbl[type], func);
+		synchronize_srcu(&event_srcu);
 
 		/*clear rx queue */
 		mtk_wcn_stp_flush_rx_queue(type);
@@ -244,12 +245,10 @@ INT32 _mtk_wcn_stp_register_tx_event_cb(INT32 type, MTK_WCN_STP_EVENT_CB func)
 INT32 mtk_wcn_stp_register_tx_event_cb(INT32 type, MTK_WCN_STP_EVENT_CB func)
 #endif
 {
-	if ((type < MTKSTP_MAX_TASK_NUM) && (type >= BT_TASK_INDX))
-		tx_event_callback_tbl[type] = func;
-	else
-		osal_bug_on(0);
-
-	return 0;
+ if (type < BT_TASK_INDX || type >= MTKSTP_MAX_TASK_NUM) return -EINVAL;
+ rcu_assign_pointer(tx_event_callback_tbl[type], func);
+ synchronize_srcu(&event_srcu);
+ return 0;
 }
 #if !STP_EXP_HID_API_EXPORT
 EXPORT_SYMBOL(mtk_wcn_stp_register_tx_event_cb);

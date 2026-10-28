@@ -4,3 +4,7 @@ obj-m += common/ btif-native/ native/
 ifneq ($(REPHONE_TRANSPORT_ONLY),y)
 obj-m += wlan/ wifi-adaptor/
 endif
+
+ifeq ($(REPHONE_HCI),y)
+obj-m += hci-native/
+endif
