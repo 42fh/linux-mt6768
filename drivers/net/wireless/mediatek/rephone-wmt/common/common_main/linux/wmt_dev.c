@@ -1529,6 +1529,7 @@ static INT32 WMT_init(VOID)
 	INT32 cdevErr = -1;
 	INT32 ret = -1;
 	ENUM_WMT_CHIP_TYPE chip_type;
+	bool stp_ready = false, region_ready = false, lib_ready = false;
 
 	WMT_DBG_FUNC("WMT Version= %s DATE=%s\n", MTK_WMT_VERSION, MTK_WMT_DATE);
 	if (gWmtInitStatus != WMT_INIT_NOT_START)
@@ -1546,20 +1547,23 @@ static INT32 WMT_init(VOID)
 #else
 	/* Internal BTIF/AXI port does not register an SDIO driver. */
 #endif
-	stp_drv_init();
+	ret = stp_drv_init();
+	if (ret) goto error;
+	stp_ready = true;
 
 	ret = register_chrdev_region(devID, WMT_DEV_NUM, WMT_DRIVER_NAME);
 	if (ret) {
 		WMT_ERR_FUNC("fail to register chrdev\n");
-		gWmtInitStatus = WMT_INIT_NOT_START;
-		return ret;
+		goto error;
 	}
 
+	region_ready = true;
 	cdev_init(&gWmtCdev, &gWmtFops);
 	gWmtCdev.owner = THIS_MODULE;
 
 	cdevErr = cdev_add(&gWmtCdev, devID, WMT_DEV_NUM);
 	if (cdevErr) {
+		ret = cdevErr;
 		WMT_ERR_FUNC("cdev_add() fails (%d)\n", cdevErr);
 		goto error;
 	}
@@ -1571,11 +1575,9 @@ static INT32 WMT_init(VOID)
 #else
 	wmt_class = class_create(THIS_MODULE, "stpwmt");
 #endif
-	if (IS_ERR(wmt_class))
-		goto error;
+	if (IS_ERR(wmt_class)) { ret = PTR_ERR(wmt_class); wmt_class = NULL; goto error; }
 	wmt_dev = device_create(wmt_class, NULL, devID, NULL, "stpwmt");
-	if (IS_ERR(wmt_dev))
-		goto error;
+	if (IS_ERR(wmt_dev)) { ret = PTR_ERR(wmt_dev); wmt_dev = NULL; goto error; }
 #endif
 
 #if 0
@@ -1605,6 +1607,7 @@ static INT32 WMT_init(VOID)
 		WMT_ERR_FUNC("wmt_lib_init() fails (%d)\n", ret);
 		goto error;
 	}
+	lib_ready = true;
 #if CFG_WMT_DBG_SUPPORT
 	wmt_dev_dbg_setup();
 #endif
@@ -1642,32 +1645,18 @@ static INT32 WMT_init(VOID)
 	return 0;
 
 error:
-	wmt_lib_deinit();
-#if CFG_WMT_DBG_SUPPORT
-	wmt_dev_dbg_remove();
-#endif
-	wmt_dev_user_proc_remove();
+	if (lib_ready) wmt_lib_deinit();
 #if WMT_CREATE_NODE_DYNAMIC
-	if (!(IS_ERR(wmt_dev)))
-		device_destroy(wmt_class, devID);
-	if (!(IS_ERR(wmt_class))) {
-		class_destroy(wmt_class);
-		wmt_class = NULL;
-	}
+	if (wmt_dev) { device_destroy(wmt_class, devID); wmt_dev = NULL; }
+	if (wmt_class) { class_destroy(wmt_class); wmt_class = NULL; }
 #endif
-
-	if (cdevErr == 0)
-		cdev_del(&gWmtCdev);
-
-	if (ret == 0) {
-		unregister_chrdev_region(devID, WMT_DEV_NUM);
-		gWmtMajor = -1;
-	}
-
+	if (cdevErr == 0) cdev_del(&gWmtCdev);
+	if (region_ready) unregister_chrdev_region(devID, WMT_DEV_NUM);
+	if (stp_ready) stp_drv_exit();
+	osal_unsleepable_lock_deinit(&g_temp_query_spinlock);
+	osal_unsleepable_lock_deinit(&g_patch_num_spinlock);
 	gWmtInitStatus = WMT_INIT_NOT_START;
-	WMT_ERR_FUNC("fail\n");
-
-	return -1;
+	return ret ?: -EIO;
 }
 
 static VOID WMT_exit(VOID)

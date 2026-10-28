@@ -316,11 +316,7 @@ INT32 wmt_lib_init(VOID)
 	osal_strncpy(pThread->threadName, "mtk_wmtd", sizeof(pThread->threadName));
 	pThread->pThreadData = (PVOID) pDevWmt;
 	pThread->pThreadFunc = (PVOID) wmtd_thread;
-	iRet = osal_thread_create(pThread);
-	if (iRet) {
-		WMT_ERR_FUNC("osal_thread_create(0x%p) fail(%d)\n", pThread, iRet);
-		return -2;
-	}
+
 
 	/* create worker timer */
 	gDevWmt.worker_timer.timeoutHandler = wmt_lib_wmtd_worker_thread_timeout_handler;
@@ -333,17 +329,13 @@ INT32 wmt_lib_init(VOID)
 	osal_strncpy(pWorkerThread->threadName, "mtk_wmtd_worker", sizeof(pWorkerThread->threadName));
 	pWorkerThread->pThreadData = (PVOID) pDevWmt;
 	pWorkerThread->pThreadFunc = (PVOID) wmtd_worker_thread;
-	iRet = osal_thread_create(pWorkerThread);
-	if (iRet) {
-		WMT_ERR_FUNC("osal_thread_create(0x%p) fail(%d)\n", pWorkerThread, iRet);
-		return -2;
-	}
+
 
 	/* init timer */
 	pDevWmt->utc_sync_timer.timeoutHandler = wmt_lib_utc_sync_timeout_handler;
 	osal_timer_create(&pDevWmt->utc_sync_timer);
-	osal_timer_start(&pDevWmt->utc_sync_timer, UTC_SYNC_TIME);
 	INIT_WORK(&pDevWmt->utcSyncWorker, wmt_lib_utc_sync_worker_handler);
+	INIT_WORK(&(wmt_assert_work.work), wmt_lib_assert_work_cb);
 
 	/* 2. initialize */
 	/* Initialize wmt_core */
@@ -351,7 +343,7 @@ INT32 wmt_lib_init(VOID)
 	iRet = wmt_core_init();
 	if (iRet) {
 		WMT_ERR_FUNC("wmt_core_init() fail(%d)\n", iRet);
-		return -1;
+		goto early_fail;
 	}
 
 	/* Initialize WMTd Thread Information: Thread */
@@ -426,28 +418,33 @@ INT32 wmt_lib_init(VOID)
 
 	if (iRet) {
 		WMT_ERR_FUNC("wmt_plat_init() fail(%d)\n", iRet);
-		return -3;
+		goto initialized_fail;
 	}
 
 #if CFG_WMT_PS_SUPPORT
 	iRet = wmt_lib_ps_init();
 	if (iRet) {
 		WMT_ERR_FUNC("wmt_lib_ps_init() fail(%d)\n", iRet);
-		return -4;
+		goto initialized_fail;
 	}
 #endif
+
+	iRet = osal_thread_create(pThread);
+	if (iRet) goto initialized_fail;
+	iRet = osal_thread_create(pWorkerThread);
+	if (iRet) goto initialized_fail;
 
 	/* 3. start: start running mtk_wmtd */
 	iRet = osal_thread_run(pThread);
 	if (iRet) {
 		WMT_ERR_FUNC("osal_thread_run(wmtd 0x%p) fail(%d)\n", pThread, iRet);
-		return -5;
+		goto initialized_fail;
 	}
 
 	iRet = osal_thread_run(pWorkerThread);
 	if (iRet) {
 		WMT_ERR_FUNC("osal_thread_run(worker 0x%p) fail(%d)\n", pWorkerThread, iRet);
-		return -5;
+		goto initialized_fail;
 	}
 	/*4. register irq callback to WMT-PLAT */
 	wmt_plat_irq_cb_reg(wmt_lib_ps_irq_cb);
@@ -469,10 +466,18 @@ INT32 wmt_lib_init(VOID)
 	wmt_idc_init();
 #endif
 
-	INIT_WORK(&(wmt_assert_work.work), wmt_lib_assert_work_cb);
+	osal_timer_start(&pDevWmt->utc_sync_timer, UTC_SYNC_TIME);
 
 	WMT_DBG_FUNC("init success\n");
 	return 0;
+initialized_fail:
+	wmt_lib_deinit();
+	return iRet;
+early_fail:
+	if (pDevWmt->wmtd_op_history.queue) kfree(pDevWmt->wmtd_op_history.queue);
+	if (pDevWmt->worker_op_history.queue) kfree(pDevWmt->worker_op_history.queue);
+	wmt_conf_deinit();
+	return iRet;
 }
 
 
@@ -493,6 +498,13 @@ INT32 wmt_lib_deinit(VOID)
 
 	/* stop->deinit->destroy */
 
+	/* Stop producers before threads, then drain their queued work. */
+	osal_timer_stop_sync(&pDevWmt->utc_sync_timer);
+	osal_timer_stop_sync(&pDevWmt->worker_timer);
+	cancel_work_sync(&pDevWmt->utcSyncWorker);
+	cancel_work_sync(&pDevWmt->wmtd_worker_thread_work);
+	cancel_work_sync(&wmt_assert_work.work);
+
 	/* 1. stop: stop running mtk_wmtd */
 	iRet = osal_thread_stop(pThread);
 	if (iRet) {
@@ -504,6 +516,18 @@ INT32 wmt_lib_deinit(VOID)
 	if (iRet) {
 		WMT_ERR_FUNC("osal_thread_stop(0x%p) fail(%d)\n", pWorkerThread, iRet);
 		iResult += 1;
+	}
+
+	/* A worker can arm its deadline timer immediately before it exits. */
+	osal_timer_stop_sync(&pDevWmt->worker_timer);
+	cancel_work_sync(&pDevWmt->wmtd_worker_thread_work);
+	if (pDevWmt->wmtd_op_history.queue) {
+		cancel_work_sync(&pDevWmt->wmtd_op_history.dump_work);
+		kfree(pDevWmt->wmtd_op_history.queue);
+	}
+	if (pDevWmt->worker_op_history.queue) {
+		cancel_work_sync(&pDevWmt->worker_op_history.dump_work);
+		kfree(pDevWmt->worker_op_history.queue);
 	}
 
 	/* 2. deinit: */

@@ -378,8 +378,11 @@ INT32 osal_thread_create(P_OSAL_THREAD pThread)
 		return -1;
 
 	pThread->pThread = kthread_create(pThread->pThreadFunc, pThread->pThreadData, pThread->threadName);
-	if (pThread->pThread == NULL)
-		return -1;
+	if (IS_ERR(pThread->pThread)) {
+		int ret = PTR_ERR(pThread->pThread);
+		pThread->pThread = NULL;
+		return ret;
+	}
 
 	return 0;
 }
@@ -400,7 +403,7 @@ INT32 osal_thread_stop(P_OSAL_THREAD pThread)
 
 	if ((pThread) && (pThread->pThread)) {
 		iRet = kthread_stop(pThread->pThread);
-		/* pThread->pThread = NULL; */
+		pThread->pThread = NULL; /* kthread_stop consumes the task reference */
 		return iRet;
 	}
 	return -1;
