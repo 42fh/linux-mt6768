@@ -6,6 +6,9 @@
  */
 #include <linux/arm-smccc.h>
 #include <linux/clk.h>
+#include <linux/firmware.h>
+#include <linux/io.h>
+#include <linux/unaligned.h>
 #include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
@@ -21,6 +24,7 @@
 #include <linux/sizes.h>
 #include "consys_memory_types.h"
 #include "consys_native.h"
+#include "consys_rom.h"
 
 static DEFINE_MUTEX(owner_lock);
 static struct device_node *held_node;
@@ -38,6 +42,8 @@ struct consys_native {
 	bool rails_on, clock_on, pins_dirty, domain_on;
 	u32 ip, hw, fw;
 	unsigned int cycles;
+	unsigned int staging_runs, staged_images;
+	int staging_error;
 	int last_error;
 };
 static struct consys_native *owner;
@@ -275,6 +281,113 @@ static ssize_t table_show(struct device *dev, struct device_attribute *attr, cha
 static DEVICE_ATTR(before, 0444, table_show, NULL);
 static DEVICE_ATTR(programmed, 0444, table_show, NULL);
 static DEVICE_ATTR(after, 0444, table_show, NULL);
+/* All files are obtained and validated before a power/MPU lease. This diagnostic
+ * never releases MCU reset. No BTIF/WLAN client or DMA engine is started.
+ */
+static int stage_roms(struct consys_native *d)
+{
+ const struct firmware *images[CONSYS_ROM_COUNT] = { NULL };
+ void __iomem *emi = NULL;
+ u8 *check;
+ unsigned int i;
+ size_t offset, size, chunk;
+ int ret = 0, cleanup;
+
+ d->staged_images = 0;
+ check = kmalloc(SZ_1K, GFP_KERNEL);
+ if (!check)
+  return -ENOMEM;
+ for (i = 0; i < CONSYS_ROM_COUNT; i++) {
+  /* No userspace fallback: missing files must fail promptly before power-on. */
+  ret = request_firmware_direct(&images[i], consys_roms[i].name, d->dev);
+  if (ret)
+   goto free;
+  ret = consys_rom_validate(images[i]->data, images[i]->size, i, d->memory.size);
+  if (ret)
+   goto free;
+ }
+ ret = acquire_resources(d);
+ if (ret)
+  goto free;
+ if (d->hw != 0x8a00 || d->fw != 0x8a00) {
+  ret = -ENODEV;
+  goto restore;
+ }
+ /* no-map reservation: use only this uncached I/O alias while leased. */
+ emi = ioremap(d->memory.base, d->memory.size);
+ if (!emi) {
+  ret = -ENOMEM;
+  goto restore;
+ }
+ memset_io(emi, 0, d->memory.size);
+ for (i = 0; i < CONSYS_ROM_COUNT; i++) {
+  size = images[i]->size - CONSYS_ROM_HEADER;
+  memcpy_toio(emi + consys_roms[i].offset,
+              images[i]->data + CONSYS_ROM_HEADER, size);
+  /* Readback orders posted writes and checks every copied byte. */
+  for (offset = 0; offset < size; offset += chunk) {
+   chunk = min_t(size_t, SZ_1K, size - offset);
+   memcpy_fromio(check, emi + consys_roms[i].offset + offset, chunk);
+   if (memcmp(check, images[i]->data + CONSYS_ROM_HEADER + offset, chunk)) {
+    ret = -EIO;
+    goto restore;
+   }
+  }
+  d->staged_images++;
+ }
+restore:
+ if (emi) {
+  /* Reset remains held; leave no executable image behind after this test. */
+  memset_io(emi, 0, d->memory.size);
+  for (offset = 0; offset < d->memory.size; offset += SZ_1K) {
+   memcpy_fromio(check, emi + offset, SZ_1K);
+   if (memchr_inv(check, 0, SZ_1K))
+    ret = -EIO;
+  }
+  iounmap(emi);
+ }
+ cleanup = release_resources(d);
+ if (cleanup)
+  ret = cleanup;
+free:
+ for (i = 0; i < CONSYS_ROM_COUNT; i++)
+  release_firmware(images[i]);
+ kfree(check);
+ return ret;
+}
+static ssize_t staging_show(struct device *dev, struct device_attribute *attr,
+                            char *buf)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ ssize_t size;
+ mutex_lock(&owner_lock);
+ size = sysfs_emit(buf, "runs=%u images=%u error=%d\n",
+                   d->staging_runs, d->staged_images, d->staging_error);
+ mutex_unlock(&owner_lock);
+ return size;
+}
+static DEVICE_ATTR_RO(staging);
+static ssize_t stage_store(struct device *dev, struct device_attribute *attr,
+                           const char *buf, size_t count)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ int ret;
+ if (!sysfs_streq(buf, "stage"))
+  return -EINVAL;
+ if (!mutex_trylock(&owner_lock))
+  return -EBUSY;
+ if (d->active || d->quarantined) {
+  mutex_unlock(&owner_lock);
+  return -EBUSY;
+ }
+ d->staging_runs++;
+ ret = stage_roms(d);
+ d->staging_error = ret;
+ d->last_error = ret;
+ mutex_unlock(&owner_lock);
+ return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(stage);
 static ssize_t cycle_store(struct device *dev, struct device_attribute *attr,
 			   const char *buf, size_t count)
 {
@@ -298,7 +411,7 @@ static ssize_t cycle_store(struct device *dev, struct device_attribute *attr,
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_WO(cycle);
-static struct attribute *native_attrs[] = { &dev_attr_state.attr, &dev_attr_cycle.attr, &dev_attr_remap.attr, &dev_attr_before.attr,
+static struct attribute *native_attrs[] = { &dev_attr_stage.attr, &dev_attr_staging.attr, &dev_attr_state.attr, &dev_attr_cycle.attr, &dev_attr_remap.attr, &dev_attr_before.attr,
  &dev_attr_programmed.attr, &dev_attr_after.attr, NULL };
 ATTRIBUTE_GROUPS(native);
 
