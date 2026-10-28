@@ -5554,7 +5554,8 @@ static int hci_get_mws_transport_config_sync(struct hci_dev *hdev)
 /* Check for Synchronization Train support */
 static int hci_read_sync_train_params_sync(struct hci_dev *hdev)
 {
-	if (!lmp_sync_train_capable(hdev))
+	if (!lmp_sync_train_capable(hdev) ||
+	    hci_test_quirk(hdev, HCI_QUIRK_BROKEN_READ_SYNC_TRAIN_PARAMS))
 		return 0;
 
 	return __hci_cmd_sync_status(hdev, HCI_OP_READ_SYNC_TRAIN_PARAMS,
@@ -5935,6 +5936,9 @@ static const struct {
 			 "HCI WRITE AUTH PAYLOAD TIMEOUT command leads "
 			 "to unexpected SMP errors when pairing "
 			 "and will not be used."),
+	HCI_QUIRK_BROKEN(READ_SYNC_TRAIN_PARAMS,
+			 "HCI Read Synchronization Train Parameters is advertised, "
+			 "but not supported."),
 	HCI_QUIRK_BROKEN(LE_CODED,
 			 "HCI LE Coded PHY feature bit is set, "
 			 "but its usage is not supported.")

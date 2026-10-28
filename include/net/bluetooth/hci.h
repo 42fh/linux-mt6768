@@ -380,6 +380,12 @@ enum {
 	 */
 	HCI_QUIRK_BROKEN_READ_PAGE_SCAN_TYPE,
 
+	/* Controller advertises Synchronization Train support and the read command,
+	 * but rejects HCI_OP_READ_SYNC_TRAIN_PARAMS. Keep other extended features.
+	 * May be set before registration or by the vendor setup callback.
+	 */
+	HCI_QUIRK_BROKEN_READ_SYNC_TRAIN_PARAMS,
+
 	__HCI_NUM_QUIRKS,
 };
 
