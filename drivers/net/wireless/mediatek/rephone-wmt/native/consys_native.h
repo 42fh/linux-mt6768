@@ -8,4 +8,13 @@
 int rephone_consys_get(void);
 int rephone_consys_put(void);
 int rephone_consys_memory_info(phys_addr_t *base, u64 *size);
+/* Persistent MCU runtime lease. Consumer must stop its IRQ/work/transport/DMA
+ * before stop. Never mix with get/put. Accessors serialize against power-off;
+ * no raw mapped pointer escapes the owner. Firmware files use fixed descriptors.
+ */
+int rephone_consys_session_start(void);
+int rephone_consys_session_stop(void);
+int rephone_consys_session_state(void);
+int rephone_consys_memory_read(u32 offset, void *data, size_t size);
+int rephone_consys_memory_write(u32 offset, const void *data, size_t size);
 #endif

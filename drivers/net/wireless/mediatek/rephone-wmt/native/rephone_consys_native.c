@@ -40,6 +40,8 @@ struct consys_native {
 	struct regmap *infra;
 	struct consys_memory memory;
 	struct consys_boot boot;
+	void __iomem *rom_map;
+	u8 *rom_check;
 	bool active, quarantined, pinned;
 	bool rails_on, clock_on, pins_dirty, domain_on;
 	u32 ip, hw, fw;
@@ -217,7 +219,7 @@ int rephone_consys_put(void)
 
 	mutex_lock(&owner_lock);
 	ret = !owner ? -ENODEV : owner->quarantined ? -EUCLEAN :
-		owner->active ? release_resources(owner) : 0;
+		owner->rom_map ? -EBUSY : owner->active ? release_resources(owner) : 0;
 	if (owner)
 		owner->last_error = ret;
 	mutex_unlock(&owner_lock);
@@ -296,7 +298,34 @@ static DEVICE_ATTR(after, 0444, table_show, NULL);
  * No BTIF/WLAN client or host DMA engine is started.
  */
 #include "consys_mcu.h"
-static int stage_roms(struct consys_native *d, bool start)
+/* Caller serializes transport shutdown before this. No host DMA belongs to this
+ * provider. A failed stop keeps the entire firmware/permission lease quarantined.
+ */
+static int finish_roms(struct consys_native *d, void __iomem *emi, u8 *check, bool start)
+{
+ size_t offset;
+ int ret = 0, cleanup;
+ if (start) {
+  cleanup = native_mcu_stop(d);
+  if (cleanup) {
+   d->rom_map = emi; /* retain mapping/lease until recovery, never clear live EMI */
+   return cleanup;
+  }
+ }
+ if (emi) {
+  memset_io(emi, 0, d->memory.size);
+  for (offset = 0; offset < d->memory.size; offset += SZ_1K) {
+   memcpy_fromio(check, emi + offset, SZ_1K);
+   if (memchr_inv(check, 0, SZ_1K))
+    ret = -EIO;
+  }
+  iounmap(emi);
+ }
+ d->rom_map = NULL;
+ cleanup = release_resources(d);
+ return cleanup ?: ret;
+}
+static int stage_roms(struct consys_native *d, bool start, bool keep)
 {
  const struct firmware *images[CONSYS_ROM_COUNT] = { NULL };
  void __iomem *emi = NULL;
@@ -359,29 +388,15 @@ static int stage_roms(struct consys_native *d, bool start)
   }
   ret = native_mcu_start(d);
   d->boot.start_error = ret;
+  if (!ret && keep) {
+   d->rom_map = emi;
+   d->rom_check = check;
+   check = NULL;
+   goto free; /* runtime lease persists; only the typed session_stop may release */
+  }
  }
 restore:
- if (start) {
-  cleanup = native_mcu_stop(d);
-  if (cleanup) {
-   /* The domain may still be a bus master: do not clear memory or its lease. */
-   if (emi)
-    iounmap(emi);
-   ret = cleanup;
-   goto free;
-  }
- }
- if (emi) {
-  /* MCU is reset; start tests also stopped CONN before clearing. */
-  memset_io(emi, 0, d->memory.size);
-  for (offset = 0; offset < d->memory.size; offset += SZ_1K) {
-   memcpy_fromio(check, emi + offset, SZ_1K);
-   if (memchr_inv(check, 0, SZ_1K))
-    ret = -EIO;
-  }
-  iounmap(emi);
- }
- cleanup = release_resources(d);
+ cleanup = finish_roms(d, emi, check, start);
  if (cleanup)
   ret = cleanup;
 free:
@@ -390,6 +405,91 @@ free:
  kfree(check);
  return ret;
 }
+int rephone_consys_session_start(void)
+{
+ unsigned int runs;
+ int ret;
+ mutex_lock(&owner_lock);
+ if (!owner) { ret = -EPROBE_DEFER; goto out; }
+ if (owner->quarantined) { ret = -EUCLEAN; goto out; }
+ if (owner->active) { ret = -EBUSY; goto out; }
+ runs = owner->boot.runs + 1;
+ memset(&owner->boot, 0, sizeof(owner->boot));
+ owner->boot.runs = runs;
+ ret = stage_roms(owner, true, true);
+ owner->boot.error = ret;
+ owner->last_error = ret;
+out:
+ mutex_unlock(&owner_lock);
+ return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_session_start);
+int rephone_consys_session_stop(void)
+{
+ int ret;
+ mutex_lock(&owner_lock);
+ if (!owner) { ret = -ENODEV; goto out; }
+ if (owner->quarantined) { ret = -EUCLEAN; goto out; }
+ if (!owner->rom_map || !owner->rom_check) { ret = -ENOTCONN; goto out; }
+ ret = finish_roms(owner, owner->rom_map, owner->rom_check, true);
+ if (!owner->quarantined) {
+  kfree(owner->rom_check);
+  owner->rom_check = NULL;
+ }
+ owner->boot.error = ret;
+ owner->last_error = ret;
+out:
+ mutex_unlock(&owner_lock);
+ return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_session_stop);
+int rephone_consys_session_state(void)
+{
+ int ret;
+ mutex_lock(&owner_lock);
+ ret = !owner ? -EPROBE_DEFER : owner->quarantined ? -EUCLEAN :
+       owner->rom_map ? 1 : owner->active ? -EBUSY : 0;
+ mutex_unlock(&owner_lock);
+ return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_session_state);
+int rephone_consys_memory_read(u32 offset, void *data, size_t size)
+{
+ int ret = 0;
+ mutex_lock(&owner_lock);
+ if (!owner || !owner->active || !owner->rom_map || owner->quarantined)
+  ret = -ENOTCONN;
+ else if (!data || offset > owner->memory.size || size > owner->memory.size - offset)
+  ret = -EINVAL;
+ else if (size == sizeof(u32) && IS_ALIGNED(offset, sizeof(u32))) {
+  u32 value = readl(owner->rom_map + offset);
+  memcpy(data, &value, sizeof(value));
+ } else
+  memcpy_fromio(data, owner->rom_map + offset, size);
+ mutex_unlock(&owner_lock);
+ return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_memory_read);
+int rephone_consys_memory_write(u32 offset, const void *data, size_t size)
+{
+ int ret = 0;
+ mutex_lock(&owner_lock);
+ if (!owner || !owner->active || !owner->rom_map || owner->quarantined)
+  ret = -ENOTCONN;
+ else if (!data || offset > owner->memory.size || size > owner->memory.size - offset)
+  ret = -EINVAL;
+ else if (size == sizeof(u32) && IS_ALIGNED(offset, sizeof(u32))) {
+  u32 value;
+  memcpy(&value, data, sizeof(value));
+  writel(value, owner->rom_map + offset);
+ } else {
+  memcpy_toio(owner->rom_map + offset, data, size);
+  wmb();
+ }
+ mutex_unlock(&owner_lock);
+ return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_memory_write);
 static ssize_t startup_show(struct device *dev, struct device_attribute *attr,
                             char *buf)
 {
@@ -434,7 +534,7 @@ static ssize_t start_store(struct device *dev, struct device_attribute *attr,
  }
  memset(&d->boot, 0, sizeof(d->boot));
  d->boot.runs = 1; /* one shot; no retry after a failed or successful MCU boot */
- ret = stage_roms(d, true);
+ ret = stage_roms(d, true, false);
  d->boot.error = ret;
  d->last_error = ret;
  mutex_unlock(&owner_lock);
@@ -467,7 +567,7 @@ static ssize_t stage_store(struct device *dev, struct device_attribute *attr,
   return -EBUSY;
  }
  d->staging_runs++;
- ret = stage_roms(d, false);
+ ret = stage_roms(d, false, false);
  d->staging_error = ret;
  d->last_error = ret;
  mutex_unlock(&owner_lock);
