@@ -4,6 +4,7 @@
  */
 #include <linux/module.h>
 #include <linux/firmware.h>
+#include <linux/unaligned.h>
 #include <linux/usb.h> /* btmtk.h contains shared USB helper types */
 #include <linux/delay.h>
 #include <linux/of.h>
@@ -181,6 +182,22 @@ static int setup_controller(struct hci_dev *hdev)
  if (IS_ERR(reply)) { ret = PTR_ERR(reply);goto out; }
  ret = reply->len == 7 && !reply->data[0] &&
        !memcmp(reply->data + 1, address.b, 6) ? 0 : -EIO;
+ kfree_skb(reply);
+ if (ret) goto out;
+ reply = __hci_cmd_sync(hdev, HCI_OP_READ_LOCAL_VERSION, 0, NULL, HCI_INIT_TIMEOUT);
+ if (IS_ERR(reply)) { ret = PTR_ERR(reply);goto out; }
+ if (reply->len != 9 || reply->data[0]) ret = -EIO;
+ else {
+  hci_clear_quirk(hdev, HCI_QUIRK_BROKEN_READ_SYNC_TRAIN_PARAMS);
+  /* Raw trace: feature page2 advertises train support and command bit255,
+   * but this exact firmware replies Unknown HCI Command to0x0c77.
+   * Retain page2 Secure Connections/Ping; skip only the broken read.
+   */
+  if (reply->data[1] == 0x0b && get_unaligned_le16(reply->data + 2) == 0x1d3f &&
+      reply->data[4] == 0x0b && get_unaligned_le16(reply->data + 5) == 70 &&
+      get_unaligned_le16(reply->data + 7) == 0xfff5)
+   hci_set_quirk(hdev, HCI_QUIRK_BROKEN_READ_SYNC_TRAIN_PARAMS);
+ }
  kfree_skb(reply);
 out:
  release_firmware(fw);
