@@ -97,7 +97,12 @@ extern MTK_WCN_BOOL g_pwr_off_flag;
 #endif
 #define CFG_CORE_INTERNAL_TXRX 0	/*just do TX/RX in host side */
 
-#define CFG_WMT_PS_SUPPORT 1	/* moved from wmt_lib.h */
+#ifdef REPHONE_NATIVE_CONSYS
+#define CFG_WMT_PS_SUPPORT 0
+#else
+#define CFG_WMT_PS_SUPPORT 1
+#endif
+/* native power-save capability deferred */	/* moved from wmt_lib.h */
 /*******************************************************************************
 *                             D A T A   T Y P E S
 ********************************************************************************

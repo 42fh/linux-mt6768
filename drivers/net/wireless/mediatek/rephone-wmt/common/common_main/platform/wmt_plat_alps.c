@@ -36,6 +36,10 @@
 #define DFT_TAG         "[WMT-PLAT]"
 
 #include <linux/gpio/consumer.h>
+#ifdef REPHONE_NATIVE_CONSYS
+#include "../../../native/consys_native.h"
+#define REPHONE_CONTROL_BASE 0x68000
+#endif
 #include <linux/version.h>
 
 /*******************************************************************************
@@ -1708,6 +1712,9 @@ UINT32 wmt_plat_read_dmaregs(UINT32 type)
 
 INT32 wmt_plat_set_host_dump_state(ENUM_HOST_DUMP_STATE state)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ return rephone_consys_memory_write(REPHONE_CONTROL_BASE + EXP_APMEM_CTRL_HOST_SYNC_STATE, &state, sizeof(state));
+#else
 	PUINT8 p_virtual_addr = NULL;
 
 	p_virtual_addr = wmt_plat_get_emi_virt_add(EXP_APMEM_CTRL_HOST_SYNC_STATE);
@@ -1719,10 +1726,16 @@ INT32 wmt_plat_set_host_dump_state(ENUM_HOST_DUMP_STATE state)
 	CONSYS_REG_WRITE(p_virtual_addr, state);
 
 	return 0;
+#endif
 }
 
 UINT32 wmt_plat_force_trigger_assert(ENUM_FORCE_TRG_ASSERT_T type)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ u32 value = EXP_APMEM_HOST_OUTBAND_ASSERT_MAGIC_W1;
+ if (type != STP_FORCE_TRG_ASSERT_EMI) return -EOPNOTSUPP;
+ return rephone_consys_memory_write(REPHONE_CONTROL_BASE + EXP_APMEM_CTRL_HOST_OUTBAND_ASSERT_W1, &value, sizeof(value));
+#else
 	PUINT8 p_virtual_addr = NULL;
 
 	switch (type) {
@@ -1747,10 +1760,14 @@ UINT32 wmt_plat_force_trigger_assert(ENUM_FORCE_TRG_ASSERT_T type)
 	}
 
 	return 0;
+#endif
 }
 
 INT32 wmt_plat_update_host_sync_num(VOID)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ return -EOPNOTSUPP; /* optional paged coredump handshake is not implemented */
+#else
 	PUINT8 p_virtual_addr = NULL;
 	UINT32 sync_num = 0;
 
@@ -1764,10 +1781,16 @@ INT32 wmt_plat_update_host_sync_num(VOID)
 	CONSYS_REG_WRITE(p_virtual_addr, sync_num + 1);
 
 	return 0;
+#endif
 }
 
 INT32 wmt_plat_get_dump_info(UINT32 offset)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ u32 value;
+ int ret = rephone_consys_memory_read(REPHONE_CONTROL_BASE + offset, &value, sizeof(value));
+ return ret ?: (INT32)value;
+#else
 	PUINT8 p_virtual_addr = NULL;
 
 	p_virtual_addr = wmt_plat_get_emi_virt_add(offset);
@@ -1778,10 +1801,14 @@ INT32 wmt_plat_get_dump_info(UINT32 offset)
 	WMT_PLAT_PR_DBG("connsys_reg_read (0x%x), (0x%p), (0x%x)\n", CONSYS_REG_READ(p_virtual_addr), p_virtual_addr,
 			   offset);
 	return CONSYS_REG_READ(p_virtual_addr);
+#endif
 }
 
 INT32 wmt_plat_write_emi_l(UINT32 offset, UINT32 value)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ return rephone_consys_memory_write(REPHONE_CONTROL_BASE + offset, &value, sizeof(value));
+#else
 	PUINT8 p_virtual_addr = NULL;
 
 	p_virtual_addr = wmt_plat_get_emi_virt_add(offset);
@@ -1792,6 +1819,7 @@ INT32 wmt_plat_write_emi_l(UINT32 offset, UINT32 value)
 
 	CONSYS_REG_WRITE(p_virtual_addr, value);
 	return 0;
+#endif
 }
 
 UINT32 wmt_plat_get_soc_chipid(VOID)

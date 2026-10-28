@@ -31,7 +31,11 @@
 ********************************************************************************
 */
 #define CUST_CFG_WMT "WMT.cfg"
+#ifdef REPHONE_NATIVE_CONSYS
+#define CUST_CFG_WMT_SOC "rephone/WMT_SOC.cfg"
+#else
 #define CUST_CFG_WMT_SOC "WMT_SOC.cfg"
+#endif
 
 /*******************************************************************************
 *                    E X T E R N A L   R E F E R E N C E S

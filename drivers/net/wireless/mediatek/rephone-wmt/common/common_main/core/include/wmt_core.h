@@ -587,4 +587,8 @@ static _osal_inline_ MTK_WCN_BOOL wmt_core_ic_ops_check(P_WMT_IC_OPS p_ops)
 	return MTK_WCN_BOOL_TRUE;
 }
 
+#ifdef REPHONE_NATIVE_CONSYS
+int rephone_wmt_configure_hif(void);
+#endif
+
 #endif				/* _WMT_CORE_H_ */

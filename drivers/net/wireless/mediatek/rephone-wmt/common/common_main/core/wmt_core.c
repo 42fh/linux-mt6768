@@ -1187,6 +1187,18 @@ static INT32 opfunc_hif_conf(P_WMT_OP pWmtOp)
 
 }
 
+#ifdef REPHONE_NATIVE_CONSYS
+int rephone_wmt_configure_hif(void)
+{
+ WMT_OP op = { 0 };
+ int ret = wmt_lib_set_hif(STP_BTIF_FULL);
+ if (ret) return ret;
+ op.u4InfoBit = WMT_OP_HIF_BIT;
+ memcpy(op.au4OpData, wmt_lib_get_hif(), sizeof(WMT_HIF_CONF));
+ return opfunc_hif_conf(&op);
+}
+#endif
+
 static INT32 opfunc_pwr_on(P_WMT_OP pWmtOp)
 {
 	INT32 iRet;
@@ -1207,6 +1219,9 @@ static INT32 opfunc_pwr_on(P_WMT_OP pWmtOp)
 	iRet = wmt_core_ctrl(WMT_CTRL_HW_PWR_ON, &ctrlPa1, &ctrlPa2);
 	if (iRet) {
 		WMT_ERR_FUNC("WMT-CORE: WMT_CTRL_HW_PWR_ON fail iRet(%d)\n", iRet);
+#ifdef REPHONE_NATIVE_CONSYS
+		return iRet;
+#endif
 		iErrHandle = opfunc_pwr_off(pWmtOp);
 		if (iErrHandle)
 			WMT_ERR_FUNC("opfunc_pwr_off fail\n");
@@ -1218,8 +1233,13 @@ static INT32 opfunc_pwr_on(P_WMT_OP pWmtOp)
 	iRet = wmt_core_stp_init();
 	if (iRet) {
 		WMT_ERR_FUNC("WMT-CORE: wmt_core_stp_init fail (%d)\n", iRet);
+#ifdef REPHONE_NATIVE_CONSYS
+        iErrHandle = opfunc_pwr_off(pWmtOp);
+        return iErrHandle ?: iRet;
+#else
 		wmt_lib_trigger_assert(WMTDRV_TYPE_WMT, 47);
 		return iRet;
+#endif
 	}
 
 	WMT_DBG_FUNC("WMT-CORE: WMT [FUNC_ON]\n");
@@ -1240,6 +1260,19 @@ static INT32 opfunc_pwr_on(P_WMT_OP pWmtOp)
 
 static INT32 opfunc_pwr_off(P_WMT_OP pWmtOp)
 {
+#ifdef REPHONE_NATIVE_CONSYS
+ ULONG p1 = 0, p2 = 0;
+ int ret;
+ if (gMtkWmtCtx.eDrvStatus[WMTDRV_TYPE_WMT] == DRV_STS_POWER_OFF)
+  return 0;
+ /* Also close a partially initialized STP session before removing memory access. */
+ ret = wmt_core_stp_deinit();
+ if (ret) return ret;
+ ret = wmt_core_ctrl(WMT_CTRL_HW_PWR_OFF, &p1, &p2);
+ if (ret) return ret;
+ gMtkWmtCtx.eDrvStatus[WMTDRV_TYPE_WMT] = DRV_STS_POWER_OFF;
+ return 0;
+#else
 
 	INT32 iRet;
 	ULONG ctrlPa1;
@@ -1284,6 +1317,7 @@ static INT32 opfunc_pwr_off(P_WMT_OP pWmtOp)
 
 	return iRet;
 
+#endif
 }
 
 static INT32 opfunc_func_on(P_WMT_OP pWmtOp)

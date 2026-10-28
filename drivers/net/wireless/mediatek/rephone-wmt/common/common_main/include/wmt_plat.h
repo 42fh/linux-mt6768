@@ -77,7 +77,12 @@ do { \
 
 #endif
 
-#define CFG_WMT_PS_SUPPORT 1	/* moved from wmt_exp.h */
+#ifdef REPHONE_NATIVE_CONSYS
+#define CFG_WMT_PS_SUPPORT 0
+#else
+#define CFG_WMT_PS_SUPPORT 1
+#endif
+/* native power-save capability deferred */	/* moved from wmt_exp.h */
 
 #define CFG_WMT_DUMP_INT_STATUS 0
 #define CONSYS_ENALBE_SET_JTAG 1

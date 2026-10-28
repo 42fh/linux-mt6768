@@ -217,6 +217,10 @@ ifeq ($(findstring evb, $(MTK_PROJECT)), evb)
 ccflags-y += -D CFG_WMT_EVB
 endif
 
+ifeq ($(REPHONE_NATIVE_CONSYS),y)
+ccflags-y += -DREPHONE_NATIVE_CONSYS=1
+$(MODULE_NAME)-objs += common_main/platform/rephone_consys_bridge.o
+else
 KERNEL_VERSION_SUPPORT_CHIPID_LIST := $(patsubst %Y,%,$(patsubst %N,,$(patsubst %Ny,%Y,$(foreach chipid,$(patsubst mt%.c,%,$(notdir $(wildcard $(KO_CODE_PATH)/common_main/platform/mt[0-9][0-9][0-9][0-9].c))),$(chipid)N$(CONFIG_MTK_COMBO_CHIP_CONSYS_$(chipid))))))
 $(warning KERNEL_VERSION_SUPPORT_CHIPID_LIST=[$(KERNEL_VERSION_SUPPORT_CHIPID_LIST)])
 
@@ -244,10 +248,12 @@ $(MODULE_NAME)-objs += $(SUPPORT_AUTO_GEN_CHIPID_LIST)
 endif
 endif
 
-#$(MODULE_NAME)-objs += common_main/platform/wmt_plat_stub.o
-$(MODULE_NAME)-objs += common_main/platform/wmt_plat_alps.o
 $(MODULE_NAME)-objs += common_main/platform/mtk_wcn_consys_hw.o
 $(MODULE_NAME)-objs += common_main/platform/mtk_wcn_dump_util.o
+endif
+
+#$(MODULE_NAME)-objs += common_main/platform/wmt_plat_stub.o
+$(MODULE_NAME)-objs += common_main/platform/wmt_plat_alps.o
 $(MODULE_NAME)-objs += common_main/platform/mtk_wcn_cmb_hw.o
 
 $(MODULE_NAME)-objs += common_main/core/wmt_ic_6628.o

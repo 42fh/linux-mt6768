@@ -81,8 +81,8 @@ static const WMT_IC_PIN_STATE cmb_aif2pin_stat[] = {
 static UINT32 gPsIdleTime = STP_PSM_IDLE_TIME_SLEEP;
 static UINT32 gPsEnable = 1;
 static PF_WMT_SDIO_PSOP sdio_own_ctrl;
-static PF_WMT_SDIO_DEBUG sdio_reg_rw;
 #endif
+static PF_WMT_SDIO_DEBUG sdio_reg_rw;
 #ifdef CONFIG_MTK_COMBO_CHIP_DEEP_SLEEP_SUPPORT
 static PF_WMT_SDIO_DEEP_SLEEP sdio_deep_sleep_flag_set;
 #endif
@@ -248,8 +248,10 @@ INT32 wmt_lib_power_lock_trylock(VOID)
 INT32 DISABLE_PSM_MONITOR(VOID)
 {
 	INT32 ret = 0;
+#if CFG_WMT_PS_SUPPORT
 	PUINT8 pbuf = NULL;
 	INT32 len = 0;
+#endif
 
 	/* osal_lock_sleepable_lock(&gDevWmt.psm_lock); */
 	ret = wmt_lib_psm_lock_aquire();
@@ -717,6 +719,12 @@ MTK_WCN_BOOL wmt_lib_stp_is_btif_fullset_mode(VOID)
 	return mtk_wcn_stp_is_btif_fullset_mode();
 }
 
+#if !CFG_WMT_PS_SUPPORT
+INT32 wmt_lib_ps_set_idle_time(UINT32 psIdleTime)
+{
+ return -EOPNOTSUPP;
+}
+#endif
 #if CFG_WMT_PS_SUPPORT
 INT32 wmt_lib_ps_set_idle_time(UINT32 psIdleTime)
 {
