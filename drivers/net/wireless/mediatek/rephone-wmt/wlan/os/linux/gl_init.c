@@ -6574,6 +6574,30 @@ wlanOffNotifyCfg80211Disconnect(IN struct GLUE_INFO *prGlueInfo)
  * \return (none)
  */
 /*----------------------------------------------------------------------------*/
+#ifdef REPHONE_NATIVE_CONSYS
+/* A persistent netdev does not run ndo_stop on radio power-off. Return the
+ * outstanding AIS scan to cfg80211 after workers stop, before wlanNetCreate
+ * can overwrite its pointer on the next start. P2P owns its separate request.
+ */
+static void wlanAbortPendingScan(struct GLUE_INFO *glue)
+{
+ struct cfg80211_scan_request *request;
+ struct wiphy *wiphy = wlanGetWiphy();
+ GLUE_SPIN_LOCK_DECLARATION();
+
+ /* Serialize against an in-flight cfg80211 operation that passed ReadyFlag
+  * before removal cleared it. The event workers have already been joined.
+  */
+ wiphy_lock(wiphy);
+ GLUE_ACQUIRE_SPIN_LOCK(glue, SPIN_LOCK_NET_DEV);
+ request = glue->prScanRequest;
+ glue->prScanRequest = NULL;
+ GLUE_RELEASE_SPIN_LOCK(glue, SPIN_LOCK_NET_DEV);
+ if (request) kalCfg80211ScanDone(request, TRUE);
+ wiphy_unlock(wiphy);
+}
+#endif
+
 static void wlanRemove(void)
 {
 	struct net_device *prDev = NULL;
@@ -6715,6 +6739,10 @@ static void wlanRemove(void)
 	cancel_delayed_work_sync(&prGlueInfo->rRxPktDeAggWork);
 
 	wlanOffStopWlanThreads(prGlueInfo);
+#ifdef REPHONE_NATIVE_CONSYS
+ wlanAbortPendingScan(prGlueInfo);
+#endif
+
 
 	if (HAL_IS_TX_DIRECT(prAdapter)) {
 		if (prAdapter->fgTxDirectInited) {
