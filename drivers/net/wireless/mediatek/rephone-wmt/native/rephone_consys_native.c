@@ -453,6 +453,20 @@ int rephone_consys_session_state(void)
  return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_session_state);
+int rephone_consys_identity(u32 *ip, u32 *hw, u32 *fw)
+{
+ int ret = 0;
+ if (!ip || !hw || !fw) return -EINVAL;
+ mutex_lock(&owner_lock);
+ if (!owner || !owner->active || !owner->rom_map || owner->quarantined)
+  ret = -ENOTCONN;
+ else {
+  *ip = owner->ip;*hw = owner->hw;*fw = owner->fw;
+ }
+ mutex_unlock(&owner_lock);
+ return ret;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_identity);
 int rephone_consys_memory_read(u32 offset, void *data, size_t size)
 {
  int ret = 0;

@@ -56,6 +56,7 @@ static CONSYS_EMI_ADDR_INFO mtk_wcn_emi_addr_info = {
 static int native_power(unsigned int on, unsigned int clock)
 {
  int ret, state;
+ u32 ip, hw, fw;
  if (clock != 1 || on > 1) return -EINVAL;
  mutex_lock(&session_lock);
  if (session_fault) { ret = session_fault; goto out; }
@@ -64,6 +65,11 @@ static int native_power(unsigned int on, unsigned int clock)
  if (on && !try_module_get(THIS_MODULE)) { ret = -ENODEV; goto out; }
  ret = on ? rephone_consys_session_start() : rephone_consys_session_stop();
  state = rephone_consys_session_state();
+ if (!ret && on) {
+  ret = rephone_consys_identity(&ip, &hw, &fw);
+  if (!ret) ret = mtk_wcn_soc_set_patch_info(ip, fw);
+  if (ret) { rephone_consys_session_stop(); state = rephone_consys_session_state(); }
+ }
  if (!ret && state != !!on) ret = -EIO;
  if (on) session_pinned = true;
  if (!ret) session_on = !!on;
