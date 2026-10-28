@@ -1561,7 +1561,15 @@
  *          and unregister & free AIS netdev during module exit.
  *------------------------------------------------------------------------------
  */
+#ifdef REPHONE_NATIVE_CONSYS
+/* The native function lifecycle powers firmware down completely. Tell Linux
+ * userspace that its network interfaces go away, instead of retaining an
+ * Android-controlled interface that can no longer service nl80211 requests.
+ */
+#define CFG_SUPPORT_PERSIST_NETDEV 0
+#else
 #define CFG_SUPPORT_PERSIST_NETDEV 1
+#endif
 
 
 /*------------------------------------------------------------------------------

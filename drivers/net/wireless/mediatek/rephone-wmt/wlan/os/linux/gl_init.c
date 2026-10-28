@@ -5698,7 +5698,10 @@ int32_t wlanOnWhenProbeSuccess(struct GLUE_INFO *prGlueInfo,
 	struct ADAPTER *prAdapter,
 	const u_int8_t bAtResetFlow)
 {
+
+#if CFG_SUPPORT_PERSIST_NETDEV
 	uint8_t i;
+#endif
 
 	DBGLOG(INIT, TRACE, "start.\n");
 
@@ -5928,7 +5931,10 @@ static int32_t wlanOffAtReset(void)
 	struct ADAPTER *prAdapter = NULL;
 	struct net_device *prDev = NULL;
 	struct GLUE_INFO *prGlueInfo = NULL;
+
+#if CFG_SUPPORT_PERSIST_NETDEV
 	uint8_t i;
+#endif
 
 	DBGLOG(INIT, INFO, "Driver Off during Reset\n");
 
@@ -6605,7 +6611,9 @@ static void wlanRemove(void)
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
 	u_int8_t fgResult = FALSE;
+#if CFG_SUPPORT_PERSIST_NETDEV
 	uint8_t i;
+#endif
 
 	DBGLOG(INIT, INFO, "Remove wlan!\n");
 
