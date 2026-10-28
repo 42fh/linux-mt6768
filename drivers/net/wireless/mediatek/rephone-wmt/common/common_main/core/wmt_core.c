@@ -1191,7 +1191,7 @@ static INT32 opfunc_hif_conf(P_WMT_OP pWmtOp)
 int rephone_wmt_configure_hif(void)
 {
  WMT_OP op = { 0 };
- int ret = wmt_lib_set_hif(STP_BTIF_FULL);
+ int ret = wmt_lib_set_hif((WMT_FM_COMM << 4) | STP_BTIF_FULL);
  if (ret) return ret;
  op.u4InfoBit = WMT_OP_HIF_BIT;
  memcpy(op.au4OpData, wmt_lib_get_hif(), sizeof(WMT_HIF_CONF));

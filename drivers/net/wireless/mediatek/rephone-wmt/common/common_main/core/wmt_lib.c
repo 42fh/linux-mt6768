@@ -698,6 +698,7 @@ INT32 wmt_lib_set_hif(ULONG hifconf)
 	case STP_BTIF_FULL:
 		pHif->hifType = WMT_HIF_BTIF;
 		mtk_wcn_stp_set_if_tx_type(STP_BTIF_IF_TX);
+		wmt_plat_set_comm_if_type(STP_BTIF_IF_TX);
 		break;
 	default:
 		WMT_WARN_FUNC("invalid stp mode: %lu %u\n", hifconf, val);
