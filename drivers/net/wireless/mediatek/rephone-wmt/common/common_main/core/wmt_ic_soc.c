@@ -40,6 +40,9 @@
 #include "wmt_fw_bounds.h"
 #include "osal_typedef.h"
 #include "wmt_ic.h"
+#ifdef REPHONE_NATIVE_CONSYS
+#include "../../../native/consys_native.h"
+#endif
 #include "wmt_core.h"
 #include "wmt_lib.h"
 #include "stp_core.h"
@@ -3199,7 +3202,9 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 	P_WMT_PATCH patchHdr = NULL;
 	PUINT8 pBuf = NULL;
 	PUINT8 pPatchBuf = NULL;
+#ifndef REPHONE_NATIVE_CONSYS
 	PUINT8 patchBuildTimeAddr;
+#endif
 	UINT32 patchSize;
 	PINT8 cDataTime = NULL;
 	UINT16 u2HwVer = 0;
@@ -3312,6 +3317,10 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 
 	/* Set FW patch buildtime into EMI for debugging */
 	if (emiInfo->emi_patch_mcu_buildtime_offset) {
+#ifdef REPHONE_NATIVE_CONSYS
+  if (!iRet) iRet = rephone_consys_memory_write(emiInfo->emi_patch_mcu_buildtime_offset,
+                                               cDataTime, PATCH_BUILD_TIME_SIZE);
+#else
 		patchBuildTimeAddr = ioremap(emiInfo->emi_ap_phy_addr +
 				emiInfo->emi_patch_mcu_buildtime_offset, PATCH_BUILD_TIME_SIZE);
 		if (patchBuildTimeAddr) {
@@ -3319,6 +3328,7 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 			iounmap(patchBuildTimeAddr);
 		} else
 			WMT_ERR_FUNC("ioremap fail\n");
+#endif
 	}
 done:
 	if (patchHdr != NULL) {
