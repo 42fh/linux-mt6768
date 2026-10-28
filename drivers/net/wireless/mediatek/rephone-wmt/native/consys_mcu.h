@@ -5,14 +5,20 @@
  */
 struct consys_boot_reg {
  unsigned int bank;
- u32 offset, mask, value;
+ u32 offset, mask, value, read_mask;
 };
+/* 180c1204: vendor explicitly names bit0 as ACK_ENABLE. The vendor writes
+ * 0x600 in the upper byte without checking retention. Rephone readback was0,
+ * while bit0 was changed and restored correctly. Preserve that vendor write,
+ * but do not invent readable semantics for the undocumented upper field.
+ * Raw before/programmed/after words stay available for review.
+ */
 static const struct consys_boot_reg boot_regs[CONSYS_BOOT_REGS] = {
- { 0, 0x200, 0x0000ffff, 0x00000708 }, /* co-clock: WMT_SOC.cfg flag1 */
- { 0, 0x204, 0x0000ff01, 0x00000600 },
- { 1, 0x150, 0x00200000, 0x00000000 }, /* EMI control: hardware mode */
- { 0, 0x600, 0x00800000, 0x00800000 }, /* toppose_restore_done */
- { 2, 0x034, 0x00180000, 0x00080000 }, /* WPLL setting */
+ { 0, 0x200, 0x0000ffff, 0x00000708, 0x0000ffff }, /* co-clock: WMT_SOC.cfg flag1 */
+ { 0, 0x204, 0x0000ff01, 0x00000600, 0x00000001 },
+ { 1, 0x150, 0x00200000, 0x00000000, 0x00200000 }, /* EMI control: hardware mode */
+ { 0, 0x600, 0x00800000, 0x00800000, 0x00800000 }, /* toppose_restore_done */
+ { 2, 0x034, 0x00180000, 0x00080000, 0x00180000 }, /* WPLL setting */
 };
 static void __iomem *boot_register(struct consys_native *d, unsigned int i)
 {
@@ -38,7 +44,8 @@ static int native_mcu_start(struct consys_native *d)
   d->boot.dirty |= BIT(i); /* before a potentially partial write */
   writel(value, reg);
   d->boot.programmed[i] = readl(reg);
-  if ((d->boot.programmed[i] & boot_regs[i].mask) != boot_regs[i].value)
+  if ((d->boot.programmed[i] & boot_regs[i].read_mask) !=
+      (boot_regs[i].value & boot_regs[i].read_mask))
    return -EIO;
  }
  dev_info(d->dev, "MCU diagnostic: prelude verified; releasing reset\n");
@@ -70,8 +77,8 @@ static int native_mcu_stop(struct consys_native *d)
           (d->boot.before[i] & boot_regs[i].mask);
   writel(value, reg);
   d->boot.after[i] = readl(reg);
-  if ((d->boot.after[i] & boot_regs[i].mask) !=
-      (d->boot.before[i] & boot_regs[i].mask))
+  if ((d->boot.after[i] & boot_regs[i].read_mask) !=
+      (d->boot.before[i] & boot_regs[i].read_mask))
    return quarantine(d, -EIO);
   d->boot.dirty &= ~BIT(i);
  }

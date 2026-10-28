@@ -412,8 +412,8 @@ static ssize_t prelude_show(struct device *dev, struct device_attribute *attr,
  ssize_t size = 0;
  mutex_lock(&owner_lock);
  for (i = 0; i < CONSYS_BOOT_REGS; i++)
-  size += sysfs_emit_at(buf, size, "%u %08x %08x %08x %08x\n", i,
-                       boot_regs[i].mask, d->boot.before[i],
+  size += sysfs_emit_at(buf, size, "%u %08x %08x %08x %08x %08x\n", i,
+                       boot_regs[i].mask, boot_regs[i].read_mask, d->boot.before[i],
                        d->boot.programmed[i], d->boot.after[i]);
  mutex_unlock(&owner_lock);
  return size;
