@@ -3,6 +3,8 @@
  * The transport owns no MMIO, firmware mappings, DMA or power registers.
  */
 #include <linux/module.h>
+#include <linux/firmware.h>
+#include <linux/usb.h> /* btmtk.h contains shared USB helper types */
 #include <linux/delay.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -10,6 +12,7 @@
 #include <linux/workqueue.h>
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
+#include "btmtk.h"
 #include "hci_uart.h" /* kernel H4 frame reassembly only; no UART registration */
 #include "wmt_exp.h"
 #include "stp_exp.h"
@@ -150,6 +153,39 @@ static int send_frame(struct hci_dev *hdev, struct sk_buff *skb)
  schedule_work(&d->tx_work);
  return 0;
 }
+/* Stock libbluetooth_mtk.so (saved UART handset vendor image) reads the first6 bytes
+ * of its438-byte NVRAM payload in display order and reverses them for FC1A.
+ * Keep the original440-byte record and verify its marker/checksum before use.
+ * RF calibration remains in WMT; further vendor preload fields are not guessed.
+ */
+static int setup_controller(struct hci_dev *hdev)
+{
+ const struct firmware *fw;
+ struct sk_buff *reply;
+ bdaddr_t address;
+ u8 checksum = 0;
+ unsigned int i;
+ int ret;
+ if (raw_only) return 0;
+ ret = request_firmware_direct(&fw, "rephone/BT_Addr", &hdev->dev);
+ if (ret) return ret;
+ if (fw->size != 440 || fw->data[438] != 0xaa) { ret = -EINVAL;goto out; }
+ for (i = 0; i < 438; i++)
+  checksum = i & 1 ? checksum ^ fw->data[i] : checksum + fw->data[i];
+ if (checksum != fw->data[439] || (fw->data[0] & 1) ||
+     !memchr_inv(fw->data, 0, 6)) { ret = -EINVAL;goto out; }
+ for (i = 0; i < 6; i++) address.b[i] = fw->data[5-i];
+ ret = btmtk_set_bdaddr(hdev, &address);
+ if (ret) goto out;
+ reply = __hci_cmd_sync(hdev, HCI_OP_READ_BD_ADDR, 0, NULL, HCI_INIT_TIMEOUT);
+ if (IS_ERR(reply)) { ret = PTR_ERR(reply);goto out; }
+ ret = reply->len == 7 && !reply->data[0] &&
+       !memcmp(reply->data + 1, address.b, 6) ? 0 : -EIO;
+ kfree_skb(reply);
+out:
+ release_firmware(fw);
+ return ret;
+}
 static int __init rephone_hci_init(void)
 {
  struct device_node *np;
@@ -170,6 +206,9 @@ static int __init rephone_hci_init(void)
  hci_set_drvdata(d->hdev, d);
  SET_HCIDEV_DEV(d->hdev, d->parent);
  d->hdev->bus = HCI_IPC;
+ d->hdev->manufacturer = 70;
+ d->hdev->setup = setup_controller;d->hdev->set_bdaddr = btmtk_set_bdaddr;
+ hci_set_quirk(d->hdev, HCI_QUIRK_NON_PERSISTENT_SETUP);
  if (raw_only) hci_set_quirk(d->hdev, HCI_QUIRK_RAW_DEVICE);
  d->hdev->open = open_controller;d->hdev->close = close_controller;
  d->hdev->flush = flush_controller;d->hdev->send = send_frame;
