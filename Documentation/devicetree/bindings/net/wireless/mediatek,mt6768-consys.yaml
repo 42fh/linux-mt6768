@@ -13,7 +13,7 @@ description: |
   The CONSYS controller owns shared MCU power/reset, radio supplies, interface
   pins and the firmware-memory remapping fields in infracfg. Its reserved firmware
   window is 4 MiB, aligned to 16 MiB, and separate from WLAN host DMA memory.
-  Local bring-up currently holds the MCU in reset; this binding does not claim
+  Local bring-up tests bounded MCU startup; this binding does not claim
   working firmware, WLAN DMA or radio operation. The external PMIC clock buffer
   remains firmware-controlled; reference specifies the 26 MHz input clock.
 
@@ -24,10 +24,14 @@ properties:
     items:
       - description: CONSYS MCU registers
       - description: CONSYS TOP_MISC_OFF registers
+      - description: CONSYS TOP_MISC_ON registers
+      - description: CONSYS AFE registers
   reg-names:
     items:
       - const: mcu
       - const: misc-off
+      - const: misc-on
+      - const: afe
   mediatek,infracfg:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: Shared infracfg syscon containing CONSYS remap fields

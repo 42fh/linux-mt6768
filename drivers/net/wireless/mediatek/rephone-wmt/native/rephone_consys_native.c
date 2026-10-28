@@ -25,19 +25,21 @@
 #include "consys_memory_types.h"
 #include "consys_native.h"
 #include "consys_rom.h"
+#include "consys_boot_types.h"
 
 static DEFINE_MUTEX(owner_lock);
 static struct device_node *held_node;
 static struct reset_control *held_reset;
 struct consys_native {
 	struct device *dev;
-	void __iomem *mcu, *misc;
+	void __iomem *mcu, *misc, *misc_on, *afe;
 	struct clk *clock;
 	struct regulator_bulk_data rails[3];
 	struct pinctrl *pinctrl;
 	struct pinctrl_state *active_pins, *sleep_pins;
 	struct regmap *infra;
 	struct consys_memory memory;
+	struct consys_boot boot;
 	bool active, quarantined, pinned;
 	bool rails_on, clock_on, pins_dirty, domain_on;
 	u32 ip, hw, fw;
@@ -101,7 +103,7 @@ static int quarantine(struct consys_native *d, int error)
 }
 
 /* Must be called with owner_lock held, including during failed acquisition. */
-static int release_resources(struct consys_native *d)
+static int quiesce_resources(struct consys_native *d)
 {
 	int ret;
 
@@ -116,6 +118,14 @@ static int release_resources(struct consys_native *d)
 		}
 		d->domain_on = false;
 	}
+	return 0;
+}
+static int release_resources(struct consys_native *d)
+{
+	int ret = quiesce_resources(d);
+
+	if (ret)
+		return ret;
 	/* Never remove memory access while CONN could still be a bus master. */
 	ret = memory_release(d);
 	if (ret)
@@ -281,10 +291,12 @@ static ssize_t table_show(struct device *dev, struct device_attribute *attr, cha
 static DEVICE_ATTR(before, 0444, table_show, NULL);
 static DEVICE_ATTR(programmed, 0444, table_show, NULL);
 static DEVICE_ATTR(after, 0444, table_show, NULL);
-/* All files are obtained and validated before a power/MPU lease. This diagnostic
- * never releases MCU reset. No BTIF/WLAN client or DMA engine is started.
+/* All files are validated before power/MPU acquisition. Stage-only keeps MCU
+ * reset held; the separately triggered start test runs a bounded MCU handshake.
+ * No BTIF/WLAN client or host DMA engine is started.
  */
-static int stage_roms(struct consys_native *d)
+#include "consys_mcu.h"
+static int stage_roms(struct consys_native *d, bool start)
 {
  const struct firmware *images[CONSYS_ROM_COUNT] = { NULL };
  void __iomem *emi = NULL;
@@ -335,9 +347,32 @@ static int stage_roms(struct consys_native *d)
   }
   d->staged_images++;
  }
+ if (start) {
+  static const u32 buildtime_offsets[] = { 0x68320, 0x68300, 0x68310 };
+  for (i = 0; i < CONSYS_ROM_COUNT; i++) {
+   memcpy_toio(emi + buildtime_offsets[i], images[i]->data, 15);
+   memcpy_fromio(check, emi + buildtime_offsets[i], 16);
+   if (memcmp(check, images[i]->data, 15) || check[15]) {
+    ret = -EIO;
+    goto restore;
+   }
+  }
+  ret = native_mcu_start(d);
+  d->boot.start_error = ret;
+ }
 restore:
+ if (start) {
+  cleanup = native_mcu_stop(d);
+  if (cleanup) {
+   /* The domain may still be a bus master: do not clear memory or its lease. */
+   if (emi)
+    iounmap(emi);
+   ret = cleanup;
+   goto free;
+  }
+ }
  if (emi) {
-  /* Reset remains held; leave no executable image behind after this test. */
+  /* MCU is reset; start tests also stopped CONN before clearing. */
   memset_io(emi, 0, d->memory.size);
   for (offset = 0; offset < d->memory.size; offset += SZ_1K) {
    memcpy_fromio(check, emi + offset, SZ_1K);
@@ -355,6 +390,57 @@ free:
  kfree(check);
  return ret;
 }
+static ssize_t startup_show(struct device *dev, struct device_attribute *attr,
+                            char *buf)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ ssize_t size;
+ mutex_lock(&owner_lock);
+ size = sysfs_emit(buf, "runs=%u released=%u stopped=%u ready_before=%08x ready_after=%08x dirty=%08x start_error=%d error=%d\n",
+                   d->boot.runs, d->boot.released, d->boot.stopped,
+                   d->boot.ready_before, d->boot.ready_after, d->boot.dirty,
+                   d->boot.start_error, d->boot.error);
+ mutex_unlock(&owner_lock);
+ return size;
+}
+static DEVICE_ATTR_RO(startup);
+static ssize_t prelude_show(struct device *dev, struct device_attribute *attr,
+                            char *buf)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ unsigned int i;
+ ssize_t size = 0;
+ mutex_lock(&owner_lock);
+ for (i = 0; i < CONSYS_BOOT_REGS; i++)
+  size += sysfs_emit_at(buf, size, "%u %08x %08x %08x %08x\n", i,
+                       boot_regs[i].mask, d->boot.before[i],
+                       d->boot.programmed[i], d->boot.after[i]);
+ mutex_unlock(&owner_lock);
+ return size;
+}
+static DEVICE_ATTR_RO(prelude);
+static ssize_t start_store(struct device *dev, struct device_attribute *attr,
+                           const char *buf, size_t count)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ int ret;
+ if (!sysfs_streq(buf, "start"))
+  return -EINVAL;
+ if (!mutex_trylock(&owner_lock))
+  return -EBUSY;
+ if (d->active || d->quarantined || d->boot.runs) {
+  mutex_unlock(&owner_lock);
+  return -EBUSY;
+ }
+ memset(&d->boot, 0, sizeof(d->boot));
+ d->boot.runs = 1; /* one shot; no retry after a failed or successful MCU boot */
+ ret = stage_roms(d, true);
+ d->boot.error = ret;
+ d->last_error = ret;
+ mutex_unlock(&owner_lock);
+ return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(start);
 static ssize_t staging_show(struct device *dev, struct device_attribute *attr,
                             char *buf)
 {
@@ -381,7 +467,7 @@ static ssize_t stage_store(struct device *dev, struct device_attribute *attr,
   return -EBUSY;
  }
  d->staging_runs++;
- ret = stage_roms(d);
+ ret = stage_roms(d, false);
  d->staging_error = ret;
  d->last_error = ret;
  mutex_unlock(&owner_lock);
@@ -411,7 +497,7 @@ static ssize_t cycle_store(struct device *dev, struct device_attribute *attr,
 	return ret ? ret : count;
 }
 static DEVICE_ATTR_WO(cycle);
-static struct attribute *native_attrs[] = { &dev_attr_stage.attr, &dev_attr_staging.attr, &dev_attr_state.attr, &dev_attr_cycle.attr, &dev_attr_remap.attr, &dev_attr_before.attr,
+static struct attribute *native_attrs[] = { &dev_attr_start.attr, &dev_attr_startup.attr, &dev_attr_prelude.attr, &dev_attr_stage.attr, &dev_attr_staging.attr, &dev_attr_state.attr, &dev_attr_cycle.attr, &dev_attr_remap.attr, &dev_attr_before.attr,
  &dev_attr_programmed.attr, &dev_attr_after.attr, NULL };
 ATTRIBUTE_GROUPS(native);
 
@@ -434,6 +520,12 @@ static int native_probe(struct platform_device *pdev)
 	d->misc = devm_platform_ioremap_resource_byname(pdev, "misc-off");
 	if (IS_ERR(d->misc))
 		return PTR_ERR(d->misc);
+	d->misc_on = devm_platform_ioremap_resource_byname(pdev, "misc-on");
+	if (IS_ERR(d->misc_on))
+		return PTR_ERR(d->misc_on);
+	d->afe = devm_platform_ioremap_resource_byname(pdev, "afe");
+	if (IS_ERR(d->afe))
+		return PTR_ERR(d->afe);
 	d->infra = syscon_regmap_lookup_by_phandle(d->dev->of_node, "mediatek,infracfg");
 	if (IS_ERR(d->infra))
 		return PTR_ERR(d->infra);
@@ -570,4 +662,4 @@ static void __exit native_exit(void)
 module_init(native_init);
 module_exit(native_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Native MT6768 CONSYS reset-held resource and memory owner");
+MODULE_DESCRIPTION("Native MT6768 CONSYS owner with bounded MCU-start diagnostic");
