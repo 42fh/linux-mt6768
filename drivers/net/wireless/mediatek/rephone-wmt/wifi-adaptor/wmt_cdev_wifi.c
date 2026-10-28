@@ -300,10 +300,12 @@ static file_buf_handler buf_handler[BUF_TYPE_NUM];
 static void *buf_handler_ctx[BUF_TYPE_NUM];
 void register_file_buf_handler(file_buf_handler handler, void *handler_ctx, uint8_t ucType)
 {
+ mutex_lock(&wr_mtx);
 	if (ucType < BUF_TYPE_NUM) {
 		buf_handler[ucType] = handler;
 		buf_handler_ctx[ucType] = handler_ctx;
 	}
+ mutex_unlock(&wr_mtx);
 }
 EXPORT_SYMBOL(register_file_buf_handler);
 
@@ -707,7 +709,9 @@ ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t count, loff
 						break;
 					if (wait_cnt % 20 == 0)
 						WIFI_ERR_FUNC("Wi-Fi driver is not ready for 2s\n");
+					mutex_unlock(&wr_mtx);
 					msleep(100);
+					mutex_lock(&wr_mtx);
 					wait_cnt++;
 				}
 
@@ -737,7 +741,9 @@ ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t count, loff
 						break;
 					if (wait_cnt % 20 == 0)
 						WIFI_ERR_FUNC("Wi-Fi driver is not ready for 2s\n");
+					mutex_unlock(&wr_mtx);
 					msleep(100);
+					mutex_lock(&wr_mtx);
 					wait_cnt++;
 				}
 

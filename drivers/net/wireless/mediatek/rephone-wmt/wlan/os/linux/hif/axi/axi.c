@@ -93,6 +93,7 @@
 #include <linux/srcu.h>
 DEFINE_STATIC_SRCU(native_glue_srcu);
 static int native_csr_error;
+static int native_probe_error;
 static bool native_dma_lease, native_module_pin;
 static int native_dma_fault;
 static struct GLUE_INFO *native_probe_glue;
@@ -664,6 +665,7 @@ static void axiCsrIounmap(struct platform_device *pdev)
 }
 
 #if AXI_CFG_PREALLOC_MEMORY_BUFFER
+#ifndef REPHONE_NATIVE_CONSYS
 static bool axiGetRsvMemSizeRsvedByKernel(struct platform_device *pdev)
 {
 #ifdef CONFIG_OF
@@ -692,6 +694,7 @@ static bool axiGetRsvMemSizeRsvedByKernel(struct platform_device *pdev)
 #endif
 }
 
+#endif
 static bool axiAllocRsvMem(uint32_t u4Size, struct HIF_MEM *prMem)
 {
 	/* 8 bytes alignment, bounded without wrapping either sum. */
@@ -1073,6 +1076,9 @@ free_hif:
 unmap:
  axiCsrIounmap(pdev);
 exit:
+#ifdef REPHONE_NATIVE_CONSYS
+ native_probe_error = ret;
+#endif
  if (ret) { platform_set_drvdata(pdev, NULL);g_prPlatDev = NULL;prChipInfo->pdev = NULL; }
 	DBGLOG(INIT, INFO, "mtk_axi_probe() done, ret: %d\n", ret);
 	return ret;
@@ -1139,6 +1145,7 @@ uint32_t glRegisterBus(probe_card pfProbe, remove_card pfRemove)
 
 #ifdef REPHONE_NATIVE_CONSYS
  mtk_axi_driver.driver.suppress_bind_attrs = true;
+ native_probe_error = -ENODEV;
 #endif
 	mtk_axi_driver.probe = mtk_axi_probe;
 	mtk_axi_driver.remove = mtk_axi_remove;
@@ -1148,6 +1155,13 @@ uint32_t glRegisterBus(probe_card pfProbe, remove_card pfRemove)
 
 	ret = (platform_driver_register(&mtk_axi_driver) == 0) ?
 			WLAN_STATUS_SUCCESS : WLAN_STATUS_FAILURE;
+#ifdef REPHONE_NATIVE_CONSYS
+ if (ret == WLAN_STATUS_SUCCESS && native_probe_error) {
+  /* platform_driver_register can succeed even if every device probe failed. */
+  platform_driver_unregister(&mtk_axi_driver);
+  return WLAN_STATUS_FAILURE;
+ }
+#endif
 	return ret;
 }
 

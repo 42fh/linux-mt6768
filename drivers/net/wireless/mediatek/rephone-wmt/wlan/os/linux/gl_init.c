@@ -3441,6 +3441,13 @@ static void wlanDestroyAllWdev(void)
 	int i = 0;
 #endif
 
+#if CFG_WLAN_ASSISTANT_NVRAM
+ /* Adapter writes and retirement share wr_mtx; drain the handler before
+  * freeing its module text and wireless-device state.
+  */
+ register_file_buf_handler(NULL, NULL, ENUM_BUF_TYPE_NVRAM);
+#endif
+
 	WIPHY_PRIV(wlanGetWiphy(), prGlueInfo);
 	kalMemFree(prGlueInfo, VIR_MEM_TYPE, sizeof(struct GLUE_INFO));
 
@@ -6931,6 +6938,13 @@ static int initWlan(void)
 #endif
 
 	if (ret == -EIO) {
+  wlanDestroyAllWdev();
+#if WLAN_INCLUDE_PROC
+  procUninitProcFs();
+#endif
+#if WLAN_INCLUDE_SYS
+  sysUninitSysFs();
+#endif
 		kalUninitIOBuffer();
 		return ret;
 	}
