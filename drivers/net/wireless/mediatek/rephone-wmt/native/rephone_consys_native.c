@@ -29,6 +29,7 @@
 #include "consys_boot_types.h"
 
 static DEFINE_MUTEX(owner_lock);
+static bool sleep_preparing;
 static struct device_node *held_node;
 static struct reset_control *held_reset;
 struct consys_native {
@@ -175,6 +176,8 @@ static int acquire_resources(struct consys_native *d)
 {
 	int ret, cleanup;
 
+	if (sleep_preparing)
+		return -EBUSY;
 	if (d->quarantined)
 		return -EUCLEAN;
 	if (d->active)
@@ -934,6 +937,39 @@ static void native_remove(struct platform_device *pdev)
 	owner = NULL;
 	mutex_unlock(&owner_lock);
 }
+/* No live-firmware retention/resume protocol has been validated yet. Refuse
+ * system sleep with any live/uncertain lease instead of silently suspending a
+ * DMA-capable owner. For an idle owner, block new acquisitions until complete.
+ * This guards all system-sleep variants, not ordinary display blanking.
+ */
+static int native_prepare(struct device *dev)
+{
+ struct consys_native *d = dev_get_drvdata(dev);
+ int ret = 0;
+ mutex_lock(&owner_lock);
+ if (d->active || d->quarantined || d->pinned || d->rom_map ||
+     d->wlan_dma_active || d->dma.dirty || d->dma.armed ||
+     d->memory.mpu_dirty || d->memory.remap_dirty[0] ||
+     d->memory.remap_dirty[1] || d->rails_on || d->clock_on ||
+     d->pins_dirty || d->domain_on) {
+  dev_err(dev, "System sleep requires verified radio shutdown; live retention is unsupported\n");
+  ret = -EBUSY;
+ } else {
+  sleep_preparing = true;
+ }
+ mutex_unlock(&owner_lock);
+ return ret;
+}
+static void native_complete(struct device *dev)
+{
+ mutex_lock(&owner_lock);
+ sleep_preparing = false;
+ mutex_unlock(&owner_lock);
+}
+static const struct dev_pm_ops native_pm_ops = {
+ .prepare = native_prepare,
+ .complete = native_complete,
+};
 static const struct of_device_id native_of_match[] = {
 	{ .compatible = "mediatek,mt6768-consys" }, { }
 };
@@ -943,6 +979,7 @@ static struct platform_driver native_driver = {
 	.remove = native_remove,
 	.driver = {
 		.name = "rephone-consys-native",
+  .pm = &native_pm_ops,
 		.of_match_table = native_of_match,
 		.dev_groups = native_groups,
 		.suppress_bind_attrs = true,
