@@ -55,24 +55,28 @@ static const struct mtk_clk_desc audio_desc = {
 	.num_clks = ARRAY_SIZE(audio_clks),
 };
 
+/* Child lifecycle follows the MT8183 audio clock provider. */
 static int clk_mt6768_audio_probe(struct platform_device *pdev)
 {
-	int r;
+	int ret;
 
-	r = mtk_clk_simple_probe(pdev);
-	if (r)
-		return r;
+	ret = mtk_clk_simple_probe(pdev);
+	if (ret)
+		return ret;
 
-	r = devm_of_platform_populate(&pdev->dev);
-	if (r)
+	ret = devm_of_platform_populate(&pdev->dev);
+	if (ret) {
+		/* Population can fail after creating some children. */
+		of_platform_depopulate(&pdev->dev);
 		mtk_clk_simple_remove(pdev);
+	}
 
-	return r;
+	return ret;
 }
 
 static void clk_mt6768_audio_remove(struct platform_device *pdev)
 {
-	of_platform_depopulate(&pdev->dev);
+	devm_of_platform_depopulate(&pdev->dev);
 	mtk_clk_simple_remove(pdev);
 }
 
