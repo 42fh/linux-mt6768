@@ -65,9 +65,8 @@ int mt6768_afe_gpio_init(struct mtk_base_afe *afe)
 
 	aud_pinctrl = devm_pinctrl_get(afe->dev);
 	if (IS_ERR(aud_pinctrl)) {
-		dev_warn(afe->dev, "%s(), cannot get aud_pinctrl, using defaults\n",
-			__func__);
-		return 0;
+		return dev_err_probe(afe->dev, PTR_ERR(aud_pinctrl),
+				     "Audio pinctrl unavailable\n");
 	}
 
 	for (i = 0; i < ARRAY_SIZE(aud_gpios); i++) {
@@ -86,24 +85,32 @@ int mt6768_afe_gpio_init(struct mtk_base_afe *afe)
 static int mt6768_afe_gpio_select(struct mtk_base_afe *afe,
 				  enum mt6768_afe_gpio type)
 {
-	if (!aud_pinctrl || type < 0 || type >= MT6768_AFE_GPIO_GPIO_NUM)
-		return 0;
+	if (IS_ERR_OR_NULL(aud_pinctrl) ||
+	    type < 0 || type >= MT6768_AFE_GPIO_GPIO_NUM)
+		return -EINVAL;
 
 	if (!aud_gpios[type].gpio_prepare || !aud_gpios[type].gpioctrl)
-		return 0;
+		return -ENOENT;
 
 	return pinctrl_select_state(aud_pinctrl, aud_gpios[type].gpioctrl);
 }
 
 static int mt6768_afe_gpio_adda_dl(struct mtk_base_afe *afe, bool enable)
 {
+	int ret, cleanup;
+
 	if (enable) {
-		mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MOSI_ON);
-		return mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_DAT_MOSI_ON);
-	} else {
-		mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_DAT_MOSI_OFF);
-		return mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MOSI_OFF);
+		ret = mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MOSI_ON);
+		if (ret)
+			return ret;
+		ret = mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_DAT_MOSI_ON);
+		if (ret)
+			mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MOSI_OFF);
+		return ret;
 	}
+	ret = mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_DAT_MOSI_OFF);
+	cleanup = mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MOSI_OFF);
+	return ret ? ret : cleanup;
 }
 
 static int mt6768_afe_gpio_adda_ul(struct mtk_base_afe *afe, bool enable)

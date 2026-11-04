@@ -323,6 +323,47 @@ static struct snd_soc_card mt6768_mt6358_card = {
 	.num_dapm_routes = ARRAY_SIZE(mt6768_mt6358_dapm_routes),
 };
 
+/* Rephone headphone bring-up: one playback FE and the actual PMIC BE. */
+static int rephone_headphone_startup(struct snd_pcm_substream *substream)
+{
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	int ret;
+
+	ret = snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_RATE,
+					 48000, 48000);
+	if (ret < 0)
+		return ret;
+	ret = snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_CHANNELS,
+					 2, 2);
+	if (ret < 0)
+		return ret;
+	return snd_pcm_hw_constraint_mask64(runtime, SNDRV_PCM_HW_PARAM_FORMAT,
+					    SNDRV_PCM_FMTBIT_S16_LE);
+}
+
+static const struct snd_soc_ops rephone_headphone_ops = {
+	.startup = rephone_headphone_startup,
+};
+
+static struct snd_soc_dai_link rephone_headphone_links[] = {
+	{
+		.name = "Headphone Playback",
+		.stream_name = "Headphone Playback",
+		.trigger = { SND_SOC_DPCM_TRIGGER_PRE, SND_SOC_DPCM_TRIGGER_PRE },
+		.dynamic = 1,
+		.playback_only = 1,
+		.ops = &rephone_headphone_ops,
+		SND_SOC_DAILINK_REG(playback1),
+	},
+	{
+		.name = "Primary Codec",
+		.no_pcm = 1,
+		.playback_only = 1,
+		.init = mt6768_mt6358_codec_init,
+		SND_SOC_DAILINK_REG(primary_codec),
+	},
+};
+
 static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 {
 	struct snd_soc_card *card = &mt6768_mt6358_card;
@@ -331,6 +372,16 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 	struct snd_soc_dai_link *dai_link;
 	int ret, i;
 
+	if (of_device_is_compatible(pdev->dev.of_node, "gigaset,rephone-audio")) {
+		card->name = "Rephone Headphones";
+		card->driver_name = "Rephone_Headpho";
+		card->dai_link = rephone_headphone_links;
+		card->num_links = ARRAY_SIZE(rephone_headphone_links);
+		/* First entries describe only the physical headphone endpoint. */
+		card->num_controls = 1;
+		card->num_dapm_widgets = 1;
+		card->num_dapm_routes = 2;
+	}
 	card->dev = &pdev->dev;
 
 	platform_node = of_parse_phandle(pdev->dev.of_node,
@@ -404,6 +455,7 @@ out_platform:
 }
 
 static const struct of_device_id mt6768_mt6358_dt_match[] = {
+	{ .compatible = "gigaset,rephone-audio", },
 	{ .compatible = "mediatek,mt6768-sound", },
 	{ .compatible = "mediatek,mt6768-mt6358-sound", },
 	{}

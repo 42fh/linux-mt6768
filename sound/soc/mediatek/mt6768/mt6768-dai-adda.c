@@ -111,12 +111,10 @@ static int mtk_adda_dl_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
-		mt6768_afe_gpio_request(afe, true, MT6768_DAI_ADDA, 0);
-		break;
+		return mt6768_afe_gpio_request(afe, true, MT6768_DAI_ADDA, 0);
 	case SND_SOC_DAPM_POST_PMD:
 		usleep_range(125, 135);
-		mt6768_afe_gpio_request(afe, false, MT6768_DAI_ADDA, 0);
-		break;
+		return mt6768_afe_gpio_request(afe, false, MT6768_DAI_ADDA, 0);
 	default:
 		break;
 	}
