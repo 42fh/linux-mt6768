@@ -207,63 +207,36 @@ int mt6768_afe_enable_clock(struct mtk_base_afe *afe)
 	int ret;
 
 	ret = clk_prepare_enable(afe_priv->clk[CLK_INFRA_AXI]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_INFRA_AXI], ret);
+	if (ret)
 		return ret;
-	}
-
 	ret = clk_prepare_enable(afe_priv->clk[CLK_INFRA_26M]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_INFRA_26M], ret);
-		goto CLK_INFRA_26M_ERR;
-	}
-
+	if (ret)
+		goto err_axi;
 	ret = clk_prepare_enable(afe_priv->clk[CLK_MUX_AUDIO]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_MUX_AUDIO], ret);
-		goto CLK_MUX_AUDIO_ERR;
-	}
+	if (ret)
+		goto err_26m;
 	ret = clk_set_parent(afe_priv->clk[CLK_MUX_AUDIO],
 			     afe_priv->clk[CLK_CLK26M]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-			__func__, aud_clks[CLK_MUX_AUDIO],
-			aud_clks[CLK_CLK26M], ret);
-		goto CLK_MUX_AUDIO_ERR;
-	}
-
+	if (ret)
+		goto err_audio;
 	ret = clk_prepare_enable(afe_priv->clk[CLK_MUX_AUDIOINTBUS]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_MUX_AUDIOINTBUS], ret);
-		goto CLK_MUX_AUDIO_INTBUS_ERR;
-	}
+	if (ret)
+		goto err_audio;
 	ret = mt6768_set_audio_int_bus_parent(afe, CLK_TOP_SYSPLL1_D4);
 	if (ret)
-		goto CLK_MUX_AUDIO_INTBUS_PARENT_ERR;
-
+		goto err_intbus;
 	ret = clk_prepare_enable(afe_priv->clk[CLK_AFE]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_AFE], ret);
-		goto CLK_AFE_ERR;
-	}
+	if (!ret)
+		return 0;
 
-	return 0;
-
-CLK_AFE_ERR:
-	clk_disable_unprepare(afe_priv->clk[CLK_AFE]);
-CLK_MUX_AUDIO_INTBUS_PARENT_ERR:
 	mt6768_set_audio_int_bus_parent(afe, CLK_CLK26M);
-CLK_MUX_AUDIO_INTBUS_ERR:
+err_intbus:
 	clk_disable_unprepare(afe_priv->clk[CLK_MUX_AUDIOINTBUS]);
-CLK_MUX_AUDIO_ERR:
+err_audio:
 	clk_disable_unprepare(afe_priv->clk[CLK_MUX_AUDIO]);
-CLK_INFRA_26M_ERR:
+err_26m:
 	clk_disable_unprepare(afe_priv->clk[CLK_INFRA_26M]);
+err_axi:
 	clk_disable_unprepare(afe_priv->clk[CLK_INFRA_AXI]);
 	return ret;
 }

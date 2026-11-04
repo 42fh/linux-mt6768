@@ -448,6 +448,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = DL1_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = DL1_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -477,6 +478,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = DL12_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = DL12_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -506,6 +508,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = DL2_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = DL2_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -535,6 +538,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = DL3_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = DL3_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -565,6 +569,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = MOD_DAI_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = MOD_DAI_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -588,6 +593,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = VUL_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = VUL_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -614,6 +620,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = VUL_DATA2_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = VUL12_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -637,6 +644,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = VUL2_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = VUL2_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -660,6 +668,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = AWB_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = AWB_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -683,6 +692,7 @@ static const struct mtk_base_memif_data memif_data[MT6768_MEMIF_NUM] = {
 		.enable_reg = AFE_DAC_CON0,
 		.enable_shift = AWB2_ON_SFT,
 		.hd_reg = AFE_MEMIF_HD_MODE,
+		.hd_align_reg = -1,
 		.hd_shift = AWB2_HD_SFT,
 		.agent_disable_reg = -1,
 		.agent_disable_shift = -1,
@@ -830,7 +840,7 @@ static const struct regmap_config mt6768_afe_regmap_config = {
 	.val_bits = 32,
 	.volatile_reg = mt6768_is_volatile_reg,
 	.max_register = AFE_MAX_REGISTER,
-	.num_reg_defaults_raw = AFE_MAX_REGISTER,
+	.num_reg_defaults_raw = AFE_MAX_REGISTER / 4 + 1,
 	.cache_type = REGCACHE_FLAT,
 };
 
@@ -878,15 +888,27 @@ static irqreturn_t mt6768_afe_irq_handler(int irq_id, void *dev)
 static int mt6768_afe_runtime_suspend(struct device *dev)
 {
 	struct mtk_base_afe *afe = dev_get_drvdata(dev);
+	struct mt6768_afe_private *afe_priv = afe->platform_priv;
+	unsigned int value;
+	int ret;
 
-	if (!afe->regmap)
+	if (!afe->regmap || afe_priv->pm_runtime_bypass_reg_ctl)
 		goto skip_regmap;
 
-	/* disable AFE */
-	regmap_update_bits(afe->regmap, AFE_DAC_CON0, 0x1, 0x0);
+	ret = regmap_update_bits(afe->regmap, AFE_DAC_CON0, 0x1, 0x0);
+	if (ret)
+		return ret;
 
-	/* clear all irq status */
-	regmap_update_bits(afe->regmap, AFE_IRQ_MCU_CLR, 0xffff, 0xffff);
+	/* Keep clocks available if the AFE has not finished draining. */
+	ret = regmap_read_poll_timeout(afe->regmap, AFE_DAC_MON, value,
+				      !(value & AFE_ON_RETM_MASK_SFT),
+				      20, 1000000);
+	if (ret)
+		return ret;
+
+	ret = regmap_write(afe->regmap, AFE_IRQ_MCU_CLR, 0xffff);
+	if (ret)
+		return ret;
 
 	regcache_cache_only(afe->regmap, true);
 	regcache_mark_dirty(afe->regmap);
@@ -899,35 +921,48 @@ skip_regmap:
 static int mt6768_afe_runtime_resume(struct device *dev)
 {
 	struct mtk_base_afe *afe = dev_get_drvdata(dev);
+	struct mt6768_afe_private *afe_priv = afe->platform_priv;
 	int ret;
 
 	ret = mt6768_afe_enable_clock(afe);
 	if (ret)
 		return ret;
 
-	if (!afe->regmap)
+	if (!afe->regmap || afe_priv->pm_runtime_bypass_reg_ctl)
 		return 0;
 
 	regcache_cache_only(afe->regmap, false);
-	regcache_sync(afe->regmap);
+	ret = regcache_sync(afe->regmap);
+	if (ret)
+		goto err_cache;
 
-	/* enable audio sys DCM for power saving */
-	regmap_update_bits(afe->regmap, AUDIO_TOP_CON0, 0x1 << 29, 0x1 << 29);
+	/* Enable audio sys DCM and select 8_24 for 32-bit CPU writes. */
+	ret = regmap_update_bits(afe->regmap, AUDIO_TOP_CON0, BIT(29), BIT(29));
+	if (ret)
+		goto err_cache;
+	ret = regmap_update_bits(afe->regmap, AFE_MEMIF_MSB, BIT(28), 0);
+	if (ret)
+		goto err_cache;
 
-	/* force cpu use 8_24 format when writing 32bit data */
-	regmap_update_bits(afe->regmap, AFE_MEMIF_MSB, 1 << 28, 0 << 28);
+	ret = regmap_write(afe->regmap, AFE_CONN_24BIT, 0xffffffff);
+	if (ret)
+		goto err_cache;
+	ret = regmap_write(afe->regmap, AFE_CONN_24BIT_1, 0xffffffff);
+	if (ret)
+		goto err_cache;
+	ret = regmap_update_bits(afe->regmap, AFE_IRQ_MCU_EN, 0xffff, 0xffff);
+	if (ret)
+		goto err_cache;
 
-	/* set all output port to 24bit */
-	regmap_write(afe->regmap, AFE_CONN_24BIT, 0xffffffff);
-	regmap_write(afe->regmap, AFE_CONN_24BIT_1, 0xffffffff);
-
-	/* unmask MCU interrupts */
-	regmap_update_bits(afe->regmap, AFE_IRQ_MCU_EN, 0xffff, 0xffff);
-
-	/* enable AFE */
-	regmap_update_bits(afe->regmap, AFE_DAC_CON0, 0x1, 0x1);
-
-	return 0;
+	/* This is the final operation: failures above leave the AFE off. */
+	ret = regmap_update_bits(afe->regmap, AFE_DAC_CON0, 0x1, 0x1);
+	if (!ret)
+		return 0;
+err_cache:
+	regcache_cache_only(afe->regmap, true);
+	regcache_mark_dirty(afe->regmap);
+	mt6768_afe_disable_clock(afe);
+	return ret;
 }
 
 static int mt6768_dai_memif_register(struct mtk_base_afe *afe)
@@ -1021,7 +1056,7 @@ static int mt6768_afe_pcm_dev_probe(struct platform_device *pdev)
 
 	afe_priv->pm_runtime_bypass_reg_ctl = true;
 	ret = pm_runtime_resume_and_get(dev);
-	if (ret) {
+	if (ret < 0) {
 		afe_priv->pm_runtime_bypass_reg_ctl = false;
 		goto err_pm_disable;
 	}
@@ -1039,7 +1074,9 @@ static int mt6768_afe_pcm_dev_probe(struct platform_device *pdev)
 	regcache_mark_dirty(afe->regmap);
 
 	/* pinctrl init */
-	mt6768_afe_gpio_init(afe);
+	ret = mt6768_afe_gpio_init(afe);
+	if (ret)
+		goto err_pm_disable;
 
 	/* init memif */
 	afe->memif_size = MT6768_MEMIF_NUM;
