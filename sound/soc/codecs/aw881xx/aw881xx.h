@@ -189,6 +189,10 @@ struct aw881xx {
 	struct mutex lock;
 	struct mutex i2c_lock;
 	int io_error; /* Fatal transport fault: reset asserted until reprobe. */
+	u8 io_reg;
+	u16 io_len;
+	int initialization_error;
+	bool initialized;
 	struct aw881xx_monitor monitor;
 	struct aw881xx_cali_attr cali_attr;
 	aw_snd_soc_codec_t *codec;

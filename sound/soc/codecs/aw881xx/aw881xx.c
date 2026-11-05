@@ -204,6 +204,8 @@ static int aw881xx_i2c_writes(struct aw881xx *aw881xx,
 
 	if (aw881xx->io_error)
 		return aw881xx->io_error;
+	aw881xx->io_reg = reg_addr;
+	aw881xx->io_len = len;
 	data = kmalloc(len + 1, GFP_KERNEL);
 	if (data == NULL) {
 		aw_dev_err(aw881xx->dev, "%s: can not allocate memory\n",
@@ -251,6 +253,8 @@ static int aw881xx_i2c_reads(struct aw881xx *aw881xx,
 
 	if (aw881xx->io_error)
 		return aw881xx->io_error;
+	aw881xx->io_reg = reg_addr;
+	aw881xx->io_len = data_len;
 	ret = i2c_transfer(aw881xx->i2c->adapter, msg, ARRAY_SIZE(msg));
 	if (ret < 0) {
 		aw_dev_err(aw881xx->dev, "%s: transfer failed.", __func__);
@@ -2700,6 +2704,8 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 	mutex_lock(&aw881xx->lock);
 	/*aw device init*/
 	ret = aw881xx_device_init(aw881xx, aw_cfg);
+	aw881xx->initialization_error = ret;
+	aw881xx->initialized = !ret;
 	if (ret < 0) {
 		aw_dev_info(aw881xx->dev, "%s:dev init failed\n", __func__);
 		mutex_unlock(&aw881xx->lock);
@@ -3702,9 +3708,11 @@ static ssize_t bringup_show(struct device *dev, struct device_attribute *attr,
 	count = sysfs_emit(buf,
 		"{\"io_error\":%d,\"read_error\":%d,\"firmware_status\":%u,"
 		"\"power_status\":%u,\"bringup_mute\":%u,\"id\":%u,"
-		"\"sysst\":%u,\"sysctrl\":%u,\"i2sctrl\":%u,\"pwmctrl\":%u,\"wdt\":%u}\n",
+		"\"sysst\":%u,\"sysctrl\":%u,\"i2sctrl\":%u,\"pwmctrl\":%u,\"wdt\":%u,\"io_reg\":%u,\"io_len\":%u,\"initialization_error\":%d,\"initialized\":%u,\"probed_id\":%u,\"product_id\":%u}\n",
 		aw->io_error, ret, aw->fw_status, aw->status, READ_ONCE(bringup_mute),
-		values[0], values[1], values[2], values[3], values[4], values[5]);
+		values[0], values[1], values[2], values[3], values[4], values[5],
+		aw->io_reg, aw->io_len, aw->initialization_error, aw->initialized,
+		aw->chipid, aw->pid);
 	mutex_unlock(&aw->lock);
 	return count;
 }
