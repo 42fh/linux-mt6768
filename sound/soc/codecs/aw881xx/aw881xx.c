@@ -2107,10 +2107,17 @@ static int aw881xx_startup(struct snd_pcm_substream *substream,
 	aw_snd_soc_codec_t *codec = aw_get_codec(dai);
 	struct aw881xx *aw881xx =
 		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	int ret;
 
-	aw_dev_info(aw881xx->dev, "%s: enter\n", __func__);
-
-	return 0;
+	/* Firmware work owns the mutex; opening a PCM must not wait for upload. */
+	if (!smp_load_acquire(&aw881xx->initialized)) {
+		ret = READ_ONCE(aw881xx->initialization_error);
+		if (ret)
+			return ret;
+		ret = READ_ONCE(aw881xx->io_error);
+		return ret ? ret : -EAGAIN;
+	}
+	return READ_ONCE(aw881xx->io_error);
 }
 
 static int aw881xx_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
@@ -2661,6 +2668,7 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 
 	aw881xx->fw_status = AW881XX_FW_FAILED;
 	if (!cont) {
+		WRITE_ONCE(aw881xx->initialization_error, -ENOENT);
 		aw_dev_err(aw881xx->dev, "%s:failed to read %s\n",
 			__func__, AW881XX_ACF_FILE);
 		release_firmware(cont);
@@ -2674,6 +2682,7 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 	if (g_awinic_cfg == NULL) {
 		aw_cfg = vzalloc(struct_size(aw_cfg, data, cont->size));
 		if (aw_cfg == NULL) {
+			WRITE_ONCE(aw881xx->initialization_error, -ENOMEM);
 			aw_dev_err(aw881xx->dev, "%s:aw_cfg kzalloc failed\n",
 						__func__);
 			release_firmware(cont);
@@ -2684,6 +2693,7 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 		memcpy(aw_cfg->data, cont->data, cont->size);
 		ret = aw881xx_load_acf_check(aw_cfg);
 		if (ret < 0) {
+			WRITE_ONCE(aw881xx->initialization_error, ret);
 			aw_dev_err(aw881xx->dev, "%s:Load [%s] failed ....!\n",
 					__func__, AW881XX_ACF_FILE);
 			vfree(aw_cfg);
@@ -2704,8 +2714,8 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 	mutex_lock(&aw881xx->lock);
 	/*aw device init*/
 	ret = aw881xx_device_init(aw881xx, aw_cfg);
-	aw881xx->initialization_error = ret;
-	aw881xx->initialized = !ret;
+	WRITE_ONCE(aw881xx->initialization_error, ret);
+	smp_store_release(&aw881xx->initialized, !ret);
 	if (ret < 0) {
 		aw_dev_info(aw881xx->dev, "%s:dev init failed\n", __func__);
 		mutex_unlock(&aw881xx->lock);
@@ -2726,8 +2736,10 @@ static int aw881xx_load_chip_profile(struct aw881xx *aw881xx)
     int ret;
 
     ret = request_firmware(&firmware, AW881XX_ACF_FILE, aw881xx->dev);
-    if (ret)
+    if (ret) {
+        WRITE_ONCE(aw881xx->initialization_error, ret);
         return ret;
+    }
     aw881xx_chip_profile_loaded(firmware, aw881xx);
     return 0;
 }
