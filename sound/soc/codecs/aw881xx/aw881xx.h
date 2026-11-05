@@ -129,7 +129,7 @@ enum {
  * DSP I2C WRITES
  *
  *******************************************/
-#define AW881XX_DSP_I2C_WRITES
+/* Rephone bring-up: use the vendor scalar branch after 128-byte DSP timeout. */
 #define AW881XX_MAX_RAM_WRITE_BYTE_SIZE		(128)
 
 /********************************************
