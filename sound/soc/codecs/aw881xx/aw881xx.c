@@ -58,6 +58,12 @@
 
 #define AW881XX_ACF_FILE		"aw881xx_acf.bin"
 
+/* Temporary qualification guard; drop or change policy only after listening acceptance. */
+static bool bringup_mute = true;
+module_param(bringup_mute, bool, 0600);
+MODULE_PARM_DESC(bringup_mute, "Keep hardware mute asserted during speaker qualification");
+
+
 
 static DEFINE_MUTEX(g_aw881xx_lock);
 static struct aw881xx_container *g_awinic_cfg;
@@ -665,6 +671,9 @@ static void aw881xx_i2s_tx_enable(struct aw881xx *aw881xx, bool is_enable)
 
 static void aw881xx_run_mute(struct aw881xx *aw881xx, bool mute)
 {
+	if (READ_ONCE(bringup_mute))
+		mute = true;
+
 	aw_dev_dbg(aw881xx->dev, "%s: enter\n", __func__);
 
 	if (mute) {
@@ -3675,7 +3684,37 @@ static DEVICE_ATTR(fade_en, S_IWUSR | S_IRUGO,
 static DEVICE_ATTR(pa_sync_en, S_IWUSR | S_IRUGO,
 			aw881xx_pa_sync_enable_show, aw881xx_pa_sync_enable_store);
 
+static ssize_t bringup_show(struct device *dev, struct device_attribute *attr,
+                            char *buf)
+{
+	struct aw881xx *aw = dev_get_drvdata(dev);
+	const u8 addresses[] = { AW881XX_REG_ID, AW881XX_REG_SYSST,
+		AW881XX_REG_SYSCTRL, AW881XX_REG_I2SCTRL, AW881XX_REG_PWMCTRL,
+		AW881XX_REG_WDT };
+	u16 values[ARRAY_SIZE(addresses)] = {};
+	unsigned int i;
+	int ret = 0;
+	ssize_t count;
+
+	mutex_lock(&aw->lock);
+	for (i = 0; i < ARRAY_SIZE(addresses); i++) {
+		ret = aw881xx_reg_read(aw, addresses[i], &values[i]);
+		if (ret)
+			break;
+	}
+	count = sysfs_emit(buf,
+		"{\"io_error\":%d,\"read_error\":%d,\"firmware_status\":%u,"
+		"\"power_status\":%u,\"bringup_mute\":%u,\"id\":%u,"
+		"\"sysst\":%u,\"sysctrl\":%u,\"i2sctrl\":%u,\"pwmctrl\":%u,\"wdt\":%u}\n",
+		aw->io_error, ret, aw->fw_status, aw->status, READ_ONCE(bringup_mute),
+		values[0], values[1], values[2], values[3], values[4], values[5]);
+	mutex_unlock(&aw->lock);
+	return count;
+}
+static DEVICE_ATTR_RO(bringup);
+
 static struct attribute *aw881xx_attributes[] = {
+	&dev_attr_bringup.attr,
 	&dev_attr_reg.attr,
 	&dev_attr_rw.attr,
 	&dev_attr_dsp_rw.attr,
@@ -3754,6 +3793,13 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 			__func__, ret);
 		return ret;
 	}
+
+	/* Establish mute before the profile loader can enable amplifier power. */
+	ret = aw881xx_reg_write_bits(aw881xx, AW881XX_REG_PWMCTRL,
+				    AW881XX_BIT_PWMCTRL_HMUTE_MASK,
+				    AW881XX_BIT_PWMCTRL_HMUTE_ENABLE);
+	if (ret)
+		return ret;
 
 	/* Initialize state before component registration can bind a waiting card. */
 	aw881xx->allow_pw = true;
