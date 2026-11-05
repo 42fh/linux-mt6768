@@ -430,42 +430,39 @@ static const struct mt6768_mck_div mck_div[MT6768_MCK_NUM] = {
 int mt6768_mck_enable(struct mtk_base_afe *afe, int mck_id, int rate)
 {
 	struct mt6768_afe_private *afe_priv = afe->platform_priv;
-	int apll_clk_id = CLK_TOP_MUX_AUD_1;
-	int m_sel_id = mck_div[mck_id].m_sel_id;
-	int div_clk_id = mck_div[mck_id].div_clk_id;
+	int m_sel_id, div_clk_id;
 	int ret;
 
+	if (mck_id < 0 || mck_id >= MT6768_MCK_NUM || rate <= 0)
+		return -EINVAL;
+
+	m_sel_id = mck_div[mck_id].m_sel_id;
+	div_clk_id = mck_div[mck_id].div_clk_id;
 	if (m_sel_id >= 0) {
 		ret = clk_prepare_enable(afe_priv->clk[m_sel_id]);
-		if (ret) {
-			dev_err(afe->dev, "%s(), clk_prepare_enable %s fail %d\n",
-				__func__, aud_clks[m_sel_id], ret);
+		if (ret)
 			return ret;
-		}
 		ret = clk_set_parent(afe_priv->clk[m_sel_id],
-				     afe_priv->clk[apll_clk_id]);
-		if (ret) {
-			dev_err(afe->dev, "%s(), clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[m_sel_id],
-				aud_clks[apll_clk_id], ret);
-			return ret;
-		}
+				     afe_priv->clk[CLK_TOP_MUX_AUD_1]);
+		if (ret)
+			goto err_mux;
 	}
 
 	ret = clk_prepare_enable(afe_priv->clk[div_clk_id]);
-	if (ret) {
-		dev_err(afe->dev, "%s(), clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[div_clk_id], ret);
-		return ret;
-	}
+	if (ret)
+		goto err_mux;
 	ret = clk_set_rate(afe_priv->clk[div_clk_id], rate);
-	if (ret) {
-		dev_err(afe->dev, "%s(), clk_set_rate %s, rate %d, fail %d\n",
-			__func__, aud_clks[div_clk_id], rate, ret);
-		return ret;
-	}
+	if (ret)
+		goto err_div;
 
 	return 0;
+
+err_div:
+	clk_disable_unprepare(afe_priv->clk[div_clk_id]);
+err_mux:
+	if (m_sel_id >= 0)
+		clk_disable_unprepare(afe_priv->clk[m_sel_id]);
+	return ret;
 }
 
 void mt6768_mck_disable(struct mtk_base_afe *afe, int mck_id)

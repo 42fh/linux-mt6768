@@ -245,11 +245,9 @@ static int mtk_i2s_en_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
-		mt6768_afe_gpio_request(afe, true, i2s_priv->id, 0);
-		break;
+		return mt6768_afe_gpio_request(afe, true, i2s_priv->id, 0);
 	case SND_SOC_DAPM_POST_PMD:
-		mt6768_afe_gpio_request(afe, false, i2s_priv->id, 0);
-		break;
+		return mt6768_afe_gpio_request(afe, false, i2s_priv->id, 0);
 	default:
 		break;
 	}
@@ -274,10 +272,8 @@ static int mtk_apll_event(struct snd_soc_dapm_widget *w,
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
 		if (strcmp(w->name, APLL_180MHZ_W_NAME) == 0)
-			mt6768_apll_180m_enable(afe);
-		else
-			mt6768_apll_196m_enable(afe);
-		break;
+			return mt6768_apll_180m_enable(afe);
+		return mt6768_apll_196m_enable(afe);
 	case SND_SOC_DAPM_POST_PMD:
 		if (strcmp(w->name, APLL_180MHZ_W_NAME) == 0)
 			mt6768_apll_180m_disable(afe);
@@ -305,8 +301,8 @@ static int mtk_mclk_en_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
-		mt6768_mck_enable(afe, i2s_priv->mclk_id, i2s_priv->mclk_rate);
-		break;
+		return mt6768_mck_enable(afe, i2s_priv->mclk_id,
+					 i2s_priv->mclk_rate);
 	case SND_SOC_DAPM_POST_PMD:
 		i2s_priv->mclk_rate = 0;
 		mt6768_mck_disable(afe, i2s_priv->mclk_id);
@@ -805,7 +801,7 @@ static int mtk_dai_i2s_set_sysclk(struct snd_soc_dai *dai,
 	apll = mt6768_get_apll_by_rate(afe, freq);
 	apll_rate = mt6768_get_apll_rate(afe, apll);
 
-	if (freq > apll_rate || apll_rate % freq != 0) {
+	if (!freq || freq > apll_rate || apll_rate % freq != 0) {
 		dev_err(afe->dev, "APLL rate %d cannot generate %d Hz\n",
 			apll_rate, freq);
 		return -EINVAL;
