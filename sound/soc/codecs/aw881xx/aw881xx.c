@@ -64,10 +64,10 @@ static bool bringup_mute = true;
 module_param(bringup_mute, bool, 0600);
 MODULE_PARM_DESC(bringup_mute, "Keep hardware mute asserted during speaker qualification");
 
-/* Temporary transfer-size qualification; immutable for each module lifetime. */
-static unsigned int dsp_write_bytes = 2;
-module_param(dsp_write_bytes, uint, 0444);
-MODULE_PARM_DESC(dsp_write_bytes, "DSP payload bytes per write: even 2..128");
+/* Rephone transport workaround: 128-byte payloads time out; use the
+ * hardware-qualified bounded size. Transport errors still reset/latch.
+ */
+static const unsigned int dsp_write_bytes = AW881XX_MAX_RAM_WRITE_BYTE_SIZE;
 
 
 
