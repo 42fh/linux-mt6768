@@ -11,6 +11,7 @@
  * option) any later version.
  */
 #include <linux/module.h>
+#include <linux/ktime.h>
 #include <linux/i2c.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
@@ -137,6 +138,15 @@ static aw_snd_soc_codec_t *aw_get_codec(struct snd_soc_dai *dai)
 #else
 	return dai->codec;
 #endif
+}
+
+/* Temporary, memory-only stage timing; never performs diagnostic hardware I/O. */
+static void aw881xx_record_timing(struct aw881xx *aw, unsigned int stage, u64 start)
+{
+ u64 elapsed = ktime_get_ns() - start;
+ WRITE_ONCE(aw->timing_last_ns[stage], elapsed);
+ WRITE_ONCE(aw->timing_total_ns[stage], aw->timing_total_ns[stage] + elapsed);
+ WRITE_ONCE(aw->timing_calls[stage], aw->timing_calls[stage] + 1);
 }
 
 static void aw881xx_reg_container_update(struct aw881xx *aw881xx,
@@ -1324,6 +1334,7 @@ static int aw881xx_dsp_cfg_update(struct aw881xx *aw881xx,
 static int aw881xx_fw_update(struct aw881xx *aw881xx, bool up_dsp_fw_en)
 {
 	int ret = -1;
+	u64 started;
 	struct aw_prof_desc *set_prof_desc = NULL;
 	struct aw_sec_data_desc *sec_desc = NULL;
 	char *prof_name = NULL;
@@ -1346,8 +1357,10 @@ static int aw881xx_fw_update(struct aw881xx *aw881xx, bool up_dsp_fw_en)
 	aw_dev_info(aw881xx->dev, "%s:start update %s\n", __func__, prof_name);
 
 	sec_desc = set_prof_desc->sec_desc;
+	started = ktime_get_ns();
 	ret = aw881xx_reg_update(aw881xx, sec_desc[AW_DATA_TYPE_REG].data,
 					sec_desc[AW_DATA_TYPE_REG].len);
+	aw881xx_record_timing(aw881xx, 0, started);
 	if (ret < 0) {
 		aw_dev_err(aw881xx->dev, "%s:update reg failed\n", __func__);
 		return ret;
@@ -1358,16 +1371,20 @@ static int aw881xx_fw_update(struct aw881xx *aw881xx, bool up_dsp_fw_en)
 	aw881xx_memclk_select(aw881xx, AW881XX_MEMCLK_OSC);
 
 	if (up_dsp_fw_en) {
+		started = ktime_get_ns();
 		ret = aw881xx_dsp_fw_update(aw881xx, sec_desc[AW_DATA_TYPE_DSP_FW].data,
 					sec_desc[AW_DATA_TYPE_DSP_FW].len);
+		aw881xx_record_timing(aw881xx, 1, started);
 		if (ret < 0) {
 			aw_dev_err(aw881xx->dev, "%s:update dsp fw failed\n", __func__);
 			return ret;
 		}
 	}
 
+	started = ktime_get_ns();
 	ret = aw881xx_dsp_cfg_update(aw881xx, sec_desc[AW_DATA_TYPE_DSP_CFG].data,
 					sec_desc[AW_DATA_TYPE_DSP_CFG].len);
+	aw881xx_record_timing(aw881xx, 2, started);
 	if (ret < 0) {
 		aw_dev_err(aw881xx->dev, "%s:update dsp cfg failed\n", __func__);
 		return ret;
@@ -1384,7 +1401,7 @@ static int aw881xx_fw_update(struct aw881xx *aw881xx, bool up_dsp_fw_en)
 	return 0;
 }
 
-static int aw881xx_device_start(struct aw881xx *aw881xx)
+static int aw881xx_device_start_untimed(struct aw881xx *aw881xx)
 {
 	int ret = -1;
 
@@ -1453,6 +1470,15 @@ pll_check_fail:
 	aw881xx_clear_int_status(aw881xx);
 	aw881xx->status = AW881XX_PW_OFF;
 	return ret;
+}
+
+
+static int aw881xx_device_start(struct aw881xx *aw881xx)
+{
+ u64 started = ktime_get_ns();
+ int ret = aw881xx_device_start_untimed(aw881xx);
+ aw881xx_record_timing(aw881xx, 4, started);
+ return ret;
 }
 
 static void aw881xx_software_reset(struct aw881xx *aw881xx)
@@ -1554,7 +1580,7 @@ static void aw881xx_start(struct aw881xx *aw881xx)
 	}
 }
 
-static void aw881xx_stop(struct aw881xx *aw881xx)
+static void aw881xx_stop_untimed(struct aw881xx *aw881xx)
 {
 	uint8_t reg_addr = AW881XX_REG_SYSCTRL;
 	uint16_t reg_data;
@@ -1606,6 +1632,14 @@ static void aw881xx_stop(struct aw881xx *aw881xx)
 	}
 
 	aw881xx_run_pwd(aw881xx, true);
+}
+
+
+static void aw881xx_stop(struct aw881xx *aw881xx)
+{
+ u64 started = ktime_get_ns();
+ aw881xx_stop_untimed(aw881xx);
+ aw881xx_record_timing(aw881xx, 5, started);
 }
 
 static int aw881xx_prof_update(struct aw881xx *aw881xx)
@@ -2722,7 +2756,10 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 
 	mutex_lock(&aw881xx->lock);
 	/*aw device init*/
+	WRITE_ONCE(aw881xx->init_started_ns, ktime_get_ns());
 	ret = aw881xx_device_init(aw881xx, aw_cfg);
+	WRITE_ONCE(aw881xx->init_finished_ns, ktime_get_ns());
+	aw881xx_record_timing(aw881xx, 3, aw881xx->init_started_ns);
 	WRITE_ONCE(aw881xx->initialization_error, ret);
 	smp_store_release(&aw881xx->initialized, !ret);
 	if (ret < 0) {
@@ -3738,10 +3775,34 @@ static ssize_t bringup_show(struct device *dev, struct device_attribute *attr,
 	mutex_unlock(&aw->lock);
 	return count;
 }
+static ssize_t timing_show(struct device *dev, struct device_attribute *attr,
+                          char *buf)
+{
+ struct aw881xx *aw = dev_get_drvdata(dev);
+ static const char * const names[] = { "registers", "dsp_firmware", "dsp_config",
+                                      "initialization", "start", "stop" };
+ ssize_t n;
+ unsigned int i;
+ /* Lockless sampled diagnostics: initialization can be observed while its mutex is held. */
+ n = sysfs_emit(buf, "{\"initialized\":%u,\"initialization_error\":%d,\"io_error\":%d,"
+                "\"started_ns\":%llu,\"finished_ns\":%llu,\"stages\":{",
+                smp_load_acquire(&aw->initialized), READ_ONCE(aw->initialization_error),
+                READ_ONCE(aw->io_error), READ_ONCE(aw->init_started_ns),
+                READ_ONCE(aw->init_finished_ns));
+ for (i = 0; i < ARRAY_SIZE(names); i++)
+  n += sysfs_emit_at(buf, n, "%s\"%s\":{\"calls\":%llu,\"total_ns\":%llu,\"last_ns\":%llu}",
+                     i ? "," : "", names[i], READ_ONCE(aw->timing_calls[i]),
+                     READ_ONCE(aw->timing_total_ns[i]), READ_ONCE(aw->timing_last_ns[i]));
+ n += sysfs_emit_at(buf, n, "}}\n");
+ return n;
+}
+static DEVICE_ATTR_RO(timing);
+
 static DEVICE_ATTR_RO(bringup);
 
 static struct attribute *aw881xx_attributes[] = {
 	&dev_attr_bringup.attr,
+	&dev_attr_timing.attr,
 	&dev_attr_reg.attr,
 	&dev_attr_rw.attr,
 	&dev_attr_dsp_rw.attr,

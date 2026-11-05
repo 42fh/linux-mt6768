@@ -193,6 +193,11 @@ struct aw881xx {
 	u16 io_len;
 	int initialization_error;
 	bool initialized;
+	u64 timing_total_ns[6];
+	u64 timing_last_ns[6];
+	u64 timing_calls[6];
+	u64 init_started_ns;
+	u64 init_finished_ns;
 	struct aw881xx_monitor monitor;
 	struct aw881xx_cali_attr cali_attr;
 	aw_snd_soc_codec_t *codec;
