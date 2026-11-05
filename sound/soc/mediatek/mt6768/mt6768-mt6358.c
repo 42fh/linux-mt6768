@@ -345,6 +345,48 @@ static const struct snd_soc_ops rephone_headphone_ops = {
 	.startup = rephone_headphone_startup,
 };
 
+static int rephone_speaker_hw_params(struct snd_pcm_substream *substream,
+                                     struct snd_pcm_hw_params *params)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+
+	return snd_soc_dai_set_sysclk(snd_soc_rtd_to_cpu(rtd, 0), 0,
+				      params_rate(params) * 128, SND_SOC_CLOCK_OUT);
+}
+
+static int rephone_speaker_fixup(struct snd_soc_pcm_runtime *rtd,
+                               struct snd_pcm_hw_params *params)
+{
+	snd_mask_none(hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT));
+	params_set_format(params, SNDRV_PCM_FORMAT_S32_LE);
+	return 0;
+}
+
+static const struct snd_soc_ops rephone_speaker_ops = {
+	.hw_params = rephone_speaker_hw_params,
+};
+
+SND_SOC_DAILINK_DEFS(rephone_speaker,
+	DAILINK_COMP_ARRAY(COMP_CPU("I2S1")),
+	DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "aw881xx-aif")),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
+static const struct snd_kcontrol_new rephone_audio_controls[] = {
+	SOC_DAPM_PIN_SWITCH("Headphone"),
+	SOC_DAPM_PIN_SWITCH("Speaker"),
+};
+
+static const struct snd_soc_dapm_widget rephone_audio_widgets[] = {
+	SND_SOC_DAPM_HP("Headphone", NULL),
+	SND_SOC_DAPM_SPK("Speaker", NULL),
+};
+
+static const struct snd_soc_dapm_route rephone_audio_routes[] = {
+	{"Headphone", NULL, "Headphone L"},
+	{"Headphone", NULL, "Headphone R"},
+	{"Speaker", NULL, "audio_out"},
+};
+
 static struct snd_soc_dai_link rephone_headphone_links[] = {
 	{
 		.name = "Headphone Playback",
@@ -362,6 +404,16 @@ static struct snd_soc_dai_link rephone_headphone_links[] = {
 		.init = mt6768_mt6358_codec_init,
 		SND_SOC_DAILINK_REG(primary_codec),
 	},
+	{
+		.name = "Rephone Speaker",
+		.no_pcm = 1,
+		.playback_only = 1,
+		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
+			   SND_SOC_DAIFMT_CBC_CFC,
+		.be_hw_params_fixup = rephone_speaker_fixup,
+		.ops = &rephone_speaker_ops,
+		SND_SOC_DAILINK_REG(rephone_speaker),
+	},
 };
 
 static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
@@ -376,7 +428,7 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 		card->name = "Rephone Headphones";
 		card->driver_name = "Rephone_Headpho";
 		card->dai_link = rephone_headphone_links;
-		card->num_links = ARRAY_SIZE(rephone_headphone_links);
+		card->num_links = 2;
 		/* First entries describe only the physical headphone endpoint. */
 		card->num_controls = 1;
 		card->num_dapm_widgets = 1;
@@ -410,12 +462,26 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 		}
 	}
 
+	if (of_device_is_compatible(pdev->dev.of_node, "gigaset,rephone-audio") &&
+	    speaker_node) {
+		card->num_links = ARRAY_SIZE(rephone_headphone_links);
+		card->controls = rephone_audio_controls;
+		card->num_controls = ARRAY_SIZE(rephone_audio_controls);
+		card->dapm_widgets = rephone_audio_widgets;
+		card->num_dapm_widgets = ARRAY_SIZE(rephone_audio_widgets);
+		card->dapm_routes = rephone_audio_routes;
+		card->num_dapm_routes = ARRAY_SIZE(rephone_audio_routes);
+	}
+
 	for_each_card_prelinks(card, i, dai_link) {
 		if (!dai_link->platforms->name)
 			dai_link->platforms->of_node = platform_node;
 
 		if (strcmp(dai_link->name, "Primary Codec") == 0)
 			dai_link->codecs->of_node = codec_node;
+
+		if (strcmp(dai_link->name, "Rephone Speaker") == 0)
+			dai_link->codecs->of_node = speaker_node;
 
 		if (strcmp(dai_link->name, "I2S3") == 0) {
 			if (speaker_node) {
