@@ -834,6 +834,42 @@ static bool mt6768_is_volatile_reg(struct device *dev, unsigned int reg)
 	}
 }
 
+/* Keep the CCF parent's hardware regmap independent of the AFE cache. */
+static int mt6768_afe_bus_read(void *context, unsigned int reg,
+			     unsigned int *value)
+{
+	return regmap_read(context, reg, value);
+}
+
+static int mt6768_afe_bus_write(void *context, unsigned int reg,
+			      unsigned int value)
+{
+	return regmap_write(context, reg, value);
+}
+
+static int mt6768_afe_bus_update_bits(void *context, unsigned int reg,
+				    unsigned int mask, unsigned int value)
+{
+	/* Clock gates and AFE control share words: preserve the parent's lock. */
+	return regmap_update_bits(context, reg, mask, value);
+}
+
+static const struct regmap_bus mt6768_afe_regmap_bus = {
+	.fast_io = true,
+	.reg_read = mt6768_afe_bus_read,
+	.reg_write = mt6768_afe_bus_write,
+	.reg_update_bits = mt6768_afe_bus_update_bits,
+};
+
+/* Defer the AFE register snapshot until its clocks have been enabled. */
+static const struct regmap_config mt6768_afe_initial_regmap_config = {
+	.reg_bits = 32,
+	.reg_stride = 4,
+	.val_bits = 32,
+	.max_register = AFE_MAX_REGISTER,
+	.cache_type = REGCACHE_NONE,
+};
+
 static const struct regmap_config mt6768_afe_regmap_config = {
 	.reg_bits = 32,
 	.reg_stride = 4,
@@ -1001,6 +1037,7 @@ static int mt6768_afe_pcm_dev_probe(struct platform_device *pdev)
 	struct mtk_base_afe *afe;
 	struct mt6768_afe_private *afe_priv;
 	struct reset_control *rstc;
+	struct regmap *parent_regmap;
 	int irq_id, ret, i;
 
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(34));
@@ -1025,17 +1062,16 @@ static int mt6768_afe_pcm_dev_probe(struct platform_device *pdev)
 
 	pm_runtime_enable(dev);
 
-	/* regmap init */
-	afe->regmap = syscon_node_to_regmap(dev->parent->of_node);
-	if (IS_ERR(afe->regmap)) {
-		dev_err(dev, "could not get regmap from parent\n");
-		ret = PTR_ERR(afe->regmap);
+	/* The clock provider must retain its uncached, always-accessible map. */
+	parent_regmap = syscon_node_to_regmap(dev->parent->of_node);
+	if (IS_ERR(parent_regmap)) {
+		ret = PTR_ERR(parent_regmap);
 		goto err_pm_disable;
 	}
-
-	ret = regmap_attach_dev(dev, afe->regmap, &mt6768_afe_regmap_config);
-	if (ret) {
-		dev_warn(dev, "regmap_attach_dev fail, ret %d\n", ret);
+	afe->regmap = devm_regmap_init(dev, &mt6768_afe_regmap_bus, parent_regmap,
+				     &mt6768_afe_initial_regmap_config);
+	if (IS_ERR(afe->regmap)) {
+		ret = PTR_ERR(afe->regmap);
 		goto err_pm_disable;
 	}
 
