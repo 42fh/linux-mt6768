@@ -1244,50 +1244,45 @@ static int aw881xx_reg_update(struct aw881xx *aw881xx,
 static int aw881xx_dsp_container_update(struct aw881xx *aw881xx,
 				uint8_t *data, uint32_t len, uint16_t base)
 {
-	int i;
-#ifdef AW881XX_DSP_I2C_WRITES
-	uint32_t tmp_len = 0;
-#else
-	uint16_t reg_val = 0;
-#endif
+	unsigned int i, count;
+	int ret;
 
-	aw_dev_dbg(aw881xx->dev, "%s: enter\n", __func__);
+	if (!data || !len || len % 2 || len / 2 > 0x10000U - base)
+		return -EINVAL;
 	mutex_lock(&aw881xx->i2c_lock);
+	ret = aw881xx_i2c_write(aw881xx, AW881XX_REG_DSPMADD, base);
+	if (ret)
+		goto out;
+	for (i = 0; i < len; i += count) {
 #ifdef AW881XX_DSP_I2C_WRITES
-	/* i2c writes */
-	aw881xx_i2c_write(aw881xx, AW881XX_REG_DSPMADD, base);
-
-	for (i = 0; i < len; i += AW881XX_MAX_RAM_WRITE_BYTE_SIZE) {
-		if ((len - i) < AW881XX_MAX_RAM_WRITE_BYTE_SIZE)
-			tmp_len = len - i;
-		else
-			tmp_len = AW881XX_MAX_RAM_WRITE_BYTE_SIZE;
-		aw881xx_i2c_writes(aw881xx, AW881XX_REG_DSPMDAT,
-					&data[i], tmp_len);
-	}
+		count = min_t(unsigned int, len - i, AW881XX_MAX_RAM_WRITE_BYTE_SIZE);
+		ret = aw881xx_i2c_writes(aw881xx, AW881XX_REG_DSPMDAT, &data[i], count);
 #else
-	/* i2c write */
-	aw881xx_i2c_write(aw881xx, AW881XX_REG_DSPMADD, base);
-	for (i = 0; i < len; i += 2) {
-		reg_val = (data[i] << 8) + data[i + 1];
-		aw881xx_i2c_write(aw881xx, AW881XX_REG_DSPMDAT, reg_val);
-	}
+		count = 2;
+		ret = aw881xx_i2c_write(aw881xx, AW881XX_REG_DSPMDAT,
+				       (data[i] << 8) | data[i + 1]);
 #endif
+		if (ret)
+			goto out;
+	}
+out:
 	mutex_unlock(&aw881xx->i2c_lock);
-	aw_dev_dbg(aw881xx->dev, "%s: exit\n", __func__);
-
-	return 0;
+	return ret;
 }
 
 static int aw881xx_dsp_fw_update(struct aw881xx *aw881xx,
 			uint8_t *data, uint32_t len)
 {
+	int ret;
+
 
 	aw_dev_dbg(aw881xx->dev, "%s:dsp firmware len:%d\n", __func__, len);
 
 	if (len && (data != NULL)) {
-		aw881xx_dsp_container_update(aw881xx, data,
-			len, AW881XX_DSP_FW_ADDR);
+		ret = aw881xx_dsp_container_update(aw881xx, data,
+						 len, AW881XX_DSP_FW_ADDR);
+		if (ret)
+			return ret;
 		aw881xx->dsp_fw_len = len;
 	} else {
 		aw_dev_err(aw881xx->dev, "%s: dsp firmware data is null or len is 0\n",
@@ -1307,7 +1302,9 @@ static int aw881xx_dsp_cfg_update(struct aw881xx *aw881xx,
 		__func__, len);
 
 	if (len && (data != NULL)) {
-		aw881xx_dsp_container_update(aw881xx, data, len, AW881XX_DSP_CFG_ADDR);
+		ret = aw881xx_dsp_container_update(aw881xx, data, len, AW881XX_DSP_CFG_ADDR);
+		if (ret)
+			return ret;
 		aw881xx->dsp_cfg_len = len;
 		ret = aw881xx_get_vmax(aw881xx, &aw881xx->monitor.vmax_init_val);
 		if (ret < 0) {
