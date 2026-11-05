@@ -1,5 +1,7 @@
-config SND_SMARTPA_AW881XX_V1_3_0
-    tristate "SoC Audio for awinic aw881xx series"
-    depends on I2C
-    help
-      This option enables support for aw881xx series Smart PA.
+config SND_SOC_AW881XX
+	tristate "AWINIC AW881xx smart amplifier (vendor v1.3 port)"
+	depends on I2C && GPIOLIB
+	help
+	  Development port for the AW881xx amplifier with chip ID 0x1806.
+	  Uses the vendor ACF DSP/protection profile and active-low reset GPIO.
+	  Currently constrained to 48 kHz stereo with 32-bit I2S slots.

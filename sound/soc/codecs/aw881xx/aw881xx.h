@@ -188,6 +188,7 @@ struct aw881xx {
 	struct device *dev;
 	struct mutex lock;
 	struct mutex i2c_lock;
+	int io_error; /* Fatal transport fault: reset asserted until reprobe. */
 	struct aw881xx_monitor monitor;
 	struct aw881xx_cali_attr cali_attr;
 	aw_snd_soc_codec_t *codec;
@@ -198,8 +199,8 @@ struct aw881xx {
 	int width;
 	int pstream;
 
-	int reset_gpio;
-	int irq_gpio;
+	struct gpio_desc *reset_gpio;
+	struct gpio_desc *irq_gpio;
 
 	uint8_t flags;
 

@@ -16,7 +16,8 @@
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
+#include <linux/of.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/firmware.h>
@@ -88,13 +89,30 @@ static char aw881xx_cfg_name[][AW881XX_CFG_NAME_MAX] = {
  * aw881xx distinguish between codecs and components by version
  *
  ******************************************************/
+static struct snd_soc_component *aw_kcontrol_component(struct snd_kcontrol *control)
+{
+    return snd_kcontrol_chip(control);
+}
+
+static int aw_register_component(struct device *dev,
+                                 const struct snd_soc_component_driver *driver,
+                                 struct snd_soc_dai_driver *dai, int count)
+{
+    return snd_soc_register_component(dev, driver, dai, count);
+}
+
+static void aw_unregister_component(struct device *dev)
+{
+    snd_soc_unregister_component(dev);
+}
+
 #ifdef AW_KERNEL_VER_OVER_4_19_1
 static const struct aw_componet_codec_ops aw_componet_codec_ops = {
-	.aw_snd_soc_kcontrol_codec = snd_soc_kcontrol_component,
+	.aw_snd_soc_kcontrol_codec = aw_kcontrol_component,
 	.aw_snd_soc_codec_get_drvdata = snd_soc_component_get_drvdata,
 	.aw_snd_soc_add_codec_controls = snd_soc_add_component_controls,
-	.aw_snd_soc_unregister_codec = snd_soc_unregister_component,
-	.aw_snd_soc_register_codec = snd_soc_register_component,
+	.aw_snd_soc_unregister_codec = aw_unregister_component,
+	.aw_snd_soc_register_codec = aw_register_component,
 };
 #else
 static const struct aw_componet_codec_ops aw_componet_codec_ops = {
@@ -164,23 +182,37 @@ static int aw881xx_append_suffix(char *format, const char **change_name,
  * aw881xx reg write/read
  *
  ******************************************************/
+static int aw881xx_fail_io(struct aw881xx *aw881xx, int error)
+{
+    if (!aw881xx->io_error)
+        aw881xx->io_error = error;
+    gpiod_set_value_cansleep(aw881xx->reset_gpio, 1);
+    return error;
+}
+
 static int aw881xx_i2c_writes(struct aw881xx *aw881xx,
 				uint8_t reg_addr, uint8_t *buf, uint16_t len)
 {
 	int ret = -1;
 	uint8_t *data = NULL;
 
+	if (aw881xx->io_error)
+		return aw881xx->io_error;
 	data = kmalloc(len + 1, GFP_KERNEL);
 	if (data == NULL) {
 		aw_dev_err(aw881xx->dev, "%s: can not allocate memory\n",
 				__func__);
-		return -ENOMEM;
+		return aw881xx_fail_io(aw881xx, -ENOMEM);
 	}
 
 	data[0] = reg_addr;
 	memcpy(&data[1], buf, len);
 
 	ret = i2c_master_send(aw881xx->i2c, data, len + 1);
+	if (ret != len + 1)
+		ret = aw881xx_fail_io(aw881xx, ret < 0 ? ret : -EIO);
+	else
+		ret = 0;
 	if (ret < 0)
 		aw_dev_err(aw881xx->dev,
 				"%s: i2c master send error\n", __func__);
@@ -211,14 +243,16 @@ static int aw881xx_i2c_reads(struct aw881xx *aw881xx,
 				},
 	};
 
+	if (aw881xx->io_error)
+		return aw881xx->io_error;
 	ret = i2c_transfer(aw881xx->i2c->adapter, msg, ARRAY_SIZE(msg));
 	if (ret < 0) {
 		aw_dev_err(aw881xx->dev, "%s: transfer failed.", __func__);
-		return ret;
+		return aw881xx_fail_io(aw881xx, ret);
 	} else if (ret != AW881XX_READ_MSG_NUM) {
 		aw_dev_err(aw881xx->dev, "%s: transfer failed(size error).\n",
 				__func__);
-		return -ENXIO;
+		return aw881xx_fail_io(aw881xx, -ENXIO);
 	}
 
 	return 0;
@@ -357,7 +391,7 @@ int aw881xx_reg_write_bits(struct aw881xx *aw881xx,
 	return ret;
 }
 
-void aw881xx_reg_dump(struct aw881xx *aw881xx)
+static void aw881xx_reg_dump(struct aw881xx *aw881xx)
 {
 	uint8_t i = 0;
 	uint16_t reg_val = 0;
@@ -752,7 +786,7 @@ int aw881xx_get_sysint(struct aw881xx *aw881xx, uint16_t *int_status)
 	return ret;
 }
 
-void aw881xx_clear_int_status(struct aw881xx *aw881xx)
+static void aw881xx_clear_int_status(struct aw881xx *aw881xx)
 {
 	uint16_t int_status = 0;
 
@@ -1742,12 +1776,12 @@ static int aw881xx_profile_info(struct snd_kcontrol *kcontrol,
 
 	prof_name = aw881xx_get_profile_name(aw881xx, count);
 	if (prof_name == NULL) {
-		strlcpy(uinfo->value.enumerated.name, "null",
+		strscpy(uinfo->value.enumerated.name, "null",
 			sizeof(uinfo->value.enumerated.name));
 		return 0;
 	}
 
-	strlcpy(name, prof_name, sizeof(uinfo->value.enumerated.name));
+	strscpy(name, prof_name, sizeof(uinfo->value.enumerated.name));
 
 	return 0;
 }
@@ -1816,7 +1850,7 @@ static int aw881xx_switch_info(struct snd_kcontrol *kcontrol,
 		uinfo->value.enumerated.item = count - 1;
 
 
-	strlcpy(uinfo->value.enumerated.name,
+	strscpy(uinfo->value.enumerated.name,
 		aw881xx_switch[uinfo->value.enumerated.item],
 		sizeof(uinfo->value.enumerated.name));
 
@@ -2081,7 +2115,7 @@ static int aw881xx_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 	switch (fmt & SND_SOC_DAIFMT_FORMAT_MASK) {
 	case SND_SOC_DAIFMT_I2S:
 		if ((fmt & SND_SOC_DAIFMT_MASTER_MASK) !=
-			SND_SOC_DAIFMT_CBS_CFS) {
+			SND_SOC_DAIFMT_CBC_CFC) {
 			aw_dev_err(codec->dev,
 					"%s: invalid codec master mode\n",
 					__func__);
@@ -2110,24 +2144,13 @@ static int aw881xx_set_dai_sysclk(struct snd_soc_dai *dai,
 }
 
 static int aw881xx_hw_params(struct snd_pcm_substream *substream,
-				struct snd_pcm_hw_params *params,
-				struct snd_soc_dai *dai)
+                             struct snd_pcm_hw_params *params,
+                             struct snd_soc_dai *dai)
 {
-	aw_snd_soc_codec_t *codec = aw_get_codec(dai);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
-
-	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
-		aw_dev_dbg(aw881xx->dev, "%s:stream capture requested rate: %d, sample size: %d",
-				__func__, params_rate(params), params_width(params));
-	}
-
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
-		aw_dev_dbg(aw881xx->dev, "%s:stream playback requested rate: %d, sample size: %d",
-				__func__, params_rate(params), params_width(params));
-	}
-
-	return 0;
+    if (params_rate(params) != 48000 || params_channels(params) != 2 ||
+        params_format(params) != SNDRV_PCM_FORMAT_S32_LE)
+        return -EINVAL;
+    return 0;
 }
 
 static int aw881xx_mute(struct snd_soc_dai *dai, int mute, int stream)
@@ -2198,7 +2221,7 @@ static struct snd_soc_dai_driver aw881xx_dai[] = {
 			.formats = AW881XX_FORMATS,
 			},
 	.ops = &aw881xx_dai_ops,
-	.symmetric_rates = 1,
+	.symmetric_rate = 1,
 	},
 };
 
@@ -2233,75 +2256,51 @@ static uint8_t aw881xx_crc8_check(unsigned char *data , uint32_t data_size)
 
 static int aw881xx_check_cfg_by_hdr(struct aw881xx_container *aw_cfg)
 {
-	struct aw_cfg_hdr *cfg_hdr = NULL;
-	struct aw_cfg_dde *cfg_dde = NULL;
-	unsigned int end_data_offset = 0;
-	unsigned int act_data = 0;
-	uint8_t act_crc8 = 0;
-	uint32_t hdr_ddt_len = 0;
-	int i;
+    struct aw_cfg_hdr *hdr;
+    struct aw_cfg_dde *entry;
+    size_t end;
+    unsigned int i;
 
-	if (aw_cfg == NULL) {
-		pr_err("%s:aw_prof is NULL\n", __func__);
-		return -ENOMEM;
-	}
-
-	cfg_hdr = (struct aw_cfg_hdr *)aw_cfg->data;
-
-	/*check file type id is awinic acf file*/
-	if (cfg_hdr->a_id != ACF_FILE_ID) {
-		pr_err("%s:not acf type file\n", __func__);
-		return -EINVAL;
-	}
-
-	hdr_ddt_len = cfg_hdr->a_hdr_offset + cfg_hdr->a_ddt_size;
-	if (hdr_ddt_len > aw_cfg->len) {
-		pr_err("%s:hdrlen with ddt_len [%d] overflow file size[%d]\n",
-			__func__, cfg_hdr->a_hdr_offset, aw_cfg->len);
-		return -EINVAL;
-	}
-
-	/*check data size*/
-	cfg_dde = (struct aw_cfg_dde *)((char *)aw_cfg->data + cfg_hdr->a_hdr_offset);
-	act_data += hdr_ddt_len;
-	for (i = 0; i < cfg_hdr->a_ddt_num; i++)
-		act_data += cfg_dde[i].data_size;
-
-	if (act_data != aw_cfg->len) {
-		pr_err("%s:act_data[%d] not equal to file size[%d]!\n",
-			__func__, act_data, aw_cfg->len);
-		return -EINVAL;
-	}
-
-	for (i = 0; i < cfg_hdr->a_ddt_num; i++) {
-		/* data check */
-		end_data_offset = cfg_dde[i].data_offset + cfg_dde[i].data_size;
-		if (end_data_offset > aw_cfg->len) {
-			pr_err("%s:a_ddt_num[%d] end_data_offset[%d] overflow file size[%d]\n",
-				__func__, i, end_data_offset, aw_cfg->len);
-			return -EINVAL;
-		}
-
-		/* crc check */
-		act_crc8 = aw881xx_crc8_check(aw_cfg->data + cfg_dde[i].data_offset, cfg_dde[i].data_size);
-		if (act_crc8 != cfg_dde[i].data_crc) {
-			pr_err("%s:a_ddt_num[%d] crc8 check failed, act_crc8:0x%x != data_crc 0x%x\n",
-				__func__, i, (uint32_t)act_crc8, cfg_dde[i].data_crc);
-			return -EINVAL;
-		}
-	}
-
-	pr_info("%s:project name [%s]\n", __func__, cfg_hdr->a_project);
-	pr_info("%s:custom name [%s]\n", __func__, cfg_hdr->a_custom);
-	pr_info("%s:version name [%d.%d.%d.%d]\n", __func__,
-			cfg_hdr->a_version[3], cfg_hdr->a_version[2],
-			cfg_hdr->a_version[1], cfg_hdr->a_version[0]);
-	pr_info("%s:author id %d\n", __func__, cfg_hdr->a_author_id);
-
-	return 0;
+    if (!aw_cfg || aw_cfg->len < sizeof(*hdr))
+        return -EINVAL;
+    hdr = (struct aw_cfg_hdr *)aw_cfg->data;
+    if (hdr->a_id != ACF_FILE_ID ||
+        hdr->a_hdr_offset != sizeof(*hdr) || !hdr->a_ddt_num ||
+        hdr->a_ddt_num > (aw_cfg->len - sizeof(*hdr)) / sizeof(*entry) ||
+        hdr->a_ddt_size != hdr->a_ddt_num * sizeof(*entry))
+        return -EINVAL;
+    entry = (struct aw_cfg_dde *)(aw_cfg->data + hdr->a_hdr_offset);
+    end = hdr->a_hdr_offset + hdr->a_ddt_size;
+    for (i = 0; i < hdr->a_ddt_num; i++) {
+        if (entry[i].data_offset != end || !entry[i].data_size ||
+            entry[i].data_size > aw_cfg->len - end)
+            return -EINVAL;
+        if (entry[i].data_type == ACF_SEC_TYPE_MONITOR) {
+            if (entry[i].dev_profile != 255)
+                return -EINVAL;
+        } else {
+            if (entry[i].dev_profile >= AW_PROFILE_MAX)
+                return -EINVAL;
+            if (entry[i].data_type == ACF_SEC_TYPE_REG) {
+                if (entry[i].data_size % 4)
+                    return -EINVAL;
+            } else if (entry[i].data_type == ACF_SEC_TYPE_DSP_CFG ||
+                       entry[i].data_type == ACF_SEC_TYPE_DSP_FW) {
+                if (entry[i].data_size % 2)
+                    return -EINVAL;
+            } else {
+                return -EINVAL;
+            }
+        }
+        if (aw881xx_crc8_check(aw_cfg->data + end, entry[i].data_size) !=
+            entry[i].data_crc)
+            return -EINVAL;
+        end += entry[i].data_size;
+    }
+    return end == aw_cfg->len ? 0 : -EINVAL;
 }
 
-int aw881xx_load_acf_check(struct aw881xx_container *aw_cfg)
+static int aw881xx_load_acf_check(struct aw881xx_container *aw_cfg)
 {
 	struct aw_cfg_hdr *cfg_hdr = NULL;
 
@@ -2598,7 +2597,7 @@ static int aw881xx_cfg_load(struct aw881xx *aw881xx,
 	return 0;
 }
 
-void aw881xx_device_deinit(struct aw881xx *aw881xx)
+static void aw881xx_device_deinit(struct aw881xx *aw881xx)
 {
 	aw_dev_dbg(aw881xx->dev, "%s:enter\n", __func__);
 
@@ -2610,7 +2609,7 @@ void aw881xx_device_deinit(struct aw881xx *aw881xx)
 	aw881xx->prof_info.count = 0;
 }
 
-int aw881xx_device_init(struct aw881xx *aw881xx, struct aw881xx_container *aw_cfg)
+static int aw881xx_device_init(struct aw881xx *aw881xx, struct aw881xx_container *aw_cfg)
 {
 	int ret;
 
@@ -2663,8 +2662,7 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 
 	mutex_lock(&g_aw881xx_lock);
 	if (g_awinic_cfg == NULL) {
-		aw_cfg = vmalloc(cont->size + sizeof(uint32_t));
-		memset(aw_cfg, 0, sizeof(struct aw881xx_container));
+		aw_cfg = vzalloc(struct_size(aw_cfg, data, cont->size));
 		if (aw_cfg == NULL) {
 			aw_dev_err(aw881xx->dev, "%s:aw_cfg kzalloc failed\n",
 						__func__);
@@ -2712,13 +2710,14 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 
 static int aw881xx_load_chip_profile(struct aw881xx *aw881xx)
 {
-	aw_dev_info(aw881xx->dev, "%s:enter, start load %s\n", __func__, AW881XX_ACF_FILE);
+    const struct firmware *firmware;
+    int ret;
 
-	return request_firmware_nowait(THIS_MODULE, FW_ACTION_HOTPLUG,
-					AW881XX_ACF_FILE,
-					aw881xx->dev, GFP_KERNEL, aw881xx,
-					aw881xx_chip_profile_loaded);
-
+    ret = request_firmware(&firmware, AW881XX_ACF_FILE, aw881xx->dev);
+    if (ret)
+        return ret;
+    aw881xx_chip_profile_loaded(firmware, aw881xx);
+    return 0;
 }
 
 static void aw881xx_request_firmware_file(struct aw881xx *aw881xx)
@@ -2762,76 +2761,15 @@ static struct snd_soc_dapm_context *snd_soc_codec_get_dapm(struct snd_soc_codec 
 
 static int aw881xx_add_widgets(struct aw881xx *aw881xx)
 {
-	int i = 0;
-	int ret;
-	struct snd_soc_dapm_widget *aw_widgets = NULL;
-	struct snd_soc_dapm_route *aw_route = NULL;
-#ifdef AW_KERNEL_VER_OVER_4_19_1
-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(aw881xx->codec);
-#else
-	struct snd_soc_dapm_context *dapm = snd_soc_codec_get_dapm(aw881xx->codec);
-#endif
+    struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(aw881xx->codec);
+    int ret;
 
-	/*add widgets*/
-	aw_widgets = devm_kzalloc(aw881xx->dev,
-				sizeof(struct snd_soc_dapm_widget) * ARRAY_SIZE(aw881xx_dapm_widgets),
-				GFP_KERNEL);
-	if (!aw_widgets)
-		return -ENOMEM;
-
-	memcpy(aw_widgets, aw881xx_dapm_widgets,
-			sizeof(struct snd_soc_dapm_widget) * ARRAY_SIZE(aw881xx_dapm_widgets));
-
-	for (i = 0; i < ARRAY_SIZE(aw881xx_dapm_widgets); i++) {
-		if (aw_widgets[i].name) {
-			ret = aw881xx_append_suffix("%s_%x_%x", &aw_widgets[i].name, aw881xx);
-			if (ret < 0) {
-				aw_dev_err(aw881xx->dev, "aw_route source  append i2c suffix failed!\n");
-				return ret;
-			}
-		}
-
-		if (aw_widgets[i].sname) {
-			ret = aw881xx_append_suffix("%s_%x_%x", &aw_widgets[i].sname, aw881xx);
-			if (ret < 0) {
-				aw_dev_err(aw881xx->dev, "aw_route source  append i2c suffix failed!\n");
-				return ret;
-			}
-		}
-	}
-
-	snd_soc_dapm_new_controls(dapm, aw_widgets, ARRAY_SIZE(aw881xx_dapm_widgets));
-
-	/*add route*/
-	aw_route = devm_kzalloc(aw881xx->dev,
-				sizeof(struct snd_soc_dapm_route) * ARRAY_SIZE(aw881xx_audio_map),
-				GFP_KERNEL);
-	if (!aw_route)
-		return -ENOMEM;
-
-	memcpy(aw_route, aw881xx_audio_map,
-		sizeof(struct snd_soc_dapm_route) * ARRAY_SIZE(aw881xx_audio_map));
-
-	for (i = 0; i < ARRAY_SIZE(aw881xx_audio_map); i++) {
-		if (aw_route[i].sink) {
-			ret = aw881xx_append_suffix("%s_%x_%x", &aw_route[i].sink, aw881xx);
-			if (ret < 0) {
-				aw_dev_err(aw881xx->dev, "aw_route source  append i2c suffix failed!\n");
-				return ret;
-			}
-		}
-
-		if (aw_route[i].source) {
-			ret = aw881xx_append_suffix("%s_%x_%x", &aw_route[i].source, aw881xx);
-			if (ret < 0) {
-				aw_dev_err(aw881xx->dev, "aw_route source  append i2c suffix failed!\n");
-				return ret;
-			}
-		}
-	}
-	snd_soc_dapm_add_routes(dapm, aw_route, ARRAY_SIZE(aw881xx_audio_map));
-
-	return 0;
+    ret = snd_soc_dapm_new_controls(dapm, aw881xx_dapm_widgets,
+                                     ARRAY_SIZE(aw881xx_dapm_widgets));
+    if (ret)
+        return ret;
+    return snd_soc_dapm_add_routes(dapm, aw881xx_audio_map,
+                                      ARRAY_SIZE(aw881xx_audio_map));
 }
 
 static int aw881xx_codec_probe(aw_snd_soc_codec_t *codec)
@@ -2867,13 +2805,18 @@ static int aw881xx_codec_probe(aw_snd_soc_codec_t *codec)
 #ifdef AW_KERNEL_VER_OVER_4_19_1
 static void aw881xx_codec_remove(struct snd_soc_component *component)
 {
-	/*struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);*/
+    struct aw881xx *aw881xx = snd_soc_component_get_drvdata(component);
 
-	aw_dev_info(component->dev, "%s: enter\n", __func__);
-
-	return;
+    cancel_delayed_work_sync(&aw881xx->load_fw_work);
+    cancel_delayed_work_sync(&aw881xx->start_work);
+    mutex_lock(&aw881xx->lock);
+    if (aw881xx->fw_status == AW881XX_FW_OK && aw881xx->prof_info.count)
+        aw881xx_stop(aw881xx);
+    gpiod_set_value_cansleep(aw881xx->reset_gpio, 1);
+    mutex_unlock(&aw881xx->lock);
+    destroy_workqueue(aw881xx->work_queue);
 }
+
 #else
 static int aw881xx_codec_remove(struct snd_soc_codec *codec)
 {
@@ -2896,7 +2839,7 @@ static unsigned int aw881xx_codec_read(aw_snd_soc_codec_t *codec,
 
 	aw_dev_dbg(aw881xx->dev, "%s: enter\n", __func__);
 
-	if (aw881xx_reg_access[reg] & REG_RD_ACCESS) {
+	if (reg < AW881XX_REG_MAX && (aw881xx_reg_access[reg] & REG_RD_ACCESS)) {
 		ret = aw881xx_reg_read(aw881xx, reg, &value);
 		if (ret < 0) {
 			aw_dev_err(aw881xx->dev, "%s: read register failed\n",
@@ -2908,7 +2851,7 @@ static unsigned int aw881xx_codec_read(aw_snd_soc_codec_t *codec,
 				__func__, reg);
 		return ret;
 	}
-	return ret;
+	return value;
 }
 
 static int aw881xx_codec_write(aw_snd_soc_codec_t *codec,
@@ -2921,7 +2864,7 @@ static int aw881xx_codec_write(aw_snd_soc_codec_t *codec,
 	aw_dev_dbg(aw881xx->dev, "%s: enter, reg is 0x%x value is 0x%x\n",
 			__func__, reg, value);
 
-	if (aw881xx_reg_access[reg] & REG_WR_ACCESS)
+	if (reg < AW881XX_REG_MAX && (aw881xx_reg_access[reg] & REG_WR_ACCESS))
 		ret = aw881xx_reg_write(aw881xx, (uint8_t) reg,
 					(uint16_t) value);
 	else
@@ -3001,29 +2944,30 @@ static irqreturn_t aw881xx_irq(int irq, void *data)
  * device tree
  *
  *****************************************************/
-static int aw881xx_parse_gpio_dt(struct aw881xx *aw881xx,
-				 struct device_node *np)
+static void aw881xx_assert_reset(void *reset)
 {
-	aw881xx->reset_gpio = of_get_named_gpio(np, "reset-gpio", 0);
-	if (aw881xx->reset_gpio < 0) {
-		aw_dev_err(aw881xx->dev,
-			"%s: no reset gpio provided, will not hw reset\n",
-			__func__);
-		return -EIO;
-	} else {
-		aw_dev_info(aw881xx->dev, "%s: reset gpio provided ok\n",
-			__func__);
-	}
+    gpiod_set_value_cansleep(reset, 1);
+}
 
-	aw881xx->irq_gpio = of_get_named_gpio(np, "irq-gpio", 0);
-	if (aw881xx->irq_gpio < 0)
-		aw_dev_info(aw881xx->dev,
-		"%s: no irq gpio provided.\n", __func__);
-	else
-		aw_dev_info(aw881xx->dev,
-		"%s: irq gpio provided ok.\n", __func__);
-
-	return 0;
+static int aw881xx_parse_gpio_dt(struct aw881xx *aw881xx,
+                                 struct device_node *np)
+{
+    aw881xx->reset_gpio = devm_gpiod_get(aw881xx->dev, "reset", GPIOD_OUT_HIGH);
+    if (IS_ERR(aw881xx->reset_gpio))
+        return PTR_ERR(aw881xx->reset_gpio);
+    if (!gpiod_is_active_low(aw881xx->reset_gpio))
+        return -EINVAL;
+    {
+        int ret = devm_add_action_or_reset(aw881xx->dev,
+                                          aw881xx_assert_reset,
+                                          aw881xx->reset_gpio);
+        if (ret)
+            return ret;
+    }
+    aw881xx->irq_gpio = devm_gpiod_get_optional(aw881xx->dev, "irq", GPIOD_IN);
+    if (IS_ERR(aw881xx->irq_gpio))
+        return PTR_ERR(aw881xx->irq_gpio);
+    return 0;
 }
 
 static void aw881xx_parse_channel_dt(struct aw881xx *aw881xx,
@@ -3106,10 +3050,10 @@ static int aw881xx_hw_reset(struct aw881xx *aw881xx)
 {
 	aw_dev_info(aw881xx->dev, "%s: enter\n", __func__);
 
-	if (gpio_is_valid(aw881xx->reset_gpio)) {
-		gpio_set_value_cansleep(aw881xx->reset_gpio, 0);
+	if (aw881xx->reset_gpio) {
+		gpiod_set_value_cansleep(aw881xx->reset_gpio, 1);
 		usleep_range(AW_1000_US, AW_1000_US + 10);
-		gpio_set_value_cansleep(aw881xx->reset_gpio, 1);
+		gpiod_set_value_cansleep(aw881xx->reset_gpio, 0);
 		usleep_range(AW_1000_US, AW_1000_US + 10);
 	} else {
 		aw_dev_err(aw881xx->dev, "%s: failed\n", __func__);
@@ -3203,7 +3147,7 @@ static int aw881xx_read_product_id(struct aw881xx *aw881xx)
 		aw881xx->pid = AW881XX_PID_03;
 		break;
 	default:
-		aw881xx->pid = AW881XX_PID_03;
+		return -ENODEV;
 	}
 
 	aw881xx_ui_update_cfg_name(aw881xx);
@@ -3231,7 +3175,9 @@ static int aw881xx_read_chipid(struct aw881xx *aw881xx)
 			aw881xx->flags |= AW881XX_FLAG_START_ON_MUTE;
 			aw881xx->flags |= AW881XX_FLAG_SKIP_INTERRUPTS;
 
-			aw881xx_read_product_id(aw881xx);
+			ret = aw881xx_read_product_id(aw881xx);
+			if (ret)
+				return ret;
 
 			aw_dev_info(aw881xx->dev,
 				"%s: chipid=0x%04x, product_id=0x%02x\n",
@@ -3754,14 +3700,11 @@ extern int rtc_read_emmc_mode(void);
  * i2c driver
  *
  ******************************************************/
-static int aw881xx_i2c_probe(struct i2c_client *i2c,
-				const struct i2c_device_id *id)
+static int aw881xx_i2c_probe(struct i2c_client *i2c)
 {
 	struct snd_soc_dai_driver *dai = NULL;
 	struct aw881xx *aw881xx = NULL;
 	struct device_node *np = i2c->dev.of_node;
-	const char *aw881xx_rst = "aw881xx_rst";
-	const char *aw881xx_int = "aw881xx_int";
 	const char *aw881xx_irq_name = "aw881xx";
 	int irq_flags = 0;
 	int ret = -1;
@@ -3770,7 +3713,7 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c,
 	printk("----------------wolf %s -------------\n",__func__);
 	#ifdef CONFIG_PRIZE_DDR_TEST
 	  if (1 == rtc_read_emmc_mode())
-    		return -EIO;
+		return -EIO;
 	#endif
 	printk("++++++++++++++wolf %s ++++++++++++++\n",__func__);
 	if (!i2c_check_functionality(i2c->adapter, I2C_FUNC_I2C)) {
@@ -3797,38 +3740,9 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c,
 				__func__);
 			return ret;
 		}
-	} else {
-		aw881xx->reset_gpio = -1;
-		aw881xx->irq_gpio = -1;
-	}
-
-	if (gpio_is_valid(aw881xx->reset_gpio)) {
-		ret = aw881xx_append_suffix("%s_%x_%x", &aw881xx_rst, aw881xx);
-		if (ret < 0)
-			return ret;
-
-		ret = devm_gpio_request_one(&i2c->dev, aw881xx->reset_gpio,
-					GPIOF_OUT_INIT_LOW, aw881xx_rst);
-		if (ret) {
-			aw_dev_err(&i2c->dev, "%s: rst request failed\n",
-				__func__);
-			return ret;
-		}
-	}
-
-	if (gpio_is_valid(aw881xx->irq_gpio)) {
-		ret = aw881xx_append_suffix("%s_%x_%x", &aw881xx_int, aw881xx);
-		if (ret < 0)
-			return ret;
-
-		ret = devm_gpio_request_one(&i2c->dev, aw881xx->irq_gpio,
-						GPIOF_DIR_IN, aw881xx_int);
-		if (ret) {
-			aw_dev_err(&i2c->dev, "%s: int request failed\n",
-				__func__);
-			return ret;
-		}
-	}
+    } else {
+        return -EINVAL;
+    }
 
 	/* hardware reset */
 	aw881xx_hw_reset(aw881xx);
@@ -3841,23 +3755,20 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c,
 		return ret;
 	}
 
+	/* Initialize state before component registration can bind a waiting card. */
+	aw881xx->allow_pw = true;
+	aw881xx->fw_status = AW881XX_FW_FAILED;
+	aw881xx_cali_init(&aw881xx->cali_attr);
+	ret = aw881xx_monitor_init(&aw881xx->monitor);
+	if (ret)
+		return ret;
+
 	/* register codec */
 	dai = devm_kzalloc(&i2c->dev, sizeof(aw881xx_dai), GFP_KERNEL);
 	if (!dai)
 		return -ENOMEM;
 
 	memcpy(dai, aw881xx_dai, sizeof(aw881xx_dai));
-	ret = aw881xx_append_suffix("%s-%x-%x", &dai->name, aw881xx);
-	if (ret < 0)
-		return ret;
-	ret = aw881xx_append_suffix("%s_%x_%x",
-		&dai->playback.stream_name, aw881xx);
-	if (ret < 0)
-		return ret;
-	ret = aw881xx_append_suffix("%s_%x_%x",
-		&dai->capture.stream_name, aw881xx);
-	if (ret < 0)
-		return ret;
 
 	ret = aw_componet_codec_ops.aw_snd_soc_register_codec(&i2c->dev,
 					&soc_codec_dev_aw881xx,
@@ -3869,7 +3780,7 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c,
 	}
 
 	/* aw881xx irq */
-	if (gpio_is_valid(aw881xx->irq_gpio) &&
+	if (aw881xx->irq_gpio &&
 		!(aw881xx->flags & AW881XX_FLAG_SKIP_INTERRUPTS)) {
 		ret = aw881xx_append_suffix("%s_%x_%x",
 			&aw881xx_irq_name, aw881xx);
@@ -3879,13 +3790,13 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c,
 		/* register irq handler */
 		irq_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT;
 		ret = devm_request_threaded_irq(&i2c->dev,
-						gpio_to_irq(aw881xx->irq_gpio),
+						gpiod_to_irq(aw881xx->irq_gpio),
 						NULL, aw881xx_irq, irq_flags,
 						aw881xx_irq_name, aw881xx);
 		if (ret != 0) {
 			aw_dev_err(&i2c->dev,
 				"failed to request IRQ %d: %d\n",
-				gpio_to_irq(aw881xx->irq_gpio), ret);
+				gpiod_to_irq(aw881xx->irq_gpio), ret);
 			goto err_irq;
 		}
 	} else {
@@ -3902,12 +3813,6 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c,
 				__func__);
 		goto err_sysfs;
 	}
-	aw881xx_cali_init(&aw881xx->cali_attr);
-	aw881xx_monitor_init(&aw881xx->monitor);
-
-	aw881xx->allow_pw = true;
-	aw881xx->work_queue = NULL;
-	aw881xx->fw_status = AW881XX_FW_FAILED;
 
 	mutex_lock(&g_aw881xx_lock);
 	g_aw881xx_dev_cnt++;
@@ -3924,15 +3829,15 @@ err_irq_append_suffix:
 	return ret;
 }
 
-static int aw881xx_i2c_remove(struct i2c_client *i2c)
+static void aw881xx_i2c_remove(struct i2c_client *i2c)
 {
 	struct aw881xx *aw881xx = i2c_get_clientdata(i2c);
 
 	pr_info("%s: enter\n", __func__);
 
+	aw_componet_codec_ops.aw_snd_soc_unregister_codec(&i2c->dev);
 	aw881xx_monitor_deinit(&aw881xx->monitor);
 	aw881xx_device_deinit(aw881xx);
-	aw_componet_codec_ops.aw_snd_soc_unregister_codec(&i2c->dev);
 
 	mutex_lock(&g_aw881xx_lock);
 	g_aw881xx_dev_cnt--;
@@ -3944,7 +3849,7 @@ static int aw881xx_i2c_remove(struct i2c_client *i2c)
 	}
 	mutex_unlock(&g_aw881xx_lock);
 
-	return 0;
+	gpiod_set_value_cansleep(aw881xx->reset_gpio, 1);
 }
 
 static const struct i2c_device_id aw881xx_i2c_id[] = {

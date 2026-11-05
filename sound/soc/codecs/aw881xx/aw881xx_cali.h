@@ -1,7 +1,7 @@
 #ifndef __AW881XX_CALI_H__
 #define __AW881XX_CALI_H__
 
-#define AW_CALI_STORE_EXAMPLE
+/* Android persist-file example disabled; no unit calibration file supplied. */
 
 #define AW_ERRO_CALI_VALUE (0)
 
