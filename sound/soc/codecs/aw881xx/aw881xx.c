@@ -563,38 +563,29 @@ static uint32_t aw881xx_db_val_to_reg(uint32_t value)
 
 int aw881xx_set_volume(struct aw881xx *aw881xx, uint32_t value)
 {
-	uint16_t reg_value = 0;
-	uint32_t real_value = aw881xx_db_val_to_reg(value);
+	u16 reg;
+	u32 encoded;
+	int ret;
 
-	/*cal real value*/
-	aw881xx_reg_read(aw881xx, AW881XX_REG_HAGCCFG7, &reg_value);
-
-	aw_dev_dbg(aw881xx->dev, "%s: value %d , 0x%x\n",
-			__func__, value, real_value);
-
-	/*[15 : 8] volume*/
-	real_value = (real_value << AW881XX_VOL_REG_SHIFT) | (reg_value & 0x00ff);
-
-	/*write value*/
-	aw881xx_reg_write(aw881xx, AW881XX_REG_HAGCCFG7, real_value);
-
-	return 0;
+	/* The attenuation field is eight bits: 192 half-dB steps wraps to 0. */
+	value = min_t(u32, value, 191);
+	encoded = aw881xx_db_val_to_reg(value);
+	ret = aw881xx_reg_read(aw881xx, AW881XX_REG_HAGCCFG7, &reg);
+	if (ret)
+		return ret;
+	return aw881xx_reg_write(aw881xx, AW881XX_REG_HAGCCFG7,
+				 (encoded << AW881XX_VOL_REG_SHIFT) | (reg & 0xff));
 }
 
 int aw881xx_get_volume(struct aw881xx *aw881xx, uint32_t *value)
 {
-	uint16_t reg_value = 0;
-	uint32_t real_value = 0;
+	u16 reg;
+	int ret;
 
-	/* read value */
-	aw881xx_reg_read(aw881xx, AW881XX_REG_HAGCCFG7, &reg_value);
-
-	/*[15 : 8] volume*/
-	real_value = reg_value >> AW881XX_VOL_REG_SHIFT;
-
-	real_value = aw881xx_reg_val_to_db(real_value);
-	*value = real_value;
-
+	ret = aw881xx_reg_read(aw881xx, AW881XX_REG_HAGCCFG7, &reg);
+	if (ret)
+		return ret;
+	*value = aw881xx_reg_val_to_db(reg >> AW881XX_VOL_REG_SHIFT);
 	return 0;
 }
 
@@ -602,10 +593,7 @@ static void aw881xx_fade_in(struct aw881xx *aw881xx)
 {
 	int i = 0;
 
-	if (!aw881xx->fade_en)
-		return;
-
-	if (g_fade_step == 0 || g_fade_in_time == 0) {
+	if (!aw881xx->fade_en || g_fade_step == 0 || g_fade_in_time == 0) {
 		aw881xx_set_volume(aw881xx, aw881xx->db_offset);
 		return;
 	}
@@ -632,13 +620,15 @@ static void aw881xx_fade_out(struct aw881xx *aw881xx)
 	if (!aw881xx->fade_en)
 		return;
 
+	if (aw881xx_get_volume(aw881xx, &start_volume) ||
+	    start_volume >= AW_FADE_OUT_TARGET_VOL)
+		return;
+
 	if (g_fade_step == 0 || g_fade_out_time == 0) {
 		aw881xx_set_volume(aw881xx, AW_FADE_OUT_TARGET_VOL);
 		return;
 	}
 
-	aw881xx_set_volume(aw881xx, start_volume);
-	i = start_volume;
 	for (i = start_volume; i <= AW_FADE_OUT_TARGET_VOL; i += g_fade_step) {
 		if (i > (int32_t)AW_FADE_OUT_TARGET_VOL)
 			i = (int32_t)AW_FADE_OUT_TARGET_VOL;
@@ -1654,13 +1644,13 @@ static int aw881xx_prof_update(struct aw881xx *aw881xx)
  * kcontrol
  *
  ******************************************************/
-static const DECLARE_TLV_DB_SCALE(digital_gain, 0, 50, 0);
+static const DECLARE_TLV_DB_SCALE(digital_gain, -9000, 50, 0);
 
 struct soc_mixer_control aw881xx_mixer = {
 	.reg = AW881XX_REG_HAGCCFG7,
 	.shift = AW881XX_VOL_REG_SHIFT,
-	.min = AW881XX_VOLUME_MIN,
-	.max = AW881XX_VOLUME_MAX,
+	.min = 0,
+	.max = AW_FADE_OUT_TARGET_VOL,
 };
 
 static int aw881xx_volume_info(struct snd_kcontrol *kcontrol,
@@ -1679,47 +1669,67 @@ static int aw881xx_volume_info(struct snd_kcontrol *kcontrol,
 }
 
 static int aw881xx_volume_get(struct snd_kcontrol *kcontrol,
-				struct snd_ctl_elem_value *ucontrol)
+			     struct snd_ctl_elem_value *ucontrol)
 {
-	aw_snd_soc_codec_t *codec =
-		aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
-	unsigned int value = 0;
+	aw_snd_soc_codec_t *codec = aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
+	struct aw881xx *aw = aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
 
-	aw881xx_get_volume(aw881xx, &value);
-
-	ucontrol->value.integer.value[0] = value;
-
+	ucontrol->value.integer.value[0] = AW_FADE_OUT_TARGET_VOL -
+		min_t(u32, READ_ONCE(aw->db_offset), AW_FADE_OUT_TARGET_VOL);
 	return 0;
 }
 
 static int aw881xx_volume_put(struct snd_kcontrol *kcontrol,
-				struct snd_ctl_elem_value *ucontrol)
+			     struct snd_ctl_elem_value *ucontrol)
 {
-	struct soc_mixer_control *mc =
-		(struct soc_mixer_control *)kcontrol->private_value;
-	aw_snd_soc_codec_t *codec =
-		aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
-	uint32_t value = 0;
+	aw_snd_soc_codec_t *codec = aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
+	struct aw881xx *aw = aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	long value = ucontrol->value.integer.value[0];
+	u32 old, attenuation, hardware_attenuation = 0, protection = 0;
+	int ret = 0, muted = 1;
 
-	/* value is right */
-	value = ucontrol->value.integer.value[0];
-	if (value > (mc->max - mc->min)) {
-		aw_dev_err(aw881xx->dev, "%s:value over range\n", __func__);
+	if (value < 0 || value > AW_FADE_OUT_TARGET_VOL)
 		return -EINVAL;
+	attenuation = AW_FADE_OUT_TARGET_VOL - value;
+	mutex_lock(&aw->lock);
+	if (aw->io_error) {
+		ret = aw->io_error;
+		goto out;
 	}
-
-	aw881xx_set_volume(aw881xx, value);
-
-	return 0;
+	if (!aw->initialized) {
+		ret = -EAGAIN;
+		goto out;
+	}
+	old = aw->db_offset;
+	if (old == attenuation)
+		goto out;
+	if (aw->status == AW881XX_PW_ON) {
+		muted = aw881xx_get_hmute(aw);
+		if (aw->io_error) {
+			ret = aw->io_error;
+			goto out;
+		}
+		if (!muted) {
+			ret = aw881xx_get_volume(aw, &hardware_attenuation);
+			if (ret)
+				goto out;
+			if (hardware_attenuation > old)
+				protection = hardware_attenuation - old;
+		}
+	}
+	WRITE_ONCE(aw->db_offset, attenuation);
+	if (aw->status == AW881XX_PW_ON && !muted)
+		ret = aw881xx_set_volume(aw, attenuation + protection);
+	if (!ret)
+		ret = 1;
+out:
+	mutex_unlock(&aw->lock);
+	return ret;
 }
 
 static struct snd_kcontrol_new aw881xx_volume = {
 	.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
-	.name = "aw_dev_0_rx_volume",
+	.name = "Speaker Playback Volume",
 	.access = SNDRV_CTL_ELEM_ACCESS_TLV_READ |
 		SNDRV_CTL_ELEM_ACCESS_READWRITE,
 	.tlv.p = (digital_gain),
@@ -1743,8 +1753,7 @@ static int aw881xx_dynamic_create_volume_control(struct aw881xx *aw881xx)
 
 	memcpy(dst_control, &aw881xx_volume, sizeof(struct snd_kcontrol_new));
 
-	snprintf(temp_buf, sizeof(temp_buf) - 1,
-		"aw_dev_%d_rx_volume", aw881xx->channel);
+	snprintf(temp_buf, sizeof(temp_buf), "Speaker Playback Volume");
 	dst_control->name = aw881xx_devm_kstrdup(aw881xx->dev, temp_buf);
 	if (dst_control->name == NULL)
 		return -ENOMEM;
@@ -3705,7 +3714,7 @@ static ssize_t bringup_show(struct device *dev, struct device_attribute *attr,
 	struct aw881xx *aw = dev_get_drvdata(dev);
 	const u8 addresses[] = { AW881XX_REG_ID, AW881XX_REG_SYSST,
 		AW881XX_REG_SYSCTRL, AW881XX_REG_I2SCTRL, AW881XX_REG_PWMCTRL,
-		AW881XX_REG_WDT };
+		AW881XX_REG_WDT, AW881XX_REG_HAGCCFG7 };
 	u16 values[ARRAY_SIZE(addresses)] = {};
 	unsigned int i;
 	int ret = 0;
@@ -3720,11 +3729,12 @@ static ssize_t bringup_show(struct device *dev, struct device_attribute *attr,
 	count = sysfs_emit(buf,
 		"{\"io_error\":%d,\"read_error\":%d,\"firmware_status\":%u,"
 		"\"power_status\":%u,\"bringup_mute\":%u,\"id\":%u,"
-		"\"sysst\":%u,\"sysctrl\":%u,\"i2sctrl\":%u,\"pwmctrl\":%u,\"wdt\":%u,\"io_reg\":%u,\"io_len\":%u,\"initialization_error\":%d,\"initialized\":%u,\"probed_id\":%u,\"product_id\":%u}\n",
+		"\"sysst\":%u,\"sysctrl\":%u,\"i2sctrl\":%u,\"pwmctrl\":%u,\"wdt\":%u,\"io_reg\":%u,\"io_len\":%u,\"initialization_error\":%d,\"initialized\":%u,\"probed_id\":%u,\"product_id\":%u,\"requested_attenuation\":%u,\"hardware_attenuation\":%u}\n",
 		aw->io_error, ret, aw->fw_status, aw->status, READ_ONCE(bringup_mute),
 		values[0], values[1], values[2], values[3], values[4], values[5],
 		aw->io_reg, aw->io_len, aw->initialization_error, aw->initialized,
-		aw->chipid, aw->pid);
+		aw->chipid, aw->pid, READ_ONCE(aw->db_offset),
+		aw881xx_reg_val_to_db(values[6] >> AW881XX_VOL_REG_SHIFT));
 	mutex_unlock(&aw->lock);
 	return count;
 }
