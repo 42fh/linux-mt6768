@@ -87,118 +87,47 @@ static int mt6768_set_audio_int_bus_parent(struct mtk_base_afe *afe,
 	return ret;
 }
 
-static int apll1_mux_setting(struct mtk_base_afe *afe, bool enable)
+static int mt6768_apll_mux_setting(struct mtk_base_afe *afe, bool enable)
 {
-	struct mt6768_afe_private *afe_priv = afe->platform_priv;
-	int ret;
+	struct mt6768_afe_private *priv = afe->platform_priv;
+	int ret, err;
 
-	if (enable) {
-		ret = clk_prepare_enable(afe_priv->clk[CLK_TOP_MUX_AUD_1]);
-		if (ret) {
-			dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_1], ret);
-			return ret;
-		}
-		ret = clk_set_parent(afe_priv->clk[CLK_TOP_MUX_AUD_1],
-				     afe_priv->clk[CLK_TOP_APLL1_CK]);
-		if (ret) {
-			dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_1],
-				aud_clks[CLK_TOP_APLL1_CK], ret);
-			return ret;
-		}
-
-		/* 180.6336 / 8 = 22.5792MHz */
-		ret = clk_prepare_enable(afe_priv->clk[CLK_TOP_MUX_AUD_ENG1]);
-		if (ret) {
-			dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_ENG1], ret);
-			return ret;
-		}
-		ret = clk_set_parent(afe_priv->clk[CLK_TOP_MUX_AUD_ENG1],
-				     afe_priv->clk[CLK_TOP_APLL1_D8]);
-		if (ret) {
-			dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_ENG1],
-				aud_clks[CLK_TOP_APLL1_D8], ret);
-			return ret;
-		}
-	} else {
-		ret = clk_set_parent(afe_priv->clk[CLK_TOP_MUX_AUD_ENG1],
-				     afe_priv->clk[CLK_CLK26M]);
-		if (ret)
-			dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_ENG1],
-				aud_clks[CLK_CLK26M], ret);
-		clk_disable_unprepare(afe_priv->clk[CLK_TOP_MUX_AUD_ENG1]);
-
-		ret = clk_set_parent(afe_priv->clk[CLK_TOP_MUX_AUD_1],
-				     afe_priv->clk[CLK_CLK26M]);
-		if (ret)
-			dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_1],
-				aud_clks[CLK_CLK26M], ret);
-		clk_disable_unprepare(afe_priv->clk[CLK_TOP_MUX_AUD_1]);
+	if (!enable) {
+		ret = clk_set_parent(priv->clk[CLK_TOP_MUX_AUD_ENG1],
+				     priv->clk[CLK_CLK26M]);
+		clk_disable_unprepare(priv->clk[CLK_TOP_MUX_AUD_ENG1]);
+		err = clk_set_parent(priv->clk[CLK_TOP_MUX_AUD_1],
+				     priv->clk[CLK_CLK26M]);
+		clk_disable_unprepare(priv->clk[CLK_TOP_MUX_AUD_1]);
+		if (ret || err)
+			dev_err(afe->dev, "APLL mux shutdown failed: %d/%d\n", ret, err);
+		return ret ? ret : err;
 	}
 
-	return 0;
-}
+	ret = clk_prepare_enable(priv->clk[CLK_TOP_MUX_AUD_1]);
+	if (ret)
+		return ret;
+	ret = clk_set_parent(priv->clk[CLK_TOP_MUX_AUD_1],
+			     priv->clk[CLK_TOP_APLL1_CK]);
+	if (ret)
+		goto err_mux;
+	ret = clk_prepare_enable(priv->clk[CLK_TOP_MUX_AUD_ENG1]);
+	if (ret)
+		goto err_parent;
+	ret = clk_set_parent(priv->clk[CLK_TOP_MUX_AUD_ENG1],
+			     priv->clk[CLK_TOP_APLL1_D8]);
+	if (!ret)
+		return 0;
 
-static int apll2_mux_setting(struct mtk_base_afe *afe, bool enable)
-{
-	struct mt6768_afe_private *afe_priv = afe->platform_priv;
-	int ret;
-
-	if (enable) {
-		ret = clk_prepare_enable(afe_priv->clk[CLK_TOP_MUX_AUD_1]);
-		if (ret) {
-			dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_1], ret);
-			return ret;
-		}
-		ret = clk_set_parent(afe_priv->clk[CLK_TOP_MUX_AUD_1],
-				     afe_priv->clk[CLK_TOP_APLL1_CK]);
-		if (ret) {
-			dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_1],
-				aud_clks[CLK_TOP_APLL1_CK], ret);
-			return ret;
-		}
-
-		/* 196.608 / 8 = 24.576MHz */
-		ret = clk_prepare_enable(afe_priv->clk[CLK_TOP_MUX_AUD_ENG1]);
-		if (ret) {
-			dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_ENG1], ret);
-			return ret;
-		}
-		ret = clk_set_parent(afe_priv->clk[CLK_TOP_MUX_AUD_ENG1],
-				     afe_priv->clk[CLK_TOP_APLL1_D8]);
-		if (ret) {
-			dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_ENG1],
-				aud_clks[CLK_TOP_APLL1_D8], ret);
-			return ret;
-		}
-	} else {
-		ret = clk_set_parent(afe_priv->clk[CLK_TOP_MUX_AUD_ENG1],
-				     afe_priv->clk[CLK_CLK26M]);
-		if (ret)
-			dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_ENG1],
-				aud_clks[CLK_CLK26M], ret);
-		clk_disable_unprepare(afe_priv->clk[CLK_TOP_MUX_AUD_ENG1]);
-
-		ret = clk_set_parent(afe_priv->clk[CLK_TOP_MUX_AUD_1],
-				     afe_priv->clk[CLK_CLK26M]);
-		if (ret)
-			dev_err(afe->dev, "%s clk_set_parent %s-%s fail %d\n",
-				__func__, aud_clks[CLK_TOP_MUX_AUD_1],
-				aud_clks[CLK_CLK26M], ret);
-		clk_disable_unprepare(afe_priv->clk[CLK_TOP_MUX_AUD_1]);
-	}
-
-	return 0;
+	clk_disable_unprepare(priv->clk[CLK_TOP_MUX_AUD_ENG1]);
+err_parent:
+	err = clk_set_parent(priv->clk[CLK_TOP_MUX_AUD_1],
+			     priv->clk[CLK_CLK26M]);
+	if (err)
+		dev_err(afe->dev, "APLL mux rollback failed: %d\n", err);
+err_mux:
+	clk_disable_unprepare(priv->clk[CLK_TOP_MUX_AUD_1]);
+	return ret;
 }
 
 int mt6768_afe_enable_clock(struct mtk_base_afe *afe)
@@ -253,134 +182,84 @@ void mt6768_afe_disable_clock(struct mtk_base_afe *afe)
 	clk_disable_unprepare(afe_priv->clk[CLK_INFRA_AXI]);
 }
 
-int mt6768_apll_180m_enable(struct mtk_base_afe *afe)
+static int mt6768_apll_enable(struct mtk_base_afe *afe, unsigned long rate,
+                              int gate, unsigned int engine_mask)
 {
-	struct mt6768_afe_private *afe_priv = afe->platform_priv;
+	struct mt6768_afe_private *priv = afe->platform_priv;
 	int ret;
 
-	/* 180.6336 / 8 = 22.5792MHz, 8: default value */
-	if (afe_priv->topckgen)
-		regmap_update_bits(afe_priv->topckgen,
-				   CLK_AUDDIV_0, 0xf << 24, 7 << 24);
-
-	clk_set_rate(afe_priv->clk[CLOCK_APMIXED_APLL1], 180633600);
-	apll1_mux_setting(afe, true);
-
-	ret = clk_prepare_enable(afe_priv->clk[CLK_APLL22M]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_APLL22M], ret);
+	ret = regmap_update_bits(priv->topckgen, CLK_AUDDIV_0, 0xf << 24, 7 << 24);
+	if (ret)
 		return ret;
-	}
+	ret = clk_set_rate(priv->clk[CLOCK_APMIXED_APLL1], rate);
+	if (ret)
+		return ret;
+	ret = mt6768_apll_mux_setting(afe, true);
+	if (ret)
+		return ret;
+	ret = clk_prepare_enable(priv->clk[gate]);
+	if (ret)
+		goto err_mux;
+	ret = clk_prepare_enable(priv->clk[CLK_APLL1_TUNER]);
+	if (ret)
+		goto err_gate;
+	ret = regmap_update_bits(priv->apmixed, AP_PLL_CON3, 1, 1);
+	if (ret)
+		goto err_registers;
+	ret = regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG, 0x0000fff7, 0x432);
+	if (ret)
+		goto err_registers;
+	ret = regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG, 1, 1);
+	if (ret)
+		goto err_registers;
+	ret = regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
+				 engine_mask, engine_mask);
+	if (!ret)
+		return 0;
 
-	ret = clk_prepare_enable(afe_priv->clk[CLK_APLL1_TUNER]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_APLL1_TUNER], ret);
-		goto ERR_CLK_APLL1_TUNER;
-	}
-
-	if (afe_priv->apmixed)
-		regmap_update_bits(afe_priv->apmixed, AP_PLL_CON3, 0x1, 0x1);
-
-	regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG,
-			   0x0000FFF7, 0x00000432);
-	regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG, 0x1, 0x1);
-
-	regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
-			   AFE_22M_ON_MASK_SFT,
-			   0x1 << AFE_22M_ON_SFT);
-
-	return 0;
-
-ERR_CLK_APLL1_TUNER:
-	clk_disable_unprepare(afe_priv->clk[CLK_APLL1_TUNER]);
-	clk_disable_unprepare(afe_priv->clk[CLK_APLL22M]);
+err_registers:
+	regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE, engine_mask, 0);
+	regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG, 1, 0);
+	regmap_update_bits(priv->apmixed, AP_PLL_CON3, 1, 0);
+	clk_disable_unprepare(priv->clk[CLK_APLL1_TUNER]);
+err_gate:
+	clk_disable_unprepare(priv->clk[gate]);
+err_mux:
+	mt6768_apll_mux_setting(afe, false);
 	return ret;
+}
+
+static void mt6768_apll_disable(struct mtk_base_afe *afe, int gate,
+                               unsigned int engine_mask)
+{
+	struct mt6768_afe_private *priv = afe->platform_priv;
+
+	regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE, engine_mask, 0);
+	regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG, 1, 0);
+	regmap_update_bits(priv->apmixed, AP_PLL_CON3, 1, 0);
+	clk_disable_unprepare(priv->clk[CLK_APLL1_TUNER]);
+	clk_disable_unprepare(priv->clk[gate]);
+	mt6768_apll_mux_setting(afe, false);
+}
+
+int mt6768_apll_180m_enable(struct mtk_base_afe *afe)
+{
+	return mt6768_apll_enable(afe, 180633600, CLK_APLL22M, AFE_22M_ON_MASK_SFT);
 }
 
 void mt6768_apll_180m_disable(struct mtk_base_afe *afe)
 {
-	struct mt6768_afe_private *afe_priv = afe->platform_priv;
-
-	regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
-			   AFE_22M_ON_MASK_SFT,
-			   0x0 << AFE_22M_ON_SFT);
-
-	regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG, 0x1, 0x0);
-
-	if (afe_priv->apmixed)
-		regmap_update_bits(afe_priv->apmixed, AP_PLL_CON3, 0x1, 0x0);
-
-	clk_disable_unprepare(afe_priv->clk[CLK_APLL1_TUNER]);
-	clk_disable_unprepare(afe_priv->clk[CLK_APLL22M]);
-
-	apll1_mux_setting(afe, false);
+	mt6768_apll_disable(afe, CLK_APLL22M, AFE_22M_ON_MASK_SFT);
 }
 
 int mt6768_apll_196m_enable(struct mtk_base_afe *afe)
 {
-	struct mt6768_afe_private *afe_priv = afe->platform_priv;
-	int ret;
-
-	/* 196.608 / 8 = 24.576MHz, 8: default value */
-	if (afe_priv->topckgen)
-		regmap_update_bits(afe_priv->topckgen,
-				   CLK_AUDDIV_0, 0xf << 24, 7 << 24);
-
-	clk_set_rate(afe_priv->clk[CLOCK_APMIXED_APLL1], 196608000);
-	apll2_mux_setting(afe, true);
-
-	ret = clk_prepare_enable(afe_priv->clk[CLK_APLL24M]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_APLL24M], ret);
-		return ret;
-	}
-
-	ret = clk_prepare_enable(afe_priv->clk[CLK_APLL1_TUNER]);
-	if (ret) {
-		dev_err(afe->dev, "%s clk_prepare_enable %s fail %d\n",
-			__func__, aud_clks[CLK_APLL1_TUNER], ret);
-		goto ERR_CLK_APLL2_TUNER;
-	}
-
-	if (afe_priv->apmixed)
-		regmap_update_bits(afe_priv->apmixed, AP_PLL_CON3, 0x1, 0x1);
-
-	regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG,
-			   0x0000FFF7, 0x00000432);
-	regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG, 0x1, 0x1);
-
-	regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
-			   AFE_24M_ON_MASK_SFT,
-			   0x1 << AFE_24M_ON_SFT);
-
-	return 0;
-
-ERR_CLK_APLL2_TUNER:
-	clk_disable_unprepare(afe_priv->clk[CLK_APLL1_TUNER]);
-	clk_disable_unprepare(afe_priv->clk[CLK_APLL24M]);
-	return ret;
+	return mt6768_apll_enable(afe, 196608000, CLK_APLL24M, AFE_24M_ON_MASK_SFT);
 }
 
 void mt6768_apll_196m_disable(struct mtk_base_afe *afe)
 {
-	struct mt6768_afe_private *afe_priv = afe->platform_priv;
-
-	regmap_update_bits(afe->regmap, AFE_HD_ENGEN_ENABLE,
-			   AFE_24M_ON_MASK_SFT,
-			   0x0 << AFE_24M_ON_SFT);
-
-	regmap_update_bits(afe->regmap, AFE_APLL_TUNER_CFG, 0x1, 0x0);
-
-	if (afe_priv->apmixed)
-		regmap_update_bits(afe_priv->apmixed, AP_PLL_CON3, 0x1, 0x0);
-
-	clk_disable_unprepare(afe_priv->clk[CLK_APLL1_TUNER]);
-	clk_disable_unprepare(afe_priv->clk[CLK_APLL24M]);
-
-	apll2_mux_setting(afe, false);
+	mt6768_apll_disable(afe, CLK_APLL24M, AFE_24M_ON_MASK_SFT);
 }
 
 int mt6768_get_apll_rate(struct mtk_base_afe *afe, int apll)
