@@ -64,6 +64,11 @@ static bool bringup_mute = true;
 module_param(bringup_mute, bool, 0600);
 MODULE_PARM_DESC(bringup_mute, "Keep hardware mute asserted during speaker qualification");
 
+/* Temporary transfer-size qualification; immutable for each module lifetime. */
+static unsigned int dsp_write_bytes = 2;
+module_param(dsp_write_bytes, uint, 0444);
+MODULE_PARM_DESC(dsp_write_bytes, "DSP payload bytes per write: even 2..128");
+
 
 
 static DEFINE_MUTEX(g_aw881xx_lock);
@@ -1251,21 +1256,22 @@ static int aw881xx_dsp_container_update(struct aw881xx *aw881xx,
 	unsigned int i, count;
 	int ret;
 
-	if (!data || !len || len % 2 || len / 2 > 0x10000U - base)
+	if (!data || !len || len % 2 || len / 2 > 0x10000U - base ||
+	    dsp_write_bytes < 2 || dsp_write_bytes > 128 || dsp_write_bytes % 2)
 		return -EINVAL;
 	mutex_lock(&aw881xx->i2c_lock);
 	ret = aw881xx_i2c_write(aw881xx, AW881XX_REG_DSPMADD, base);
 	if (ret)
 		goto out;
 	for (i = 0; i < len; i += count) {
-#ifdef AW881XX_DSP_I2C_WRITES
-		count = min_t(unsigned int, len - i, AW881XX_MAX_RAM_WRITE_BYTE_SIZE);
-		ret = aw881xx_i2c_writes(aw881xx, AW881XX_REG_DSPMDAT, &data[i], count);
-#else
-		count = 2;
-		ret = aw881xx_i2c_write(aw881xx, AW881XX_REG_DSPMDAT,
-				       (data[i] << 8) | data[i + 1]);
-#endif
+        count = min_t(unsigned int, len - i, dsp_write_bytes);
+        if (count == 2)
+            ret = aw881xx_i2c_write(aw881xx, AW881XX_REG_DSPMDAT,
+                                   (data[i] << 8) | data[i + 1]);
+        else
+            ret = aw881xx_i2c_writes(aw881xx, AW881XX_REG_DSPMDAT,
+                                    &data[i], count);
+
 		if (ret)
 			goto out;
 	}
@@ -3785,10 +3791,10 @@ static ssize_t timing_show(struct device *dev, struct device_attribute *attr,
  unsigned int i;
  /* Lockless sampled diagnostics: initialization can be observed while its mutex is held. */
  n = sysfs_emit(buf, "{\"initialized\":%u,\"initialization_error\":%d,\"io_error\":%d,"
-                "\"started_ns\":%llu,\"finished_ns\":%llu,\"stages\":{",
+                "\"started_ns\":%llu,\"finished_ns\":%llu,\"dsp_write_bytes\":%u,\"stages\":{",
                 smp_load_acquire(&aw->initialized), READ_ONCE(aw->initialization_error),
                 READ_ONCE(aw->io_error), READ_ONCE(aw->init_started_ns),
-                READ_ONCE(aw->init_finished_ns));
+                READ_ONCE(aw->init_finished_ns), dsp_write_bytes);
  for (i = 0; i < ARRAY_SIZE(names); i++)
   n += sysfs_emit_at(buf, n, "%s\"%s\":{\"calls\":%llu,\"total_ns\":%llu,\"last_ns\":%llu}",
                      i ? "," : "", names[i], READ_ONCE(aw->timing_calls[i]),
