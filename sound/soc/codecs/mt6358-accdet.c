@@ -245,16 +245,27 @@ static ssize_t jack_state_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	struct mt6358_accdet *priv = dev_get_drvdata(dev);
-	unsigned int state = 0;
-	int ret = 0;
+	static const unsigned int regs[] = {
+		0x010c, ACC_CLK, ACC_ANA, ACC_CTRL, ACC_PWM, ACC_IRQ,
+		ACC_EINT_CTL, ACC_EINT_STATE, ACC_HW_MODE, 0x252a,
+	};
+	unsigned int val[ARRAY_SIZE(regs)] = { 0 };
+	int ret = 0, i;
 	ssize_t n;
 
 	mutex_lock(&priv->lock);
-	if (priv->enabled)
-		ret = regmap_read(priv->regmap, ACC_EINT_STATE, &state);
-	n = sysfs_emit(buf, "{\"enabled\":%u,\"irq_enabled\":%u,\"events\":%u,\"state\":%u,\"inserted\":%u,\"error\":%d,\"read_error\":%d}\n",
-		priv->enabled, priv->irq_enabled, priv->events, state,
-		priv->enabled && !(state & ACC_MEMORY), priv->last_error, ret);
+	if (priv->enabled) {
+		for (i = 0; i < ARRAY_SIZE(regs); i++) {
+			ret = regmap_read(priv->regmap, regs[i], &val[i]);
+			if (ret)
+				break;
+		}
+	}
+	n = sysfs_emit(buf, "{\"enabled\":%u,\"irq_enabled\":%u,\"events\":%u,\"state\":%u,\"inserted\":%u,\"error\":%d,\"read_error\":%d,\"diag_revision\":2,\"top_clock\":%u,\"audio_clock\":%u,\"analog\":%u,\"control\":%u,\"pwm\":%u,\"irq\":%u,\"eint_control\":%u,\"hw_mode\":%u,\"test_debug\":%u}\n",
+		       priv->enabled, priv->irq_enabled, priv->events, val[7],
+		       priv->enabled && !(val[7] & ACC_MEMORY), priv->last_error, ret,
+		       val[0], val[1], val[2], val[3], val[4], val[5], val[6],
+		       val[8], val[9]);
 	mutex_unlock(&priv->lock);
 	return n;
 }
