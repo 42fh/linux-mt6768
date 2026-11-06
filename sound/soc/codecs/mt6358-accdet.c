@@ -248,6 +248,7 @@ static ssize_t jack_state_show(struct device *dev,
 	static const unsigned int regs[] = {
 		0x010c, ACC_CLK, ACC_ANA, ACC_CTRL, ACC_PWM, ACC_IRQ,
 		ACC_EINT_CTL, ACC_EINT_STATE, ACC_HW_MODE, 0x252a,
+		0x2228, 0x222e, 0x2234, 0x2236, 0x0198, 0x019e, 0x01a0,
 	};
 	unsigned int val[ARRAY_SIZE(regs)] = { 0 };
 	int ret = 0, i;
@@ -261,11 +262,12 @@ static ssize_t jack_state_show(struct device *dev,
 				break;
 		}
 	}
-	n = sysfs_emit(buf, "{\"enabled\":%u,\"irq_enabled\":%u,\"events\":%u,\"state\":%u,\"inserted\":%u,\"error\":%d,\"read_error\":%d,\"diag_revision\":2,\"top_clock\":%u,\"audio_clock\":%u,\"analog\":%u,\"control\":%u,\"pwm\":%u,\"irq\":%u,\"eint_control\":%u,\"hw_mode\":%u,\"test_debug\":%u}\n",
+	n = sysfs_emit(buf, "{\"enabled\":%u,\"irq_enabled\":%u,\"events\":%u,\"state\":%u,\"inserted\":%u,\"error\":%d,\"read_error\":%d,\"diag_revision\":3,\"top_clock\":%u,\"audio_clock\":%u,\"analog\":%u,\"control\":%u,\"pwm\":%u,\"irq\":%u,\"eint_control\":%u,\"hw_mode\":%u,\"test_debug\":%u,\"aud_enable\":%u,\"aud_mask\":%u,\"aud_status\":%u,\"aud_raw\":%u,\"top_mask\":%u,\"top_status\":%u,\"top_raw\":%u}\n",
 		       priv->enabled, priv->irq_enabled, priv->events, val[7],
 		       priv->enabled && !(val[7] & ACC_MEMORY), priv->last_error, ret,
 		       val[0], val[1], val[2], val[3], val[4], val[5], val[6],
-		       val[8], val[9]);
+		       val[8], val[9], val[10], val[11], val[12], val[13],
+		       val[14], val[15], val[16]);
 	mutex_unlock(&priv->lock);
 	return n;
 }
