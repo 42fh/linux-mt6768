@@ -163,7 +163,13 @@ static const struct mfd_cell mt6331_mt6332_devs[] = {
 	MFD_CELL_OF("mt6331-keys", mt6331_keys_resources, NULL, 0, 0, "mediatek,mt6331-keys"),
 };
 
+static const struct resource mt6358_accdet_resources[] = {
+	DEFINE_RES_IRQ_NAMED(MT6358_IRQ_ACCDET_EINT0, "eint0"),
+};
+
 static const struct mfd_cell mt6358_devs[] = {
+	MFD_CELL_OF("mt6358-accdet", mt6358_accdet_resources, NULL, 0, 0,
+		    "mediatek,mt6358-accdet"),
 	MFD_CELL_OF("mt6359-auxadc", NULL, NULL, 0, 0, "mediatek,mt6358-auxadc"),
 	MFD_CELL_OF("mt6358-regulator", NULL, NULL, 0, 0, "mediatek,mt6358-regulator"),
 	MFD_CELL_OF("mt6358-rtc", mt6358_rtc_resources, NULL, 0, 0, "mediatek,mt6358-rtc"),

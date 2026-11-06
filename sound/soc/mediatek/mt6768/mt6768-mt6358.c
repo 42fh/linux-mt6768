@@ -19,7 +19,26 @@
 
 struct mt6768_mt6358_priv {
 	struct snd_soc_jack headset_jack;
+	struct snd_soc_aux_dev accdet_aux;
 };
+
+static int rephone_accdet_init(struct snd_soc_component *component)
+{
+	struct snd_soc_card *card = component->card;
+	struct mt6768_mt6358_priv *priv = snd_soc_card_get_drvdata(card);
+	int ret;
+
+	ret = snd_soc_card_jack_new(card, "Headphone Jack", SND_JACK_HEADPHONE,
+				    &priv->headset_jack);
+	if (ret)
+		return ret;
+	return snd_soc_component_set_jack(component, &priv->headset_jack, NULL);
+}
+
+static void rephone_of_node_put(void *node)
+{
+	of_node_put(node);
+}
 
 static int mt6768_mt6358_codec_init(struct snd_soc_pcm_runtime *rtd)
 {
@@ -509,6 +528,22 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 	}
 
 	snd_soc_card_set_drvdata(card, priv);
+	if (of_device_is_compatible(pdev->dev.of_node, "gigaset,rephone-audio")) {
+		struct device_node *accdet_node;
+
+		accdet_node = of_parse_phandle(pdev->dev.of_node, "mediatek,accdet", 0);
+		if (accdet_node) {
+			ret = devm_add_action_or_reset(&pdev->dev, rephone_of_node_put,
+						       accdet_node);
+			if (ret)
+				goto out_codec;
+			priv->accdet_aux.dlc.of_node = accdet_node;
+			priv->accdet_aux.init = rephone_accdet_init;
+			card->aux_dev = &priv->accdet_aux;
+			card->num_aux_devs = 1;
+		}
+	}
+
 
 	ret = devm_snd_soc_register_card(&pdev->dev, card);
 

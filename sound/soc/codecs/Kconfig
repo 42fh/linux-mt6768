@@ -2973,6 +2973,14 @@ config SND_SOC_MT6359
 	  Enable support for the platform which uses MT6359 as
 	  external codec device.
 
+config SND_SOC_MT6358_ACCDET
+	tristate "MediaTek MT6358 EINT0 headphone detection"
+	depends on MFD_MT6397
+	select REGMAP
+	help
+	  Report jack insertion/removal using MT6358's EINT0 detector.
+	  Microphone classification and headset buttons are not implemented.
+
 config SND_SOC_MT6359_ACCDET
 	tristate "MediaTek MT6359 ACCDET driver"
 	depends on MTK_PMIC_WRAP
