@@ -241,6 +241,32 @@ static const struct snd_soc_component_driver mt6358_accdet_component = {
 	.remove = mt6358_accdet_component_remove,
 };
 
+static ssize_t jack_state_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct mt6358_accdet *priv = dev_get_drvdata(dev);
+	unsigned int state = 0;
+	int ret = 0;
+	ssize_t n;
+
+	mutex_lock(&priv->lock);
+	if (priv->enabled)
+		ret = regmap_read(priv->regmap, ACC_EINT_STATE, &state);
+	n = sysfs_emit(buf, "{\"enabled\":%u,\"irq_enabled\":%u,\"events\":%u,\"state\":%u,\"inserted\":%u,\"error\":%d,\"read_error\":%d}\n",
+		priv->enabled, priv->irq_enabled, priv->events, state,
+		priv->enabled && !(state & ACC_MEMORY), priv->last_error, ret);
+	mutex_unlock(&priv->lock);
+	return n;
+}
+static DEVICE_ATTR_RO(jack_state);
+static struct attribute *mt6358_accdet_attrs[] = {
+	&dev_attr_jack_state.attr,
+	NULL,
+};
+static const struct attribute_group mt6358_accdet_group = {
+	.attrs = mt6358_accdet_attrs,
+};
+
 static int mt6358_accdet_probe(struct platform_device *pdev)
 {
 	struct mt6397_chip *chip = dev_get_drvdata(pdev->dev.parent);
@@ -270,6 +296,9 @@ static int mt6358_accdet_probe(struct platform_device *pdev)
 				 mt6358_accdet_irq,
 				 IRQF_ONESHOT | IRQF_NO_AUTOEN,
 				 "mt6358-headphone-eint0", priv);
+	if (ret)
+		return ret;
+	ret = devm_device_add_group(&pdev->dev, &mt6358_accdet_group);
 	if (ret)
 		return ret;
 	return devm_snd_soc_register_component(&pdev->dev,
