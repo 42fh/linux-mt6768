@@ -1402,9 +1402,11 @@ static int mt_rcv_event(struct snd_soc_dapm_widget *w,
 		/* Enable HS driver core circuits */
 		regmap_write(priv->regmap, MT6358_AUDDEC_ANA_CON6, 0x0093);
 
-		/* Set HS gain to normal gain */
-		regmap_write(priv->regmap, MT6358_ZCD_CON3,
-			     priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL]);
+		/* Power-down mutes the receiver; restore the selected gain. */
+		regmap_update_bits(priv->regmap, MT6358_ZCD_CON3,
+				   RG_AUDHSGAIN_MASK_SFT,
+				   priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL]
+				   << RG_AUDHSGAIN_SFT);
 
 		/* Enable AUD_CLK */
 		regmap_update_bits(priv->regmap, MT6358_AUDDEC_ANA_CON13,
@@ -2341,6 +2343,7 @@ static void mt6358_codec_init_reg(struct mt6358_priv *priv)
 static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 {
 	struct mt6358_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+	unsigned int gain;
 	int ret;
 
 	snd_soc_component_init_regmap(cmpnt, priv->regmap);
@@ -2356,6 +2359,18 @@ static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 	ret = regulator_enable(priv->avdd_reg);
 	if (ret)
 		return  ret;
+
+	ret = regmap_read(priv->regmap, MT6358_ZCD_CON3, &gain);
+	if (ret) {
+		regulator_disable(priv->avdd_reg);
+		return ret;
+	}
+	/* The power-down mute code is outside the selectable gain range. */
+	gain = min_t(unsigned int,
+		     (gain >> RG_AUDHSGAIN_SFT) & RG_AUDHSGAIN_MASK,
+		     DL_GAIN_N_10DB);
+	priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTL] = gain;
+	priv->ana_gain[AUDIO_ANALOG_VOLUME_HSOUTR] = gain;
 
 	return 0;
 }
