@@ -9,6 +9,9 @@
 #include <linux/bits.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/iio/consumer.h>
+#include <linux/pm.h>
+#include <linux/workqueue.h>
 #include <linux/interrupt.h>
 #include <linux/kstrtox.h>
 #include <linux/linear_range.h>
@@ -151,9 +154,17 @@ enum {
 	RT9471_ICSTAT_OTG = 15,
 };
 
+enum rt9471_battery_state { RT9471_BAT_UNKNOWN, RT9471_BAT_NORMAL,
+	RT9471_BAT_COLD, RT9471_BAT_HOT };
+
 struct rt9471_chip {
 	struct gpio_desc *ce_gpio;
 	bool rephone_policy;
+	struct iio_channel *battery_temp;
+	struct delayed_work battery_work;
+	enum rt9471_battery_state battery_state;
+	int battery_mc, battery_error;
+	bool user_inhibit, charging_enabled, battery_paused;
 	struct device *dev;
 	struct regmap *regmap;
 	struct regmap_field *rm_fields[F_MAX_FIELDS];
@@ -233,6 +244,109 @@ static int rt9471_get_value_by_field_range(struct rt9471_chip *chip,
 
 	*val = rvalue;
 	return 0;
+}
+
+/* Rephone vendor battery manager: stop below0C/at50C, recover at6C/below47C.
+ * This is independent of the unverified RT9471 TS-pin wiring. */
+static enum rt9471_battery_state
+rt9471_battery_next_state(enum rt9471_battery_state old, int temp, int error)
+{
+	if (error || temp < -40000 || temp > 80000)
+		return RT9471_BAT_UNKNOWN;
+	if (temp < 0 || (old == RT9471_BAT_COLD && temp < 6000))
+		return RT9471_BAT_COLD;
+	if (temp >= 50000 || (old == RT9471_BAT_HOT && temp >= 47000))
+		return RT9471_BAT_HOT;
+	return RT9471_BAT_NORMAL;
+}
+
+/* var_lock serializes all charge-enable writers. Always drop CE first on error. */
+static int rt9471_apply_battery_gate(struct rt9471_chip *chip)
+{
+	bool enable = chip->battery_state == RT9471_BAT_NORMAL &&
+		      !chip->user_inhibit && !chip->battery_paused;
+	unsigned int actual;
+	int ret;
+
+	if (enable == chip->charging_enabled)
+		return 0;
+	if (!enable)
+		gpiod_set_value_cansleep(chip->ce_gpio, 0);
+	ret = regmap_field_write(chip->rm_fields[F_CHG_EN], enable);
+	if (!ret) {
+		ret = regmap_field_read(chip->rm_fields[F_CHG_EN], &actual);
+		if (!ret && actual != enable)
+			ret = -EIO;
+	}
+	if (ret) {
+		gpiod_set_value_cansleep(chip->ce_gpio, 0);
+		chip->charging_enabled = false;
+		return ret;
+	}
+	if (enable)
+		gpiod_set_value_cansleep(chip->ce_gpio, 1);
+	chip->charging_enabled = enable;
+	return 0;
+}
+
+static void rt9471_battery_work(struct work_struct *work)
+{
+	struct rt9471_chip *chip = container_of(to_delayed_work(work),
+					struct rt9471_chip, battery_work);
+	enum rt9471_battery_state old;
+	bool was_enabled, changed;
+	int temp = 0, ret;
+
+	mutex_lock(&chip->var_lock);
+	if (chip->battery_paused) {
+		mutex_unlock(&chip->var_lock);
+		return;
+	}
+	old = chip->battery_state;
+	was_enabled = chip->charging_enabled;
+	ret = iio_read_channel_processed(chip->battery_temp, &temp);
+	chip->battery_error = ret;
+	if (!ret)
+		chip->battery_mc = temp;
+	chip->battery_state = rt9471_battery_next_state(old, temp, ret);
+	ret = rt9471_apply_battery_gate(chip);
+	if (ret) {
+		chip->battery_error = ret;
+		chip->battery_state = RT9471_BAT_UNKNOWN;
+	}
+	changed = old != chip->battery_state || was_enabled != chip->charging_enabled;
+	mutex_unlock(&chip->var_lock);
+	if (changed)
+		power_supply_changed(chip->psy);
+	schedule_delayed_work(&chip->battery_work, msecs_to_jiffies(2000));
+}
+
+static void rt9471_pause_battery_monitor(void *data)
+{
+	struct rt9471_chip *chip = data;
+
+	mutex_lock(&chip->var_lock);
+	chip->battery_paused = true;
+	mutex_unlock(&chip->var_lock);
+	cancel_delayed_work_sync(&chip->battery_work);
+	mutex_lock(&chip->var_lock);
+	gpiod_set_value_cansleep(chip->ce_gpio, 0);
+	regmap_field_write(chip->rm_fields[F_CHG_EN], 0);
+	chip->charging_enabled = false;
+	mutex_unlock(&chip->var_lock);
+}
+
+static int rt9471_user_inhibit(struct rt9471_chip *chip, bool inhibit)
+{
+	int ret;
+
+	mutex_lock(&chip->var_lock);
+	chip->user_inhibit = inhibit;
+	ret = rt9471_apply_battery_gate(chip);
+	mutex_unlock(&chip->var_lock);
+	mod_delayed_work(system_wq, &chip->battery_work, 0);
+	power_supply_changed(chip->psy);
+	return ret;
 }
 
 static int rt9471_set_ieoc(struct rt9471_chip *chip, int microamp)
@@ -365,6 +479,8 @@ static int rt9471_get_usb_type_current(struct rt9471_chip *chip,
 }
 
 static enum power_supply_property rt9471_charger_properties[] = {
+	POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_CURRENT_MAX,
@@ -385,7 +501,11 @@ static enum power_supply_property rt9471_charger_properties[] = {
 static int rt9471_charger_property_is_writeable(struct power_supply *psy,
 						enum power_supply_property psp)
 {
+	struct rt9471_chip *chip = power_supply_get_drvdata(psy);
+
 	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		return chip->rephone_policy;
 	case POWER_SUPPLY_PROP_STATUS:
 	case POWER_SUPPLY_PROP_ONLINE:
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
@@ -408,7 +528,17 @@ static int rt9471_charger_set_property(struct power_supply *psy,
 	struct rt9471_chip *chip = power_supply_get_drvdata(psy);
 
 	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		if (!chip->rephone_policy)
+			return -EINVAL;
+		if (val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
+		    val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE)
+			return -EINVAL;
+		return rt9471_user_inhibit(chip,
+			val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE);
 	case POWER_SUPPLY_PROP_STATUS:
+		if (chip->rephone_policy)
+			return rt9471_user_inhibit(chip, !val->intval);
 		return regmap_field_write(chip->rm_fields[F_CHG_EN],
 					  !!val->intval);
 	case POWER_SUPPLY_PROP_ONLINE:
@@ -447,6 +577,36 @@ static int rt9471_charger_get_property(struct power_supply *psy,
 	struct rt9471_chip *chip = power_supply_get_drvdata(psy);
 
 	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		if (!chip->rephone_policy)
+			return -ENODATA;
+		mutex_lock(&chip->var_lock);
+		val->intval = chip->user_inhibit ?
+			POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE :
+			POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+		mutex_unlock(&chip->var_lock);
+		return 0;
+	case POWER_SUPPLY_PROP_HEALTH:
+		if (!chip->rephone_policy)
+			return -ENODATA;
+		mutex_lock(&chip->var_lock);
+		switch (chip->battery_state) {
+		case RT9471_BAT_NORMAL:
+			val->intval = POWER_SUPPLY_HEALTH_GOOD;
+			break;
+		case RT9471_BAT_COLD:
+			val->intval = POWER_SUPPLY_HEALTH_COLD;
+			break;
+		case RT9471_BAT_HOT:
+			val->intval = POWER_SUPPLY_HEALTH_OVERHEAT;
+			break;
+		default:
+			val->intval = POWER_SUPPLY_HEALTH_UNKNOWN;
+			break;
+		}
+		mutex_unlock(&chip->var_lock);
+		return 0;
+
 	case POWER_SUPPLY_PROP_STATUS:
 		return rt9471_get_status(chip, &val->intval);
 	case POWER_SUPPLY_PROP_ONLINE:
@@ -686,6 +846,23 @@ static inline struct rt9471_chip *psy_device_to_chip(struct device *dev)
 	return power_supply_get_drvdata(to_power_supply(dev));
 }
 
+static ssize_t battery_protection_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct rt9471_chip *chip = psy_device_to_chip(dev);
+	ssize_t ret;
+
+	if (!chip->rephone_policy)
+		return -ENODATA;
+	mutex_lock(&chip->var_lock);
+	ret = sysfs_emit(buf, "state=%u temperature_mc=%d error=%d enabled=%u inhibit=%u paused=%u ce=%d\n",
+		chip->battery_state, chip->battery_mc, chip->battery_error,
+		chip->charging_enabled, chip->user_inhibit, chip->battery_paused,
+		gpiod_get_value_cansleep(chip->ce_gpio));
+	mutex_unlock(&chip->var_lock);
+	return ret;
+}
+
 static ssize_t sysoff_enable_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
 {
@@ -753,11 +930,13 @@ static ssize_t port_detect_enable_store(struct device *dev,
 	return count;
 }
 
+static DEVICE_ATTR_RO(battery_protection);
 static DEVICE_ATTR_RW(sysoff_enable);
 static DEVICE_ATTR_RW(port_detect_enable);
 
 static struct attribute *rt9471_sysfs_attrs[] = {
 	&dev_attr_sysoff_enable.attr,
+	&dev_attr_battery_protection.attr,
 	&dev_attr_port_detect_enable.attr,
 	NULL
 };
@@ -788,6 +967,10 @@ static int rt9471_register_psy(struct rt9471_chip *chip)
 			  BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN);
 	desc->load_switches = BIT(POWER_SUPPLY_LOAD_SWITCH_ON) |
 			      BIT(POWER_SUPPLY_LOAD_SWITCH_OFF);
+	if (chip->rephone_policy)
+		desc->charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
+			BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE);
+
 	desc->properties = rt9471_charger_properties;
 	desc->num_properties = ARRAY_SIZE(rt9471_charger_properties);
 	desc->get_property = rt9471_charger_get_property;
@@ -960,6 +1143,20 @@ static int rt9471_probe(struct i2c_client *i2c)
 	if (chip->rephone_policy && !ce_gpio)
 		return dev_err_probe(dev, -EINVAL, "Rephone requires charge-enable GPIO\n");
 	chip->ce_gpio = ce_gpio;
+	if (chip->rephone_policy) {
+		enum iio_chan_type type;
+
+		chip->battery_temp = devm_iio_channel_get(dev, "battery-temperature");
+		if (IS_ERR(chip->battery_temp))
+			return dev_err_probe(dev, PTR_ERR(chip->battery_temp),
+				"Battery thermometer unavailable; charging held disabled\n");
+		ret = iio_get_channel_type(chip->battery_temp, &type);
+		if (ret)
+			return ret;
+		if (type != IIO_TEMP)
+			return -EINVAL;
+		INIT_DELAYED_WORK(&chip->battery_work, rt9471_battery_work);
+	}
 
 	regmap = devm_regmap_init_i2c(i2c, &rt9471_regmap_config);
 	if (IS_ERR(regmap))
@@ -1014,11 +1211,12 @@ static int rt9471_probe(struct i2c_client *i2c)
 		ret = regmap_field_write(chip->rm_fields[F_BC12_EN], 1);
 		if (ret)
 			return ret;
-		ret = regmap_field_write(chip->rm_fields[F_CHG_EN], 1);
+		ret = devm_add_action_or_reset(dev, rt9471_pause_battery_monitor, chip);
 		if (ret)
 			return ret;
-		gpiod_set_value_cansleep(chip->ce_gpio, 1);
-		dev_info(dev, "Rephone charger: 4.2 V, 1 A, input 500 mA, JEITA and timer enabled\n");
+		/* First valid sample must precede charge enable. */
+		rt9471_battery_work(&chip->battery_work.work);
+		dev_info(dev, "Rephone charger: 4.2 V, 1 A, input 500 mA; battery NTC monitor active\n");
 	}
 
 	return 0;
@@ -1033,9 +1231,33 @@ static void rt9471_shutdown(struct i2c_client *i2c)
 	 * function is normal after shutdown
 	 */
 	if (chip->rephone_policy)
-		gpiod_set_value_cansleep(chip->ce_gpio, 0);
+		rt9471_pause_battery_monitor(chip);
 	regmap_field_write(chip->rm_fields[F_REG_RST], 1);
 }
+
+static int rt9471_suspend(struct device *dev)
+{
+	struct rt9471_chip *chip = dev_get_drvdata(dev);
+
+	if (chip->rephone_policy)
+		rt9471_pause_battery_monitor(chip);
+	return 0;
+}
+
+static int rt9471_resume(struct device *dev)
+{
+	struct rt9471_chip *chip = dev_get_drvdata(dev);
+
+	if (chip->rephone_policy) {
+		mutex_lock(&chip->var_lock);
+		chip->battery_paused = false;
+		mutex_unlock(&chip->var_lock);
+		mod_delayed_work(system_wq, &chip->battery_work, 0);
+	}
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(rt9471_pm_ops, rt9471_suspend, rt9471_resume);
 
 static const struct of_device_id rt9471_of_device_id[] = {
 	{ .compatible = "richtek,rt9471" },
@@ -1046,6 +1268,7 @@ MODULE_DEVICE_TABLE(of, rt9471_of_device_id);
 static struct i2c_driver rt9471_driver = {
 	.driver = {
 		.name = "rt9471",
+		.pm = pm_sleep_ptr(&rt9471_pm_ops),
 		.of_match_table = rt9471_of_device_id,
 	},
 	.probe = rt9471_probe,
@@ -1057,3 +1280,5 @@ MODULE_DESCRIPTION("Richtek RT9471 charger driver");
 MODULE_AUTHOR("Alina Yu <alina_yu@richtek.com>");
 MODULE_AUTHOR("ChiYuan Huang <cy_huang@richtek.com>");
 MODULE_LICENSE("GPL");
+
+MODULE_IMPORT_NS("IIO_CONSUMER");

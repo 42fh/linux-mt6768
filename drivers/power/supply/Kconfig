@@ -1054,7 +1054,7 @@ config CHARGER_RT9467
 
 config CHARGER_RT9471
 	tristate "Richtek RT9471 battery charger driver"
-	depends on I2C && GPIOLIB && REGULATOR
+	depends on I2C && GPIOLIB && REGULATOR && IIO
 	select REGMAP_I2C
 	select REGMAP_IRQ
 	select LINEAR_RANGES

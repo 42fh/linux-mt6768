@@ -29,6 +29,13 @@ properties:
     description: GPIO used to turn on and off charging.
     maxItems: 1
 
+  io-channels:
+    description: Optional battery thermometer returning processed milliCelsius.
+    maxItems: 1
+
+  io-channel-names:
+    const: battery-temperature
+
   wakeup-source: true
 
   interrupts:
@@ -38,6 +45,10 @@ properties:
     type: object
     $ref: /schemas/regulator/regulator.yaml#
     unevaluatedProperties: false
+
+dependencies:
+  io-channels: [io-channel-names]
+  io-channel-names: [io-channels]
 
 required:
   - compatible

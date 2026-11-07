@@ -21,6 +21,10 @@ properties:
   compatible:
     const: generic-adc-thermal
 
+  '#io-channel-cells':
+    const: 0
+    description: Export the processed thermometer to other IIO consumers.
+
   '#thermal-sensor-cells':
     const: 0
 
