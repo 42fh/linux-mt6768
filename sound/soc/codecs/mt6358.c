@@ -96,6 +96,7 @@ struct mt6358_priv {
 	int wov_enabled;
 
 	int dmic_one_wire_mode;
+	unsigned int amic_wakeup_delay_ms;
 };
 
 int mt6358_set_mtkaif_protocol(struct snd_soc_component *cmpnt,
@@ -1851,6 +1852,10 @@ static int mt_mic_type_event(struct snd_soc_dapm_widget *w,
 		}
 		mt6358_restore_pga(priv);
 
+		/* Settle the board's analog input after its final gain is applied. */
+		if (mux == MIC_TYPE_MUX_ACC && priv->amic_wakeup_delay_ms)
+			msleep(priv->amic_wakeup_delay_ms);
+
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		switch (priv->mux_select[MUX_MIC_TYPE]) {
@@ -2366,7 +2371,7 @@ static const struct snd_soc_component_driver mt6358_soc_component_driver = {
 	.endianness = 1,
 };
 
-static void mt6358_parse_dt(struct mt6358_priv *priv)
+static int mt6358_parse_dt(struct mt6358_priv *priv)
 {
 	int ret;
 	struct device *dev = priv->dev;
@@ -2378,12 +2383,24 @@ static void mt6358_parse_dt(struct mt6358_priv *priv)
 			 __func__);
 		priv->dmic_one_wire_mode = 0;
 	}
+
+	if (of_find_property(dev->of_node, "mediatek,amic-wakeup-delay-ms", NULL)) {
+		ret = of_property_read_u32(dev->of_node,
+					   "mediatek,amic-wakeup-delay-ms",
+					   &priv->amic_wakeup_delay_ms);
+		if (ret || priv->amic_wakeup_delay_ms > 1000)
+			return dev_err_probe(dev, -EINVAL,
+				"Invalid analog microphone wakeup delay\n");
+	}
+
+	return 0;
 }
 
 static int mt6358_platform_driver_probe(struct platform_device *pdev)
 {
 	struct mt6358_priv *priv;
 	struct mt6397_chip *mt6397 = dev_get_drvdata(pdev->dev.parent);
+	int ret;
 
 	priv = devm_kzalloc_obj(&pdev->dev, struct mt6358_priv);
 	if (!priv)
@@ -2397,7 +2414,9 @@ static int mt6358_platform_driver_probe(struct platform_device *pdev)
 	if (IS_ERR(priv->regmap))
 		return PTR_ERR(priv->regmap);
 
-	mt6358_parse_dt(priv);
+	ret = mt6358_parse_dt(priv);
+	if (ret)
+		return ret;
 
 	dev_info(priv->dev, "%s(), dev name %s\n",
 		 __func__, dev_name(&pdev->dev));

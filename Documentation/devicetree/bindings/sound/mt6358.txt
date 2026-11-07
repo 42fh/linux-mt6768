@@ -16,6 +16,11 @@ Optional properties:
 - mediatek,dmic-mode : Indicates how many data pins are used to transmit two
 	channels of PDM signal. 0 means two wires, 1 means one wire. Default
 	value is 0.
+- mediatek,amic-wakeup-delay-ms : Single unsigned 32-bit settling time in
+	milliseconds for the board's AC-coupled analog microphone path, after
+	codec input power-up and PGA gain restoration and before capture starts.
+	Valid range is 0 to 1000. Defaults to 0. Does not affect digital or
+	DC-coupled microphone modes.
 
 Example:
 
