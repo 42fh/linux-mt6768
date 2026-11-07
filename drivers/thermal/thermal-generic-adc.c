@@ -11,6 +11,8 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
+#include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 #include <linux/thermal.h>
 
@@ -180,6 +182,13 @@ static int gadc_thermal_probe(struct platform_device *pdev)
 	gti = devm_kzalloc_obj(dev, *gti);
 	if (!gti)
 		return -ENOMEM;
+
+	/* Keep the thermistor bias valid independently of inherited USB state. */
+	if (device_property_present(dev, "vref-supply")) {
+		ret = devm_regulator_get_enable(dev, "vref");
+		if (ret)
+			return dev_err_probe(dev, ret, "Failed to enable sensor reference\n");
+	}
 
 	gti->channel = devm_iio_channel_get(dev, "sensor-channel");
 	if (IS_ERR(gti->channel))

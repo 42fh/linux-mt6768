@@ -28,6 +28,9 @@ properties:
   '#thermal-sensor-cells':
     const: 0
 
+  vref-supply:
+    description: Supply for the external thermistor bias or reference network.
+
   io-channels:
     maxItems: 1
 
