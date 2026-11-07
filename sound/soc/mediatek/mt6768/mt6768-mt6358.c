@@ -343,7 +343,7 @@ static struct snd_soc_card mt6768_mt6358_card = {
 };
 
 /* Rephone headphone bring-up: one playback FE and the actual PMIC BE. */
-static int rephone_headphone_startup(struct snd_pcm_substream *substream)
+static int rephone_pcm_startup(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	int ret;
@@ -361,7 +361,7 @@ static int rephone_headphone_startup(struct snd_pcm_substream *substream)
 }
 
 static const struct snd_soc_ops rephone_headphone_ops = {
-	.startup = rephone_headphone_startup,
+	.startup = rephone_pcm_startup,
 };
 
 static int rephone_speaker_hw_params(struct snd_pcm_substream *substream,
@@ -419,7 +419,6 @@ static struct snd_soc_dai_link rephone_headphone_links[] = {
 	{
 		.name = "Primary Codec",
 		.no_pcm = 1,
-		.playback_only = 1,
 		.init = mt6768_mt6358_codec_init,
 		SND_SOC_DAILINK_REG(primary_codec),
 	},
@@ -432,6 +431,15 @@ static struct snd_soc_dai_link rephone_headphone_links[] = {
 		.be_hw_params_fixup = rephone_speaker_fixup,
 		.ops = &rephone_speaker_ops,
 		SND_SOC_DAILINK_REG(rephone_speaker),
+	},
+	{
+		.name = "Microphone Capture",
+		.stream_name = "Microphone Capture",
+		.trigger = { SND_SOC_DPCM_TRIGGER_PRE, SND_SOC_DPCM_TRIGGER_PRE },
+		.dynamic = 1,
+		.capture_only = 1,
+		.ops = &rephone_headphone_ops,
+		SND_SOC_DAILINK_REG(capture1),
 	},
 };
 
