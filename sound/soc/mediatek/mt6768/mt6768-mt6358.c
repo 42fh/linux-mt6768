@@ -393,17 +393,20 @@ SND_SOC_DAILINK_DEFS(rephone_speaker,
 static const struct snd_kcontrol_new rephone_audio_controls[] = {
 	SOC_DAPM_PIN_SWITCH("Headphone"),
 	SOC_DAPM_PIN_SWITCH("Speaker"),
+	SOC_DAPM_PIN_SWITCH("Earpiece"),
 };
 
 static const struct snd_soc_dapm_widget rephone_audio_widgets[] = {
 	SND_SOC_DAPM_HP("Headphone", NULL),
 	SND_SOC_DAPM_SPK("Speaker", NULL),
+	SND_SOC_DAPM_SPK("Earpiece", NULL),
 };
 
 static const struct snd_soc_dapm_route rephone_audio_routes[] = {
 	{"Headphone", NULL, "Headphone L"},
 	{"Headphone", NULL, "Headphone R"},
 	{"Speaker", NULL, "audio_out"},
+	{"Earpiece", NULL, "Receiver"},
 };
 
 static struct snd_soc_dai_link rephone_headphone_links[] = {
