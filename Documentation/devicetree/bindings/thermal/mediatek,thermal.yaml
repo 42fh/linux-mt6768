@@ -39,6 +39,10 @@ properties:
               - mediatek,mt7981-thermal
           - const: mediatek,mt7986-thermal
 
+  "#thermal-sensor-cells":
+    enum: [0, 1]
+    description: Sensor bank index (MT6768 0=little CPUs, 1=big CPUs, 2=CCI, 3=GPU, 4=SoC).
+
   reg:
     maxItems: 1
 

@@ -368,6 +368,7 @@ struct mtk_thermal_data {
 	const int *controller_offset;
 	const int *controller_sensors;
 	bool need_switch_bank;
+	bool separate_zones;
 	struct thermal_bank_cfg bank_data[MAX_NUM_ZONES];
 	enum mtk_thermal_version version;
 	u32 apmixed_buffer_ctl_reg;
@@ -629,6 +630,7 @@ static const struct mtk_thermal_data mt6768_thermal_data = {
 	.controller_offset = mt6768_tc_offset,
 	.controller_sensors = mt6768_controller_sensors,
 	.need_switch_bank = false,
+	.separate_zones = true,
 	.bank_data = {
 		{
 			.num_sensors = 3,
@@ -658,7 +660,7 @@ static const struct mtk_thermal_data mt6768_thermal_data = {
 	.version = MTK_THERMAL_V1_5,
 	.apmixed_buffer_ctl_reg = APMIXED_SYS_TS_CON0,
 	.apmixed_buffer_ctl_mask = (u32) ~0x30000000,
-	.apmixed_buffer_ctl_set = 0b11,
+	.apmixed_buffer_ctl_set = 0,
 };
 
 /*
@@ -852,11 +854,11 @@ static int raw_to_mcelsius_v1_5(struct mtk_thermal *mt, int sensno, s32 raw)
 	s32 g_x_roomt;
 	s32 tmp;
 
-	if (raw == 0)
-		return 0;
+	if (!(raw & 0xfff))
+		return THERMAL_TEMP_INVALID;
 
 	raw &= 0xfff;
-	g_gain = 10000 + (((mt->adc_ge - 512) * 10000) >> 12);
+	g_gain = 10000 + (((mt->adc_ge - 512) * 10000) / 4096);
 	g_oe = mt->adc_oe - 512;
 	format_1 = mt->vts[sensno] + 3350 - g_oe;
 	format_2 = (mt->degc_cali * 10) >> 1;
@@ -866,11 +868,11 @@ static int raw_to_mcelsius_v1_5(struct mtk_thermal *mt, int sensno, s32 raw)
 	tmp = tmp * 15 / 18;
 
 	if (mt->o_slope_sign == 0)
-		tmp = (tmp * 1000) / (1528 + mt->o_slope * 10);
+		tmp = (tmp * 1000) / (1534 + mt->o_slope * 10);
 	else
-		tmp = (tmp * 1000) / (1528 - mt->o_slope * 10);
+		tmp = (tmp * 1000) / (1534 - mt->o_slope * 10);
 
-	tmp = tmp - (tmp << 1);
+	tmp = -tmp;
 	return (format_2 + tmp) * 100;
 }
 
@@ -1003,14 +1005,20 @@ static int mtk_thermal_bank_temperature(struct mtk_thermal_bank *bank)
 static int mtk_read_temp(struct thermal_zone_device *tz, int *temperature)
 {
 	struct mtk_thermal_bank *bank = thermal_zone_device_priv(tz);
+	struct mtk_thermal *mt = bank->mt;
+	int first = mt->conf->separate_zones ? bank->id : 0;
+	int last = mt->conf->separate_zones ? bank->id + 1 : mt->conf->num_banks;
+	int i, maximum = THERMAL_TEMP_INVALID;
 
-	mtk_thermal_get_bank(bank);
-
-	*temperature = mtk_thermal_bank_temperature(bank);
-
-	mtk_thermal_put_bank(bank);
-
-	return 0;
+	/* Preserve the aggregate zone ABI for existing SoCs. */
+	for (i = first; i < last; i++) {
+		bank = &mt->banks[i];
+		mtk_thermal_get_bank(bank);
+		maximum = max(maximum, mtk_thermal_bank_temperature(bank));
+		mtk_thermal_put_bank(bank);
+	}
+	*temperature = maximum;
+	return maximum == THERMAL_TEMP_INVALID ? -EAGAIN : 0;
 }
 
 static const struct thermal_zone_device_ops mtk_thermal_ops = {
@@ -1314,7 +1322,8 @@ static int mtk_thermal_get_calibration_data(struct device *dev,
 	if (IS_ERR(buf))
 		return PTR_ERR(buf);
 
-	if (len < 3 * sizeof(u32)) {
+	if (len < (mt->conf->version == MTK_THERMAL_V1_5 &&
+		   mt->conf->num_sensors > 5 ? 15 : 3) * sizeof(u32)) {
 		dev_warn(dev, "invalid calibration data\n");
 		ret = -EINVAL;
 		goto out;
@@ -1412,6 +1421,11 @@ static void mtk_thermal_release_periodic_ts(struct mtk_thermal *mt,
 	writel((tmp & (~0x10e)), mt->thermal_base + TEMP_MSRCTL1);
 }
 
+static void mtk_thermal_unmap(void *base)
+{
+	iounmap(base);
+}
+
 static int mtk_thermal_probe(struct platform_device *pdev)
 {
 	int ret, i, ctrl_id;
@@ -1446,6 +1460,15 @@ static int mtk_thermal_probe(struct platform_device *pdev)
 	}
 
 	auxadc_base = of_iomap(auxadc, 0);
+	if (!auxadc_base) {
+		of_node_put(auxadc);
+		return -ENOMEM;
+	}
+	ret = devm_add_action_or_reset(&pdev->dev, mtk_thermal_unmap, auxadc_base);
+	if (ret) {
+		of_node_put(auxadc);
+		return ret;
+	}
 	auxadc_phys_base = of_get_phys_base(auxadc);
 
 	of_node_put(auxadc);
@@ -1462,6 +1485,15 @@ static int mtk_thermal_probe(struct platform_device *pdev)
 	}
 
 	apmixed_base = of_iomap(apmixedsys, 0);
+	if (!apmixed_base) {
+		of_node_put(apmixedsys);
+		return -ENOMEM;
+	}
+	ret = devm_add_action_or_reset(&pdev->dev, mtk_thermal_unmap, apmixed_base);
+	if (ret) {
+		of_node_put(apmixedsys);
+		return ret;
+	}
 	apmixed_phys_base = of_get_phys_base(apmixedsys);
 
 	of_node_put(apmixedsys);
@@ -1528,7 +1560,7 @@ static int mtk_thermal_probe(struct platform_device *pdev)
 			       auxadc_base + AUXADC_CON1_SET_V);
 	}
 
-	for (i = 0; i < mt->conf->num_banks; i++) {
+	for (i = 0; i < (mt->conf->separate_zones ? mt->conf->num_banks : 1); i++) {
 		struct mtk_thermal_bank *bank = &mt->banks[i];
 
 		tzdev = devm_thermal_of_zone_register(&pdev->dev, i, bank,
