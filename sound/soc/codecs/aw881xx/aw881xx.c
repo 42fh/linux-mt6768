@@ -1531,7 +1531,8 @@ static void aw881xx_startup_work(struct work_struct *work)
 
 	mutex_lock(&aw881xx->lock);
 	if (aw881xx->fw_status == AW881XX_FW_OK) {
-		if (aw881xx->allow_pw == false) {
+		if (!aw881xx->allow_pw || !aw881xx->dapm_powered ||
+		    !aw881xx->pstream) {
 			aw_dev_info(aw881xx->dev, "%s:dev can not allow power\n",
 				__func__);
 			mutex_unlock(&aw881xx->lock);
@@ -1558,7 +1559,8 @@ static void aw881xx_start(struct aw881xx *aw881xx)
 		aw881xx_get_cali_re(&aw881xx->cali_attr);
 
 	if (aw881xx->fw_status == AW881XX_FW_OK) {
-		if (aw881xx->allow_pw == false) {
+		if (!aw881xx->allow_pw || !aw881xx->dapm_powered ||
+		    !aw881xx->pstream) {
 			aw_dev_info(aw881xx->dev, "%s:dev can not allow power\n",
 				__func__);
 			return;
@@ -1652,7 +1654,8 @@ static int aw881xx_prof_update(struct aw881xx *aw881xx)
 {
 	int ret;
 
-	if (aw881xx->allow_pw == false) {
+	if (!aw881xx->allow_pw || !aw881xx->dapm_powered ||
+	    !aw881xx->pstream) {
 		aw_dev_info(aw881xx->dev, "%s:dev can not allow power\n",
 			__func__);
 		return 0;
@@ -1957,7 +1960,7 @@ static int aw881xx_switch_set(struct snd_kcontrol *kcontrol,
 		return 0;
 	}
 
-	if (aw881xx->pstream) {
+	if (aw881xx->pstream && aw881xx->dapm_powered) {
 		if (ucontrol->value.integer.value[0] == 0) {
 			cancel_delayed_work_sync(&aw881xx->start_work);
 			mutex_lock(&aw881xx->lock);
@@ -2236,14 +2239,14 @@ static int aw881xx_mute(struct snd_soc_dai *dai, int mute, int stream)
 		return 0;
 
 	if (mute) {
-		aw881xx->pstream = AW881XX_AUDIO_STOP;
 		cancel_delayed_work_sync(&aw881xx->start_work);
 		mutex_lock(&aw881xx->lock);
+		aw881xx->pstream = AW881XX_AUDIO_STOP;
 		aw881xx_stop(aw881xx);
 		mutex_unlock(&aw881xx->lock);
 	} else {
-		aw881xx->pstream = AW881XX_AUDIO_START;
 		mutex_lock(&aw881xx->lock);
+		aw881xx->pstream = AW881XX_AUDIO_START;
 		aw881xx_start(aw881xx);
 		mutex_unlock(&aw881xx->lock);
 	}
@@ -2813,9 +2816,37 @@ static void aw881xx_load_fw_work(struct work_struct *work)
 	aw881xx_request_firmware_file(aw881xx);
 }
 
+/* The speaker route owns the I2S supplies; PCM unmute alone is insufficient. */
+static int aw881xx_dapm_event(struct snd_soc_dapm_widget *w,
+			     struct snd_kcontrol *kcontrol, int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
+
+	if (event == SND_SOC_DAPM_POST_PMU) {
+		mutex_lock(&aw->lock);
+		aw->dapm_powered = true;
+		if (aw->pstream)
+			aw881xx_start(aw);
+		mutex_unlock(&aw->lock);
+	} else if (event == SND_SOC_DAPM_PRE_PMD) {
+		mutex_lock(&aw->lock);
+		aw->dapm_powered = false;
+		mutex_unlock(&aw->lock);
+		cancel_delayed_work_sync(&aw->start_work);
+		mutex_lock(&aw->lock);
+		aw881xx_stop(aw);
+		mutex_unlock(&aw->lock);
+	}
+	return 0;
+}
+
 static const struct snd_soc_dapm_widget aw881xx_dapm_widgets[] = {
 	 /* playback */
 	SND_SOC_DAPM_AIF_IN("AIF_RX", "Speaker_Playback", 0, SND_SOC_NOPM, 0, 0),
+	SND_SOC_DAPM_PGA_E("Speaker Power", SND_SOC_NOPM, 0, 0, NULL, 0,
+			   aw881xx_dapm_event,
+			   SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD),
 	SND_SOC_DAPM_OUTPUT("audio_out"),
 	/* capture */
 	SND_SOC_DAPM_AIF_OUT("AIF_TX", "Speaker_Capture", 0, SND_SOC_NOPM, 0, 0),
@@ -2823,7 +2854,8 @@ static const struct snd_soc_dapm_widget aw881xx_dapm_widgets[] = {
 };
 
 static const struct snd_soc_dapm_route aw881xx_audio_map[] = {
-	{"audio_out", NULL, "AIF_RX"},
+	{"audio_out", NULL, "Speaker Power"},
+	{"Speaker Power", NULL, "AIF_RX"},
 	{"AIF_TX", NULL, "iv_in"},
 };
 

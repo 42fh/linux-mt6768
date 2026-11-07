@@ -207,6 +207,7 @@ struct aw881xx {
 	int rate;
 	int width;
 	int pstream;
+	bool dapm_powered;
 
 	struct gpio_desc *reset_gpio;
 	struct gpio_desc *irq_gpio;
