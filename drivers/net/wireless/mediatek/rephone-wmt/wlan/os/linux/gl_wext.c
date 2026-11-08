@@ -4639,6 +4639,14 @@ wext_indicate_wext_event(IN struct GLUE_INFO *prGlueInfo,
 		goto skip_indicate_event;
 	}
 
+	/* Firmware status may arrive before wlanNetRegister(). Legacy WEXT
+	 * turns this into RTM_NEWLINK, which requires a registered ifindex.
+	 * Keep internal completions above, but do not publish an unnamed link.
+	 */
+	if (!prDevHandler || prDevHandler->reg_state != NETREG_REGISTERED ||
+	    prDevHandler->ifindex <= 0)
+		goto skip_indicate_event;
+
 	/* Send event to user space */
 	wireless_send_event(prDevHandler, u4Cmd, &wrqu,
 			    pucExtraInfo);
