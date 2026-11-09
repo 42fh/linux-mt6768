@@ -15,6 +15,7 @@
 struct rephone_panel {
 	struct drm_panel panel;
 	struct rephone_td4321 lifecycle;
+	struct gpio_desc *enable;
 	struct drm_display_mode mode;
 	struct mutex lock;
 };
@@ -136,6 +137,20 @@ static int rephone_panel_probe(struct mipi_dsi_device *dsi)
 				     "Cannot acquire panel reset GPIO\n");
 	if (!gpiod_is_active_low(ctx->lifecycle.reset))
 		return dev_err_probe(dev, -EINVAL, "Panel reset must be active-low\n");
+	/* Shipped Rephone LK holds this asserted across panel sleep/reset cycles. */
+	ctx->enable = devm_gpiod_get_optional(dev, "enable", GPIOD_ASIS);
+	if (IS_ERR(ctx->enable))
+		return dev_err_probe(dev, PTR_ERR(ctx->enable),
+				     "Cannot acquire panel enable GPIO\n");
+	if (ctx->enable) {
+		if (gpiod_is_active_low(ctx->enable))
+			return dev_err_probe(dev, -EINVAL,
+					     "Panel enable must be active-high\n");
+		ret = gpiod_direction_output(ctx->enable, 1);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Cannot assert panel enable\n");
+	}
 	ctx->lifecycle.dsi = dsi;
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;

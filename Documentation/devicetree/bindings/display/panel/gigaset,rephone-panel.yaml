@@ -15,6 +15,7 @@ description: |
   Timing is explicit because native timing policy remains under validation.
   Logic power must remain available independently of the two bias supplies;
   complete logic-rail sequencing is not described by this draft binding.
+  The separate enable signal must remain asserted during panel operation.
 
 allOf:
   - $ref: panel-common.yaml#
@@ -31,6 +32,14 @@ properties:
 
   vsn-supply:
     description: Negative panel bias supply
+
+  enable-gpios:
+    maxItems: 1
+    description: |
+      Active-high panel enable. Rephone boot firmware asserts GPIO23 before
+      panel reset and retains it across sleep/reset cycles. When supplied,
+      the driver holds it asserted for the device lifetime. Its underlying
+      electrical rail/reset implementation is not specified here.
 
   reset-gpios:
     maxItems: 1
@@ -73,6 +82,7 @@ examples:
             reg = <0>;
             vsp-supply = <&display_bias_pos>;
             vsn-supply = <&display_bias_neg>;
+            enable-gpios = <&pio 23 GPIO_ACTIVE_HIGH>;
             reset-gpios = <&pio 45 GPIO_ACTIVE_LOW>;
             width-mm = <67>;
             height-mm = <145>;
