@@ -18,6 +18,25 @@ description: |
 
 allOf:
   - $ref: /schemas/display/dsi-controller.yaml#
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6768-dsi
+    then:
+      properties:
+        clocks:
+          minItems: 3
+          maxItems: 5
+        clock-names:
+          minItems: 3
+          maxItems: 5
+    else:
+      properties:
+        clocks:
+          maxItems: 3
+        clock-names:
+          maxItems: 3
 
 properties:
   compatible:
@@ -51,16 +70,22 @@ properties:
     maxItems: 1
 
   clocks:
+    minItems: 3
     items:
       - description: Engine Clock
       - description: Digital Clock
       - description: HS Clock
+      - description: MT6768 image-DL relay clock
+      - description: MT6768 display 26MHz clock
 
   clock-names:
+    minItems: 3
     items:
       - const: engine
       - const: digital
       - const: hs
+      - const: relay
+      - const: 26m
 
   resets:
     maxItems: 1

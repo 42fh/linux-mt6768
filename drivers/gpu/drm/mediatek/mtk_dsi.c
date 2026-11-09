@@ -220,6 +220,8 @@ struct mtk_dsi {
 	struct clk *engine_clk;
 	struct clk *digital_clk;
 	struct clk *hs_clk;
+	struct clk *relay_clk;
+	struct clk *bus_clk;
 
 	u32 data_rate;
 
@@ -806,10 +808,14 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 		goto err_runtime;
 	}
 
+	ret = clk_prepare_enable(dsi->bus_clk);
+	if (ret)
+		goto err_runtime;
+
 	ret = phy_power_on(dsi->phy);
 	if (ret < 0) {
 		dev_err(dev, "Failed to power on PHY: %d\n", ret);
-		goto err_runtime;
+		goto err_disable_bus_clk;
 	}
 
 	ret = clk_prepare_enable(dsi->engine_clk);
@@ -818,10 +824,14 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 		goto err_phy_power_off;
 	}
 
+	ret = clk_prepare_enable(dsi->relay_clk);
+	if (ret)
+		goto err_disable_engine_clk;
+
 	ret = clk_prepare_enable(dsi->digital_clk);
 	if (ret < 0) {
 		dev_err(dev, "Failed to enable digital clock: %d\n", ret);
-		goto err_disable_engine_clk;
+		goto err_disable_relay_clk;
 	}
 
 	mtk_dsi_stop(dsi);
@@ -865,10 +875,14 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 err_disable_controller:
 	mtk_dsi_disable(dsi);
 	clk_disable_unprepare(dsi->digital_clk);
+err_disable_relay_clk:
+	clk_disable_unprepare(dsi->relay_clk);
 err_disable_engine_clk:
 	clk_disable_unprepare(dsi->engine_clk);
 err_phy_power_off:
 	phy_power_off(dsi->phy);
+err_disable_bus_clk:
+	clk_disable_unprepare(dsi->bus_clk);
 err_runtime:
 	rephone_native_handoff_put(dsi->rephone_handoff);
 err_refcount:
@@ -941,10 +955,12 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 
 	mtk_dsi_disable(dsi);
 
-	clk_disable_unprepare(dsi->engine_clk);
 	clk_disable_unprepare(dsi->digital_clk);
+	clk_disable_unprepare(dsi->relay_clk);
+	clk_disable_unprepare(dsi->engine_clk);
 
 	phy_power_off(dsi->phy);
+	clk_disable_unprepare(dsi->bus_clk);
 	rephone_native_handoff_put(dsi->rephone_handoff);
 
 	dsi->lanes_ready = false;
@@ -1524,6 +1540,18 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	dsi->hs_clk = devm_clk_get(dev, "hs");
 	if (IS_ERR(dsi->hs_clk))
 		return dev_err_probe(dev, PTR_ERR(dsi->hs_clk), "Failed to get hs clock\n");
+
+	if (dsi->driver_data->mt6768_hblank) {
+		/* Vendor DSI startup requests relay; the display path also holds 26M. */
+		dsi->relay_clk = devm_clk_get_optional(dev, "relay");
+		if (IS_ERR(dsi->relay_clk))
+			return dev_err_probe(dev, PTR_ERR(dsi->relay_clk),
+					     "Failed to get relay clock\n");
+		dsi->bus_clk = devm_clk_get_optional(dev, "26m");
+		if (IS_ERR(dsi->bus_clk))
+			return dev_err_probe(dev, PTR_ERR(dsi->bus_clk),
+					     "Failed to get 26MHz clock\n");
+	}
 
 	dsi->regs = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(dsi->regs))
