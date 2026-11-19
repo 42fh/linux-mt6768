@@ -12,6 +12,15 @@ description:
 
 allOf:
   - $ref: /schemas/i2c/i2c-controller.yaml#
+  - if:
+      not:
+        properties:
+          compatible:
+            contains:
+              const: mediatek,mt6768-i2c
+    then:
+      properties:
+        mediatek,ap-channel: false
 
 maintainers:
   - Qii Wang <qii.wang@mediatek.com>
@@ -63,6 +72,15 @@ properties:
               - mediatek,mt6893-i2c
               - mediatek,mt8195-i2c
           - const: mediatek,mt8192-i2c
+
+  mediatek,ap-channel:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    const: 1
+    description:
+      Application-processor channel for MT6768 multichannel camera I2C
+      controllers. The AP register and interrupt bank is at offset 0x100;
+      reset and shadow configuration remain in bank 0. Omit on single-channel
+      controllers.
 
   reg:
     items:
