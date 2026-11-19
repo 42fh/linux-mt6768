@@ -1,0 +1,1 @@
+obj-$(CONFIG_VIDEO_MEDIATEK_MT6768_CAMERA) += mt6768-camera.o
