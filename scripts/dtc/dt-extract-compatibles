@@ -56,7 +56,7 @@ def parse_of_functions(data, func_name):
 
 
 def parse_compatibles(file, compat_ignore_list):
-	with open(file, 'r', encoding='utf-8') as f:
+	with open(file, 'r', encoding='utf-8', errors='surrogateescape') as f:
 		data = f.read().replace('\n', '')
 
 	if compat_ignore_list is not None:
@@ -78,7 +78,7 @@ def parse_compatibles(file, compat_ignore_list):
 	return compat_list
 
 def parse_compatibles_to_ignore(file):
-	with open(file, 'r', encoding='utf-8') as f:
+	with open(file, 'r', encoding='utf-8', errors='surrogateescape') as f:
 		data = f.read().replace('\n', '')
 
 	# Compatibles that show up in OF_DECLARE macros can't be expected to
