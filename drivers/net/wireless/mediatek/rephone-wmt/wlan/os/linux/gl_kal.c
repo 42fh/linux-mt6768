@@ -9137,7 +9137,7 @@ void kalRemoveBufferLog(struct ADAPTER *prAdapter,
 		entry->ucBssIdx, entry->ucSn);
 
 	LINK_REMOVE_KNOWN_ENTRY(list, &entry->rLinkEntry);
-	kalMemFree(entry, VIR_MEM_TYPE, sizeof(struct BUFFERED_LOG_ENTRY));
+	kfree(entry);
 }
 
 struct BUFFERED_LOG_ENTRY *kalGetBufferLog(struct ADAPTER *prAdapter,
@@ -9184,8 +9184,7 @@ void kalClearBufferLog(struct ADAPTER *prAdapter) {
 
 	while (!LINK_IS_EMPTY(list)) {
 		LINK_REMOVE_HEAD(list, entry, struct BUFFERED_LOG_ENTRY *);
-		kalMemFree(entry, VIR_MEM_TYPE,
-			sizeof(struct BUFFERED_LOG_ENTRY));
+		kfree(entry);
 	}
 	LINK_INITIALIZE(list);
 }
@@ -9194,7 +9193,7 @@ void kalBufferWifiLog(struct ADAPTER *prAdapter, uint8_t ucBssIndex,
 				uint8_t *log, uint8_t ucSn)
 {
 	struct LINK *list;
-	struct BUFFERED_LOG_ENTRY *prLogEntry;
+	struct BUFFERED_LOG_ENTRY *entry;
 
 	if (prAdapter == NULL)
 		return;
@@ -9209,20 +9208,19 @@ void kalBufferWifiLog(struct ADAPTER *prAdapter, uint8_t ucBssIndex,
 	if (ucBssIndex >= KAL_BSS_NUM)
 		return;
 
-	prLogEntry = kalMemAlloc(sizeof(struct BUFFERED_LOG_ENTRY),
-		VIR_MEM_TYPE);
+	/* ndo_start_xmit calls this with the transmit lock held. */
+	entry = kzalloc_obj(*entry, GFP_NOWAIT);
 
-	if (!prLogEntry) {
+	if (!entry) {
 		DBGLOG(AIS, WARN, "no resource for buffered log\n");
 		return;
 	}
 
-	kalMemZero(prLogEntry, sizeof(struct BUFFERED_LOG_ENTRY));
-	prLogEntry->ucSn = ucSn;
-	prLogEntry->fgBuffered = TRUE;
-	prLogEntry->ucBssIdx = ucBssIndex;
-	kalMemCopy(prLogEntry->aucLog, log, sizeof(prLogEntry->aucLog));
-	LINK_INSERT_TAIL(list, &prLogEntry->rLinkEntry);
+	entry->ucSn = ucSn;
+	entry->fgBuffered = TRUE;
+	entry->ucBssIdx = ucBssIndex;
+	kalMemCopy(entry->aucLog, log, sizeof(entry->aucLog));
+	LINK_INSERT_TAIL(list, &entry->rLinkEntry);
 }
 
 void kalReportWifiLog(struct ADAPTER *prAdapter, uint8_t ucBssIndex,
