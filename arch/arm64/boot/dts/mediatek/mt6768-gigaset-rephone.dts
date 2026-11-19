@@ -21,6 +21,22 @@
 		stdout-path = "serial0:921600n8";
 	};
 
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		ramoops@4d010000 {
+			compatible = "ramoops";
+			reg = <0 0x4d010000 0 0xe0000>;
+			no-map;
+			record-size = <0x20000>;
+			console-size = <0x20000>;
+			pmsg-size = <0x20000>;
+			ecc-size = <16>;
+		};
+	};
+
 	memory@40000000 {
 		device_type = "memory";
 		/* U-Boot fills in the DRAM banks before starting Linux. */
