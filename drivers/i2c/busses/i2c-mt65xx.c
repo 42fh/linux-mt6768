@@ -286,6 +286,7 @@ struct mtk_i2c_ac_timing {
 };
 
 struct mtk_i2c {
+	u16 channel_offset;
 	struct i2c_adapter adap;	/* i2c host adapter */
 	struct device *dev;
 	struct completion msg_complete;
@@ -555,23 +556,39 @@ static const struct of_device_id mtk_i2c_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, mtk_i2c_of_match);
 
+/* MT6768 camera controllers route AP transactions through channel 1. */
+#define I2C_AP_CHANNEL_OFFSET 0x100
+#define I2C_AP_MCU_INTR_EN 0x40
+#define I2C_CONTROL_IRQ_SEL BIT(7)
+#define I2C_FIFO_ADDR_CLR_MCH BIT(2)
+#define I2C_AP_TIMEOUT BIT(5)
+#define I2C_AP_DMAERR BIT(6)
+#define I2C_AP_IBI BIT(7)
+#define I2C_AP_BUSERR BIT(8)
+#define I2C_AP_ERRORS (I2C_AP_TIMEOUT | I2C_AP_DMAERR | I2C_AP_IBI | I2C_AP_BUSERR)
+
 static u16 mtk_i2c_readw(struct mtk_i2c *i2c, enum I2C_REGS_OFFSET reg)
 {
-	return readw(i2c->base + i2c->dev_comp->regs[reg]);
+	return readw(i2c->base + i2c->dev_comp->regs[reg] +
+		     (i2c->dev_comp->regs[reg] < 0x100 ? i2c->channel_offset : 0));
 }
 
 static void mtk_i2c_writew(struct mtk_i2c *i2c, u16 val,
 			   enum I2C_REGS_OFFSET reg)
 {
-	writew(val, i2c->base + i2c->dev_comp->regs[reg]);
+	writew(val, i2c->base + i2c->dev_comp->regs[reg] +
+		(i2c->dev_comp->regs[reg] < 0x100 ? i2c->channel_offset : 0));
 }
 
 static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
 {
+	u16 channel = i2c->channel_offset;
 	u16 control_reg;
 	u16 intr_stat_reg;
 	u16 ext_conf_val;
 
+	/* Reset and shadow timing live in bank 0, including for AP channel 1. */
+	i2c->channel_offset = 0;
 	mtk_i2c_writew(i2c, I2C_CHN_CLR_FLAG, OFFSET_START);
 	intr_stat_reg = mtk_i2c_readw(i2c, OFFSET_INTR_STAT);
 	mtk_i2c_writew(i2c, intr_stat_reg, OFFSET_INTR_STAT);
@@ -653,6 +670,7 @@ static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
 
 	mtk_i2c_writew(i2c, control_reg, OFFSET_CONTROL);
 	mtk_i2c_writew(i2c, I2C_DELAY_LEN, OFFSET_DELAY_LEN);
+	i2c->channel_offset = channel;
 }
 
 static const struct i2c_spec_values *mtk_i2c_get_spec(unsigned int speed)
@@ -1053,8 +1071,23 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 			       OFFSET_DEBUGCTRL);
 	}
 
-	control_reg = mtk_i2c_readw(i2c, OFFSET_CONTROL) &
+	if (i2c->channel_offset) {
+		mtk_i2c_writew(i2c, i2c->ac_timing.inter_clk_div, OFFSET_CLOCK_DIV);
+		mtk_i2c_writew(i2c, i2c->ac_timing.htiming, OFFSET_TIMING);
+		mtk_i2c_writew(i2c, i2c->ac_timing.ltiming, OFFSET_LTIMING);
+		mtk_i2c_writew(i2c, i2c->ac_timing.hs, OFFSET_HS);
+		mtk_i2c_writew(i2c, i2c->ac_timing.ext, OFFSET_EXT_CONF);
+		mtk_i2c_writew(i2c, i2c->ac_timing.sda_timing, OFFSET_SDA_TIMING);
+		mtk_i2c_writew(i2c, i2c->use_push_pull ? I2C_IO_CONFIG_PUSH_PULL :
+			       I2C_IO_CONFIG_OPEN_DRAIN, OFFSET_IO_CONFIG);
+		mtk_i2c_writew(i2c, I2C_DELAY_LEN, OFFSET_DELAY_LEN);
+		control_reg = I2C_CONTROL_ACKERR_DET_EN | I2C_CONTROL_CLK_EXT_EN |
+			I2C_CONTROL_DMA_EN | I2C_CONTROL_DMAACK_EN |
+			I2C_CONTROL_ASYNC_MODE | I2C_CONTROL_IRQ_SEL;
+	} else {
+		control_reg = mtk_i2c_readw(i2c, OFFSET_CONTROL) &
 			~(I2C_CONTROL_DIR_CHANGE | I2C_CONTROL_RS);
+	}
 	if ((i2c->speed_hz > I2C_MAX_FAST_MODE_PLUS_FREQ) || (left_num >= 1))
 		control_reg |= I2C_CONTROL_RS;
 
@@ -1068,12 +1101,16 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 
 	/* Clear interrupt status */
 	mtk_i2c_writew(i2c, restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
-			    I2C_ARB_LOST | I2C_TRANSAC_COMP, OFFSET_INTR_STAT);
+			    I2C_ARB_LOST | I2C_TRANSAC_COMP |
+			    (i2c->channel_offset ? I2C_AP_ERRORS : 0), OFFSET_INTR_STAT);
 
-	mtk_i2c_writew(i2c, I2C_FIFO_ADDR_CLR, OFFSET_FIFO_ADDR_CLR);
+	mtk_i2c_writew(i2c, I2C_FIFO_ADDR_CLR |
+		       (i2c->channel_offset ? I2C_FIFO_ADDR_CLR_MCH : 0),
+		       OFFSET_FIFO_ADDR_CLR);
 
 	/* Enable interrupt */
 	mtk_i2c_writew(i2c, restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
+			    (i2c->channel_offset ? I2C_AP_ERRORS : 0) |
 			    I2C_ARB_LOST | I2C_TRANSAC_COMP, OFFSET_INTR_MASK);
 
 	/* Set transfer and transaction len */
@@ -1207,20 +1244,27 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 		if (left_num >= 1)
 			start_reg |= I2C_RS_MUL_CNFG;
 	}
+	if (i2c->channel_offset)
+		writew(1, i2c->base + i2c->channel_offset + I2C_AP_MCU_INTR_EN);
 	mtk_i2c_writew(i2c, start_reg, OFFSET_START);
 
 	ret = wait_for_completion_timeout(&i2c->msg_complete,
 					  i2c->adap.timeout);
 
 	/* Clear interrupt mask */
-	mtk_i2c_writew(i2c, ~(restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
-			    I2C_ARB_LOST | I2C_TRANSAC_COMP), OFFSET_INTR_MASK);
+	mtk_i2c_writew(i2c, i2c->channel_offset ? 0 :
+		       ~(restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
+			 I2C_ARB_LOST | I2C_TRANSAC_COMP),
+			OFFSET_INTR_MASK);
 
 	if (ret == 0) {
 		dev_dbg(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
 		i2c_dump_register(i2c);
 		mtk_i2c_init_hw(i2c);
 		ret = -ETIMEDOUT;
+	} else if (i2c->channel_offset && (i2c->irq_stat & I2C_AP_ERRORS)) {
+		ret = i2c->irq_stat & I2C_AP_TIMEOUT ? -ETIMEDOUT : -EIO;
+		mtk_i2c_init_hw(i2c);
 	} else if (i2c->irq_stat & (I2C_HS_NACKERR | I2C_ACKERR)) {
 		dev_dbg(i2c->dev, "addr: %x, transfer ACK error\n", msgs->addr);
 		mtk_i2c_init_hw(i2c);
@@ -1265,6 +1309,7 @@ static int mtk_i2c_transfer(struct i2c_adapter *adap,
 		if (ret)
 			return ret;
 	}
+
 
 	ret = clk_bulk_enable(I2C_MT65XX_CLK_MAX, i2c->clocks);
 	if (ret)
@@ -1352,7 +1397,8 @@ static irqreturn_t mtk_i2c_irq(int irqno, void *dev_id)
 		mtk_i2c_writew(i2c, I2C_RS_MUL_CNFG | I2C_RS_MUL_TRIG |
 				    I2C_TRANSAC_START, OFFSET_START);
 	} else {
-		if (i2c->irq_stat & (I2C_TRANSAC_COMP | restart_flag))
+		if (i2c->irq_stat & (I2C_TRANSAC_COMP | restart_flag |
+		    (i2c->channel_offset ? I2C_AP_ERRORS : 0)))
 			complete(&i2c->msg_complete);
 	}
 
@@ -1375,7 +1421,15 @@ static const struct i2c_algorithm mtk_i2c_algorithm = {
 
 static int mtk_i2c_parse_dt(struct device_node *np, struct mtk_i2c *i2c)
 {
+	u32 channel;
 	int ret;
+
+	if (of_property_present(np, "mediatek,ap-channel")) {
+		ret = of_property_read_u32(np, "mediatek,ap-channel", &channel);
+		if (ret || i2c->dev_comp != &mt6768_compat || channel != 1)
+			return -EINVAL;
+		i2c->channel_offset = I2C_AP_CHANNEL_OFFSET;
+	}
 
 	ret = of_property_read_u32(np, "clock-frequency", &i2c->speed_hz);
 	if (ret < 0)
