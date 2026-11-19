@@ -1910,6 +1910,18 @@ source "drivers/media/i2c/maxim-serdes/Kconfig"
 
 endmenu
 
+config VIDEO_REPHONE_REAR_SENSORS
+	tristate "Rephone OV64B40 and S5K4H7YX rear sensors"
+	depends on I2C && VIDEO_DEV && COMMON_CLK
+	select V4L2_FWNODE
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	help
+	  Enable the OmniVision OV64B40 and Samsung S5K4H7YX sensor drivers
+	  for the Gigaset Rephone. Each sensor provides one four-lane CSI-2
+	  Bayer mode and exposes exposure and gain through the V4L2
+	  subdevice interface.
+
 endif # VIDEO_DEV
 
 config VIDEO_OV16A1Q

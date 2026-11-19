@@ -185,3 +185,5 @@ obj-$(CONFIG_VIDEO_WM8775) += wm8775.o
 obj-$(CONFIG_VIDEO_INTEL_CVS) += cvs/
 
 obj-$(CONFIG_VIDEO_OV16A1Q) += ov16a1q.o
+
+obj-$(CONFIG_VIDEO_REPHONE_REAR_SENSORS) += rephone-rear-sensors.o
