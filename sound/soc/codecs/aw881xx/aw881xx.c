@@ -2771,18 +2771,15 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 	aw881xx_record_timing(aw881xx, 3, aw881xx->init_started_ns);
 	WRITE_ONCE(aw881xx->initialization_error, ret);
 	smp_store_release(&aw881xx->initialized, !ret);
+	mutex_unlock(&aw881xx->lock);
+
 	if (ret < 0) {
 		aw_dev_info(aw881xx->dev, "%s:dev init failed\n", __func__);
-		mutex_unlock(&aw881xx->lock);
 		return;
 	}
 
+	/* ALSA control callbacks take aw881xx->lock under controls_rwsem. */
 	aw881xx_dynamic_create_controls(aw881xx);
-
-	mutex_unlock(&aw881xx->lock);
-
-	return;
-
 }
 
 static int aw881xx_load_chip_profile(struct aw881xx *aw881xx)
