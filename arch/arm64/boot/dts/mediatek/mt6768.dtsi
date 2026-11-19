@@ -14,6 +14,12 @@
 #include <dt-bindings/clock/mediatek,mt6768-infracfg-ao.h>
 #include <dt-bindings/clock/mediatek,mt6768-mcucfg.h>
 #include <dt-bindings/clock/mediatek,mt6768-mfgcfg.h>
+#include <dt-bindings/clock/mediatek,mt6768-mipi0a.h>
+#include <dt-bindings/clock/mediatek,mt6768-mipi0b.h>
+#include <dt-bindings/clock/mediatek,mt6768-mipi1a.h>
+#include <dt-bindings/clock/mediatek,mt6768-mipi1b.h>
+#include <dt-bindings/clock/mediatek,mt6768-mipi2a.h>
+#include <dt-bindings/clock/mediatek,mt6768-mipi2b.h>
 #include <dt-bindings/clock/mediatek,mt6768-mmsys.h>
 #include <dt-bindings/clock/mediatek,mt6768-topckgen.h>
 #include <dt-bindings/clock/mediatek,mt6768-vdecsys.h>
@@ -1431,6 +1437,48 @@
 		method = "smc";
 	};
 
+	csi0_dphy: csi0-phy {
+		compatible = "mediatek,mt6768-csi0-dphy";
+		#phy-cells = <0>;
+		mediatek,ana-a-syscon = <&mipi_rx_csi0a>;
+		mediatek,ana-b-syscon = <&mipi_rx_csi0b>;
+		mediatek,global-syscon = <&mipi_rx_csi0a>;
+		clocks = <&mipi_rx_csi0a CLK_MIPI0A_CSR_CSI_EN_0A>,
+			 <&mipi_rx_csi0b CLK_MIPI0B_CSR_CSI_EN_0B>,
+			 <&apmixedsys CLK_APMIXED_MIPIC0_26M>,
+			 <&apmixedsys CLK_APMIXED_MIPIC1_26M>;
+		clock-names = "csr-a", "csr-b", "csi0-26m", "csi1-26m";
+		status = "disabled";
+	};
+
+	csi1_dphy: csi1-phy {
+		compatible = "mediatek,mt6768-csi1-dphy";
+		#phy-cells = <0>;
+		mediatek,ana-a-syscon = <&mipi_rx_csi1a>;
+		mediatek,ana-b-syscon = <&mipi_rx_csi1b>;
+		mediatek,global-syscon = <&mipi_rx_csi0a>;
+		clocks = <&mipi_rx_csi1a CLK_MIPI1A_CSR_CSI_EN_1A>,
+			 <&mipi_rx_csi1b CLK_MIPI1B_CSR_CSI_EN_1B>,
+			 <&apmixedsys CLK_APMIXED_MIPIC0_26M>,
+			 <&apmixedsys CLK_APMIXED_MIPIC1_26M>;
+		clock-names = "csr-a", "csr-b", "csi0-26m", "csi1-26m";
+		status = "disabled";
+	};
+
+	csi2_dphy: csi2-phy {
+		compatible = "mediatek,mt6768-csi2-dphy";
+		#phy-cells = <0>;
+		mediatek,ana-a-syscon = <&mipi_rx_csi2a>;
+		mediatek,ana-b-syscon = <&mipi_rx_csi2b>;
+		mediatek,global-syscon = <&mipi_rx_csi0a>;
+		clocks = <&mipi_rx_csi2a CLK_MIPI2A_CSR_CSI_EN_2A>,
+			 <&mipi_rx_csi2b CLK_MIPI2B_CSR_CSI_EN_2B>,
+			 <&apmixedsys CLK_APMIXED_MIPIC0_26M>,
+			 <&apmixedsys CLK_APMIXED_MIPIC1_26M>;
+		clock-names = "csr-a", "csr-b", "csi0-26m", "csi1-26m";
+		status = "disabled";
+	};
+
 	soc {
 		compatible = "simple-bus";
 		ranges;
@@ -2703,6 +2751,22 @@
 			compatible = "mediatek,mt6768-camsys", "syscon";
 			reg = <0 0x1a000000 0 0x1000>;
 			#clock-cells = <1>;
+		};
+
+		camsv0: camera@1a050000 {
+			compatible = "mediatek,mt6768-camsv";
+			reg = <0 0x1a050000 0 0x1000>, <0 0x1a040000 0 0x4000>;
+			reg-names = "camsv", "seninf";
+			interrupts = <GIC_SPI 258 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&camsys CLK_CAM_CAM>, <&camsys CLK_CAMTG>,
+				 <&camsys CLK_CAMSV0>, <&camsys CLK_CAM_SENINF>,
+				 <&topckgen CLK_TOP_SENINF_SEL>, <&topckgen CLK_TOP_CAMTG_SEL>;
+			clock-names = "cam", "camtg", "camsv", "seninf", "seninf-top", "timestamp";
+			phys = <&csi1_dphy>;
+			phy-names = "csi";
+			power-domains = <&spm MT6768_POWER_DOMAIN_CAM>;
+			iommus = <&iommu M4U_PORT_CAM_SOC0>;
+			status = "disabled";
 		};
 
 		larb3: memory-controller@1a002000 {

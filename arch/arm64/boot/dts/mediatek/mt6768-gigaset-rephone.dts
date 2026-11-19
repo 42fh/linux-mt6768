@@ -15,6 +15,7 @@
 
 	aliases {
 		serial0 = &uart0;
+		i2c2 = &rear_camera_i2c;
 	};
 
 	chosen {
@@ -34,6 +35,65 @@
 			console-size = <0x20000>;
 			pmsg-size = <0x20000>;
 			ecc-size = <16>;
+		};
+	};
+
+	rear_camera_i2c: i2c-rear {
+		compatible = "i2c-gpio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&rear_camera_pins>;
+		sda-gpios = <&pio 104 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+		scl-gpios = <&pio 103 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
+		i2c-gpio,delay-us = <10>;
+
+		camera@2d {
+			compatible = "samsung,s5k4h7yx";
+			reg = <0x2d>;
+			clocks = <&topckgen CLK_TOP_CAMTG_SEL>,
+				 <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+			clock-names = "xclk", "xclk-parent";
+			dovdd-supply = <&mt6358_vcamio_reg>;
+			avdd-supply = <&mt6358_vcama1_reg>;
+			dvdd-supply = <&mt6358_vcamd_reg>;
+			reset-gpios = <&pio 16 GPIO_ACTIVE_LOW>;
+			powerdown-gpios = <&pio 14 GPIO_ACTIVE_HIGH>;
+			orientation = <1>;
+			rotation = <270>;
+
+			port {
+				macro_camera_out: endpoint {
+					remote-endpoint = <&macro_camera_in>;
+					bus-type = <4>;
+					clock-lanes = <2>;
+					data-lanes = <1 3 0 4>;
+				};
+			};
+		};
+
+		camera@36 {
+			compatible = "ovti,ov64b40";
+			reg = <0x36>;
+			clocks = <&topckgen CLK_TOP_CAMTG_SEL>,
+				 <&topckgen CLK_TOP_UNIVPLL_192M_D16>;
+			clock-names = "xclk", "xclk-parent";
+			dovdd-supply = <&mt6358_vcamio_reg>;
+			analog-enable-gpios = <&pio 79 GPIO_ACTIVE_HIGH>;
+			digital-enable-gpios = <&pio 80 GPIO_ACTIVE_HIGH>;
+			reset-gpios = <&pio 109 GPIO_ACTIVE_LOW>;
+			powerdown-gpios = <&pio 107 GPIO_ACTIVE_LOW>;
+			orientation = <1>;
+			rotation = <270>;
+
+			port {
+				main_camera_out: endpoint {
+					remote-endpoint = <&main_camera_in>;
+					bus-type = <4>;
+					clock-lanes = <2>;
+					data-lanes = <1 3 0 4>;
+				};
+			};
 		};
 	};
 
@@ -186,4 +246,144 @@
 &usb {
 	dr_mode = "peripheral";
 	status = "okay";
+};
+
+/ {
+	regulator_front_dvdd: regulator-front-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "front-camera-dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		gpio = <&pio 31 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+};
+
+&pio {
+	rear_camera_pins: rear-camera-bus-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO103__FUNC_GPIO103>, <PINMUX_GPIO104__FUNC_GPIO104>;
+			bias-pull-up;
+			input-enable;
+		};
+
+		pins-clock {
+			pinmux = <PINMUX_GPIO99__FUNC_CMMCLK0>;
+			drive-strength = <4>;
+		};
+	};
+
+	front_camera_i2c: front-camera-i2c-pins {
+		pins {
+			pinmux = <PINMUX_GPIO105__FUNC_SCL4>, <PINMUX_GPIO106__FUNC_SDA4>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+	front_camera_mclk: front-camera-mclk-pins {
+		pins {
+			pinmux = <PINMUX_GPIO100__FUNC_CMMCLK1>;
+			drive-strength = <4>;
+			bias-disable;
+		};
+	};
+	front_camera_mclk_idle: front-camera-mclk-idle-pins {
+		pins {
+			pinmux = <PINMUX_GPIO100__FUNC_GPIO100>;
+			output-low;
+			bias-disable;
+		};
+	};
+};
+
+&i2c4 {
+	status = "okay";
+	clock-frequency = <100000>;
+	mediatek,ap-channel = <1>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&front_camera_i2c>;
+
+	front_camera: camera@10 {
+		compatible = "ovti,ov16a1q";
+		reg = <0x10>;
+		clocks = <&topckgen CLK_TOP_CAMTG1_SEL>;
+		clock-names = "xclk";
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG1_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		avdd-supply = <&mt6358_vcama2_reg>;
+		dovdd-supply = <&mt6358_vcamio_reg>;
+		dvdd-supply = <&regulator_front_dvdd>;
+		reset-gpios = <&pio 102 GPIO_ACTIVE_LOW>;
+		powerdown-gpios = <&pio 98 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&front_camera_mclk>;
+		pinctrl-1 = <&front_camera_mclk_idle>;
+		orientation = <0>;
+		rotation = <90>;
+
+		port {
+			front_camera_out: endpoint {
+				remote-endpoint = <&front_camera_in>;
+				clock-lanes = <2>;
+				data-lanes = <1 3 0 4>;
+			};
+		};
+	};
+};
+
+&csi1_dphy {
+	status = "okay";
+};
+
+&csi0_dphy {
+	status = "okay";
+};
+
+&csi2_dphy {
+	status = "okay";
+};
+
+&camsv0 {
+	reg = <0 0x1a050000 0 0x1000>, <0 0x1a040000 0 0x8000>;
+	phys = <&csi1_dphy>, <&csi0_dphy>, <&csi2_dphy>;
+	phy-names = "csi", "csi0", "csi2";
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			front_camera_in: endpoint {
+				remote-endpoint = <&front_camera_out>;
+				bus-type = <4>;
+				clock-lanes = <2>;
+				data-lanes = <1 3 0 4>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+
+			main_camera_in: endpoint {
+				remote-endpoint = <&main_camera_out>;
+				bus-type = <4>;
+				clock-lanes = <2>;
+				data-lanes = <1 3 0 4>;
+			};
+		};
+
+		port@2 {
+			reg = <2>;
+
+			macro_camera_in: endpoint {
+				remote-endpoint = <&macro_camera_out>;
+				bus-type = <4>;
+				clock-lanes = <2>;
+				data-lanes = <1 3 0 4>;
+			};
+		};
+	};
 };
