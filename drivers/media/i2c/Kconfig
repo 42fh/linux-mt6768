@@ -1911,3 +1911,15 @@ source "drivers/media/i2c/maxim-serdes/Kconfig"
 endmenu
 
 endif # VIDEO_DEV
+
+config VIDEO_OV16A1Q
+	tristate "OmniVision OV16A1Q sensor support"
+	depends on I2C && VIDEO_DEV
+	select V4L2_FWNODE
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	help
+	  Enable the OmniVision OV16A1Q CSI-2 image sensor driver.
+	  It exposes a fixed binned Bayer mode and sensor controls through
+	  the V4L2 subdevice interface. This sensor is used in the front
+	  camera of the Gigaset Rephone.

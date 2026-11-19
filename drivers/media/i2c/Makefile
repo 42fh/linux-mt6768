@@ -183,3 +183,5 @@ obj-$(CONFIG_VIDEO_VPX3220) += vpx3220.o
 obj-$(CONFIG_VIDEO_WM8739) += wm8739.o
 obj-$(CONFIG_VIDEO_WM8775) += wm8775.o
 obj-$(CONFIG_VIDEO_INTEL_CVS) += cvs/
+
+obj-$(CONFIG_VIDEO_OV16A1Q) += ov16a1q.o
