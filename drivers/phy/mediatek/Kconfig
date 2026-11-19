@@ -110,3 +110,15 @@ config PHY_MTK_DP
 	select GENERIC_PHY
 	help
 	  Support DisplayPort PHY for MediaTek SoCs.
+
+config PHY_MTK_MT6768_CSI
+	tristate "MediaTek MT6768 camera D-PHY"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	depends on OF
+	select GENERIC_PHY
+	select MFD_SYSCON
+	help
+	  Enable the four-data-lane CSI receive PHYs on MediaTek MT6768.
+	  The PHYs use shared analog control and individual clock gates.
+	  Enable this driver for camera capture through the SENINF
+	  receiver on the Gigaset Rephone.
