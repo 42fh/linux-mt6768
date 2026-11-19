@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/mediatek,mt6768-camsv.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6768 SENINF and CAMSV0 capture
+
+maintainers:
+  - 42fh <telefax-coeval-2m@icloud.com>
+
+description: |
+  CSI-2 receivers routed to a shared CAMSV0 capture engine. The register
+  layout, DMA bus-size enable, PAK numbering and FBC queue differ from
+  MT8365. The driver exposes raw Bayer capture without the full ISP.
+
+properties:
+  compatible:
+    const: mediatek,mt6768-camsv
+  reg:
+    items:
+      - description: CAMSV0 registers
+      - description: SENINF shared top, input and mux registers
+  reg-names:
+    items:
+      - const: camsv
+      - const: seninf
+  interrupts:
+    maxItems: 1
+  clocks:
+    maxItems: 6
+  clock-names:
+    items:
+      - const: cam
+      - const: camtg
+      - const: camsv
+      - const: seninf
+      - const: seninf-top
+      - const: timestamp
+  phys:
+    minItems: 1
+    maxItems: 3
+  phy-names:
+    minItems: 1
+    items:
+      - const: csi
+      - const: csi0
+      - const: csi2
+  power-domains:
+    maxItems: 1
+  iommus:
+    maxItems: 1
+  port:
+    $ref: '#/$defs/receiver-port'
+  ports:
+    $ref: /schemas/graph.yaml#/properties/ports
+    properties:
+      port@0:
+        $ref: '#/$defs/receiver-port'
+      port@1:
+        $ref: '#/$defs/receiver-port'
+      port@2:
+        $ref: '#/$defs/receiver-port'
+    required:
+      - port@0
+      - port@1
+      - port@2
+    unevaluatedProperties: false
+
+$defs:
+  receiver-port:
+    $ref: /schemas/graph.yaml#/$defs/port-base
+    unevaluatedProperties: false
+    properties:
+      endpoint:
+        $ref: /schemas/media/video-interfaces.yaml#
+        unevaluatedProperties: false
+        properties:
+          data-lanes:
+            minItems: 4
+            maxItems: 4
+        required:
+          - data-lanes
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - clocks
+  - clock-names
+  - phys
+  - phy-names
+  - power-domains
+  - iommus
+
+oneOf:
+  - required: [port]
+    properties:
+      phys:
+        maxItems: 1
+      phy-names:
+        maxItems: 1
+  - required: [ports]
+    properties:
+      phys:
+        minItems: 3
+      phy-names:
+        minItems: 3
+
+additionalProperties: false
