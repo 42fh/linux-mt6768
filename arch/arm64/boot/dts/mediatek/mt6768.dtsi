@@ -54,6 +54,7 @@
 		clocks = <&mcucfg CLK_MCU_PLL_BUS_SEL>,
 			 <&topckgen CLK_TOP_ARMPLL_DIVIDER_PLL1>;
 		clock-names = "cci", "intermediate";
+		interconnects = <&emi_icc MASTER_MCUSYS &emi_icc SLAVE_DDR_EMI>;
 		operating-points-v2 = <&cci_opp>;
 		nvmem-cells = <&cpu_speedbin>;
 	};
@@ -102,6 +103,7 @@
 			d-cache-line-size = <64>;
 			d-cache-sets = <128>;
 			next-level-cache = <&l2_0>;
+			interconnects = <&emi_icc MASTER_MCU_0 &emi_icc SLAVE_DDR_EMI>;
 			operating-points-v2 = <&cluster0_opp>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed_grade";
@@ -127,6 +129,7 @@
 			d-cache-line-size = <64>;
 			d-cache-sets = <128>;
 			next-level-cache = <&l2_0>;
+			interconnects = <&emi_icc MASTER_MCU_0 &emi_icc SLAVE_DDR_EMI>;
 			operating-points-v2 = <&cluster0_opp>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed_grade";
@@ -152,6 +155,7 @@
 			d-cache-line-size = <64>;
 			d-cache-sets = <128>;
 			next-level-cache = <&l2_0>;
+			interconnects = <&emi_icc MASTER_MCU_0 &emi_icc SLAVE_DDR_EMI>;
 			operating-points-v2 = <&cluster0_opp>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed_grade";
@@ -177,6 +181,7 @@
 			d-cache-line-size = <64>;
 			d-cache-sets = <128>;
 			next-level-cache = <&l2_0>;
+			interconnects = <&emi_icc MASTER_MCU_0 &emi_icc SLAVE_DDR_EMI>;
 			operating-points-v2 = <&cluster0_opp>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed_grade";
@@ -202,6 +207,7 @@
 			d-cache-line-size = <64>;
 			d-cache-sets = <128>;
 			next-level-cache = <&l2_0>;
+			interconnects = <&emi_icc MASTER_MCU_0 &emi_icc SLAVE_DDR_EMI>;
 			operating-points-v2 = <&cluster0_opp>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed_grade";
@@ -227,6 +233,7 @@
 			d-cache-line-size = <64>;
 			d-cache-sets = <128>;
 			next-level-cache = <&l2_0>;
+			interconnects = <&emi_icc MASTER_MCU_0 &emi_icc SLAVE_DDR_EMI>;
 			operating-points-v2 = <&cluster0_opp>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed_grade";
@@ -252,6 +259,7 @@
 			d-cache-line-size = <64>;
 			d-cache-sets = <256>;
 			next-level-cache = <&l2_1>;
+			interconnects = <&emi_icc MASTER_MCU_1 &emi_icc SLAVE_DDR_EMI>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed_grade";
 			operating-points-v2 = <&cluster1_opp>;
@@ -277,6 +285,7 @@
 			d-cache-line-size = <64>;
 			d-cache-sets = <256>;
 			next-level-cache = <&l2_1>;
+			interconnects = <&emi_icc MASTER_MCU_1 &emi_icc SLAVE_DDR_EMI>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed_grade";
 			operating-points-v2 = <&cluster1_opp>;
@@ -403,156 +412,182 @@
 			opp-hz = /bits/ 64 <500000000>;
 			opp-microvolt = <650000>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp1: opp-558000000 {
 			opp-hz = /bits/ 64 <558000000>;
 			opp-microvolt = <675000>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp2: opp-575000000 {
 			opp-hz = /bits/ 64 <575000000>;
 			opp-microvolt = <687500>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp3: opp-593000000 {
 			opp-hz = /bits/ 64 <593000000>;
 			opp-microvolt = <693750>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp4: opp-610000000 {
 			opp-hz = /bits/ 64 <610000000>;
 			opp-microvolt = <700000>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp5: opp-628000000 {
 			opp-hz = /bits/ 64 <628000000>;
 			opp-microvolt = <706250>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp6: opp-645000000 {
 			opp-hz = /bits/ 64 <645000000>;
 			opp-microvolt = <712500>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp7: opp-663000000 {
 			opp-hz = /bits/ 64 <663000000>;
 			opp-microvolt = <718750>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp8: opp-680000000 {
 			opp-hz = /bits/ 64 <680000000>;
 			opp-microvolt = <731250>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp9: opp-698000000 {
 			opp-hz = /bits/ 64 <698000000>;
 			opp-microvolt = <731250>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp10: opp-716000000 {
 			opp-hz = /bits/ 64 <716000000>;
 			opp-microvolt = <737500>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp11: opp-733000000 {
 			opp-hz = /bits/ 64 <733000000>;
 			opp-microvolt = <750000>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <0>;
 		};
 
 		cci_opp12: opp-768000000 {
 			opp-hz = /bits/ 64 <768000000>;
 			opp-microvolt = <762500>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		cci_opp13: opp-821000000 {
 			opp-hz = /bits/ 64 <821000000>;
 			opp-microvolt = <781250>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		cci_opp14: opp-856000000 {
 			opp-hz = /bits/ 64 <856000000>;
 			opp-microvolt = <800000>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		cci_opp15: opp-891000000 {
 			opp-hz = /bits/ 64 <891000000>;
 			opp-microvolt = <812500>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		cci_opp16: opp-909000000 {
 			opp-hz = /bits/ 64 <909000000>;
 			opp-microvolt = <818750>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		cci_opp17: opp-926000000 {
 			opp-hz = /bits/ 64 <926000000>;
 			opp-microvolt = <831250>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		cci_opp18: opp-961000000 {
 			opp-hz = /bits/ 64 <961000000>;
 			opp-microvolt = <837500>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		cci_opp19: opp-997000000 {
 			opp-hz = /bits/ 64 <997000000>;
 			opp-microvolt = <843750>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		cci_opp20: opp-1014000000 {
 			opp-hz = /bits/ 64 <1014000000>;
 			opp-microvolt = <862500>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		cci_opp21: opp-1049000000 {
 			opp-hz = /bits/ 64 <1049000000>;
 			opp-microvolt = <875000>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		cci_opp22: opp-1120000000 {
 			opp-hz = /bits/ 64 <1120000000>;
 			opp-microvolt = <900000>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		cci_opp23: opp-1136000000 {
 			opp-hz = /bits/ 64 <1136000000>;
 			opp-microvolt = <912500>;
 			opp-supported-hw = <0x018>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		cci_opp24: opp-1187000000 {
 			opp-hz = /bits/ 64 <1187000000>;
 			opp-microvolt = <943750>;
 			opp-supported-hw = <0x186>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		cci_opp25: opp-1277000000 {
 			opp-hz = /bits/ 64 <1277000000>;
 			opp-microvolt = <1006250>;
 			opp-supported-hw = <0x660>;
+			opp-peak-kBps = <7600000>;
 		};
 	};
 
@@ -565,6 +600,7 @@
 			opp-microvolt = <650000>;
 			opp-supported-hw = <0x7fe>;
 			required-opps = <&cci_opp0>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-774000000 {
@@ -572,6 +608,7 @@
 			opp-microvolt = <675000>;
 			opp-supported-hw = <0x7fe>;
 			required-opps = <&cci_opp1>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-825000000 {
@@ -579,6 +616,7 @@
 			opp-microvolt = <700000>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp2>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-850000000 {
@@ -586,6 +624,7 @@
 			opp-microvolt = <700000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp3>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-875000000 {
@@ -593,6 +632,7 @@
 			opp-microvolt = <718750>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp4>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-900000000 {
@@ -600,6 +640,7 @@
 			opp-microvolt = <718750>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp5>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-925000000 {
@@ -607,6 +648,7 @@
 			opp-microvolt = <731250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp6>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-950000000 {
@@ -614,6 +656,7 @@
 			opp-microvolt = <731250>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp7>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-974000000 {
@@ -621,6 +664,7 @@
 			opp-microvolt = <743750>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp8>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-999000000 {
@@ -628,6 +672,7 @@
 			opp-microvolt = <743750>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp9>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-1025000000 {
@@ -635,6 +680,7 @@
 			opp-microvolt = <762500>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp10>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1050000000 {
@@ -642,6 +688,7 @@
 			opp-microvolt = <762500>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp11>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1075000000 {
@@ -649,6 +696,7 @@
 			opp-microvolt = <775000>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp12>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1100000000 {
@@ -656,6 +704,7 @@
 			opp-microvolt = <775000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp12>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1125000000 {
@@ -663,6 +712,7 @@
 			opp-microvolt = <800000>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp13>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1175000000-0 {
@@ -670,6 +720,7 @@
 			opp-microvolt = <831250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp14>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1175000000-1 {
@@ -677,6 +728,7 @@
 			opp-microvolt = <800000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp13>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1275000000-0 {
@@ -684,6 +736,7 @@
 			opp-microvolt = <843750>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp15>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1275000000-1 {
@@ -691,6 +744,7 @@
 			opp-microvolt = <831250>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp14>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1325000000-0 {
@@ -698,6 +752,7 @@
 			opp-microvolt = <856250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp17>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1325000000-1 {
@@ -705,6 +760,7 @@
 			opp-microvolt = <843750>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp16>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1375000000-0 {
@@ -712,6 +768,7 @@
 			opp-microvolt = <881250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp18>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1375000000-1 {
@@ -719,6 +776,7 @@
 			opp-microvolt = <856250>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp18>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1425000000 {
@@ -726,6 +784,7 @@
 			opp-microvolt = <893750>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp19>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1450000000 {
@@ -733,6 +792,7 @@
 			opp-microvolt = <881250>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp20>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1500000000-0 {
@@ -740,6 +800,7 @@
 			opp-microvolt = <931250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp21>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1500000000-1 {
@@ -747,6 +808,7 @@
 			opp-microvolt = <893750>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp21>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1625000000-0 {
@@ -754,6 +816,7 @@
 			opp-microvolt = <962500>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp23>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-1625000000-1 {
@@ -761,6 +824,7 @@
 			opp-microvolt = <931250>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp22>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-1700000000 {
@@ -768,6 +832,7 @@
 			opp-microvolt = <962500>;
 			opp-supported-hw = <0x186>;
 			required-opps = <&cci_opp24>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-1800000000 {
@@ -775,6 +840,7 @@
 			opp-microvolt = <1006250>;
 			opp-supported-hw = <0x660>;
 			required-opps = <&cci_opp25>;
+			opp-peak-kBps = <7600000>;
 		};
 	};
 
@@ -787,6 +853,7 @@
 			opp-microvolt = <675000>;
 			opp-supported-hw = <0x7fe>;
 			required-opps = <&cci_opp0>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-879000000 {
@@ -794,6 +861,7 @@
 			opp-microvolt = <687500>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp1>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-909000000 {
@@ -801,6 +869,7 @@
 			opp-microvolt = <700000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp1>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-939000000 {
@@ -808,6 +877,7 @@
 			opp-microvolt = <712500>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp2>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-998000000-0 {
@@ -815,6 +885,7 @@
 			opp-microvolt = <731250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp4>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-998000000-1 {
@@ -822,6 +893,7 @@
 			opp-microvolt = <731250>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp3>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-1057000000 {
@@ -829,6 +901,7 @@
 			opp-microvolt = <756250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp6>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-1087000000 {
@@ -836,6 +909,7 @@
 			opp-microvolt = <768750>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp5>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-1117000000 {
@@ -843,6 +917,7 @@
 			opp-microvolt = <775000>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp8>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-1176000000-0 {
@@ -850,6 +925,7 @@
 			opp-microvolt = <800000>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp10>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-1176000000-1 {
@@ -857,6 +933,7 @@
 			opp-microvolt = <800000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp7>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-1295000000-0 {
@@ -864,6 +941,7 @@
 			opp-microvolt = <843750>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp12>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1295000000-1 {
@@ -871,6 +949,7 @@
 			opp-microvolt = <843750>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp9>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1354000000-0 {
@@ -878,6 +957,7 @@
 			opp-microvolt = <868750>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp13>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1354000000-1 {
@@ -885,6 +965,7 @@
 			opp-microvolt = <868750>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp11>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1414000000 {
@@ -892,6 +973,7 @@
 			opp-microvolt = <887500>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp14>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1443000000 {
@@ -899,6 +981,7 @@
 			opp-microvolt = <900000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp12>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1473000000 {
@@ -906,6 +989,7 @@
 			opp-microvolt = <906250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp15>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-1532000000-0 {
@@ -913,6 +997,7 @@
 			opp-microvolt = <931250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp17>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1532000000-1 {
@@ -920,6 +1005,7 @@
 			opp-microvolt = <931250>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp13>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1621000000-0 {
@@ -927,6 +1013,7 @@
 			opp-microvolt = <968750>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp18>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1621000000-1 {
@@ -934,6 +1021,7 @@
 			opp-microvolt = <968750>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp14>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1681000000 {
@@ -941,6 +1029,7 @@
 			opp-microvolt = <981250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp19>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1710000000 {
@@ -948,6 +1037,7 @@
 			opp-microvolt = <1000000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp16>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1740000000 {
@@ -955,6 +1045,7 @@
 			opp-microvolt = <1006250>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp21>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-1800000000-0 {
@@ -962,6 +1053,7 @@
 			opp-microvolt = <1025000>;
 			opp-supported-hw = <0x018>;
 			required-opps = <&cci_opp23>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-1800000000-1 {
@@ -969,6 +1061,7 @@
 			opp-microvolt = <1031250>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp18>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-1850000000 {
@@ -976,6 +1069,7 @@
 			opp-microvolt = <1050000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp20>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-1900000000 {
@@ -983,6 +1077,7 @@
 			opp-microvolt = <1062500>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp21>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-1950000000 {
@@ -990,6 +1085,7 @@
 			opp-microvolt = <1075000>;
 			opp-supported-hw = <0x7e6>;
 			required-opps = <&cci_opp22>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-2000000000-0 {
@@ -997,6 +1093,7 @@
 			opp-microvolt = <1087500>;
 			opp-supported-hw = <0x186>;
 			required-opps = <&cci_opp24>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-2000000000-1 {
@@ -1004,6 +1101,7 @@
 			opp-microvolt = <1087500>;
 			opp-supported-hw = <0x660>;
 			required-opps = <&cci_opp25>;
+			opp-peak-kBps = <7600000>;
 		};
 	};
 
@@ -1014,192 +1112,224 @@
 			opp-hz = /bits/ 64 <299000000>;
 			opp-microvolt = <612500>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-315000000 {
 			opp-hz = /bits/ 64 <315000000>;
 			opp-microvolt = <618750>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-332000000 {
 			opp-hz = /bits/ 64 <332000000>;
 			opp-microvolt = <625000>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-349000000 {
 			opp-hz = /bits/ 64 <349000000>;
 			opp-microvolt = <631250>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-366000000 {
 			opp-hz = /bits/ 64 <366000000>;
 			opp-microvolt = <637500>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-383000000 {
 			opp-hz = /bits/ 64 <383000000>;
 			opp-microvolt = <643750>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-400000000 {
 			opp-hz = /bits/ 64 <400000000>;
 			opp-microvolt = <643750>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-417000000 {
 			opp-hz = /bits/ 64 <417000000>;
 			opp-microvolt = <650000>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <0>;
 		};
 
 		opp-434000000 {
 			opp-hz = /bits/ 64 <434000000>;
 			opp-microvolt = <656250>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-450000000 {
 			opp-hz = /bits/ 64 <450000000>;
 			opp-microvolt = <662500>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-467000000 {
 			opp-hz = /bits/ 64 <467000000>;
 			opp-microvolt = <668750>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-484000000 {
 			opp-hz = /bits/ 64 <484000000>;
 			opp-microvolt = <668750>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-509000000 {
 			opp-hz = /bits/ 64 <509000000>;
 			opp-microvolt = <681250>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-535000000 {
 			opp-hz = /bits/ 64 <535000000>;
 			opp-microvolt = <687500>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-560000000 {
 			opp-hz = /bits/ 64 <560000000>;
 			opp-microvolt = <693750>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <3800000>;
 		};
 
 		opp-586000000 {
 			opp-hz = /bits/ 64 <586000000>;
 			opp-microvolt = <700000>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-611000000 {
 			opp-hz = /bits/ 64 <611000000>;
 			opp-microvolt = <706250>;
 			opp-supported-hw = <0x7fe>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-637000000 {
 			opp-hz = /bits/ 64 <637000000>;
 			opp-microvolt = <712500>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-663000000 {
 			opp-hz = /bits/ 64 <663000000>;
 			opp-microvolt = <725000>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-690000000 {
 			opp-hz = /bits/ 64 <690000000>;
 			opp-microvolt = <737500>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-716000000 {
 			opp-hz = /bits/ 64 <716000000>;
 			opp-microvolt = <750000>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-743000000 {
 			opp-hz = /bits/ 64 <743000000>;
 			opp-microvolt = <756250>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <5100000>;
 		};
 
 		opp-769000000 {
 			opp-hz = /bits/ 64 <769000000>;
 			opp-microvolt = <768750>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-796000000 {
 			opp-hz = /bits/ 64 <796000000>;
 			opp-microvolt = <781250>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-823000000 {
 			opp-hz = /bits/ 64 <823000000>;
 			opp-microvolt = <793750>;
 			opp-supported-hw = <0x7e6>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-850000000 {
 			opp-hz = /bits/ 64 <850000000>;
 			opp-microvolt = <800000>;
 			opp-supported-hw = <0x660>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-875000000 {
 			opp-hz = /bits/ 64 <875000000>;
 			opp-microvolt = <825000>;
 			opp-supported-hw = <0x660>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-900000000 {
 			opp-hz = /bits/ 64 <900000000>;
 			opp-microvolt = <850000>;
 			opp-supported-hw = <0x660>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-925000000 {
 			opp-hz = /bits/ 64 <925000000>;
 			opp-microvolt = <875000>;
 			opp-supported-hw = <0x660>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-950000000 {
 			opp-hz = /bits/ 64 <950000000>;
 			opp-microvolt = <900000>;
 			opp-supported-hw = <0x660>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-975000000 {
 			opp-hz = /bits/ 64 <975000000>;
 			opp-microvolt = <925000>;
 			opp-supported-hw = <0x060>;
+			opp-peak-kBps = <7600000>;
 		};
 
 		opp-1000000000 {
 			opp-hz = /bits/ 64 <1000000000>;
 			opp-microvolt = <950000>;
 			opp-supported-hw = <0x060>;
+			opp-peak-kBps = <7600000>;
 		};
 	};
 
@@ -2068,6 +2198,7 @@
 			power-domain-names = "core0", "core1";
 
 			dynamic-power-coefficient = <1763>;
+			interconnects = <&emi_icc MASTER_GPUSYS &emi_icc SLAVE_DDR_EMI>;
 			operating-points-v2 = <&gpu_opp_table>;
 			nvmem-cells = <&cpu_speedbin>;
 			nvmem-cell-names = "speed-bin";
