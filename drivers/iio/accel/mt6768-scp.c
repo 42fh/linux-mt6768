@@ -20,6 +20,7 @@
 #include <linux/regmap.h>
 #include <linux/unaligned.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/sizes.h>
@@ -55,9 +56,18 @@
 #define SCP_IPI_NANOHUB_ACK	25
 #define SCP_NANOHUB_WRITE	0x1091
 #define SCP_NANOHUB_SYNC		0x31
-/* The firmware delivers 25 Hz for this NanoHub rate request. */
-#define SCP_ACCEL_REQUEST_HZ	20
-#define SCP_ACCEL_SAMPLE_HZ	25
+/* The firmware rounds this request to its supported rates. */
+#define SCP_VECTOR_REQUEST_RATE	(20 * 1024)
+#define SCP_SENSOR_ACCEL	0
+#define SCP_SENSOR_MAG		1
+#define SCP_SENSOR_GYRO		3
+#define SCP_SENSOR_LIGHT	4
+#define SCP_SENSOR_PROXIMITY	7
+#define SCP_ON_CHANGE_RATE	0xffffff01
+#define SCP_PROX_NEAR_LEVEL	1
+#define SCP_PROX_FIFO_NEAR	0
+#define SCP_PROX_FIFO_FAR	5
+#define SCP_OPTICAL_IDLE_MS	2000
 #define SCP_TCM_SIZE		SZ_512K
 #define SCP_FIRMWARE_OFFSET	0x0800
 #define SCP_DRAM_OFFSET		0x80000
@@ -65,6 +75,7 @@
 #define SCP_DRAM_CAPACITY	SZ_1M
 #define SCP_SENSOR_NOTIFY	6
 #define SCP_SENSOR_INIT_DONE	0
+#define SCP_SENSOR_GET_DATA	2
 #define SCP_SENSOR_SET_FIFO	4
 #define SCP_FIFO_RECORD_SIZE	68
 #define SCP_FIFO_HEADER_SIZE	16
@@ -79,6 +90,29 @@
 #define SCP_AWAKE_LOCK		BIT(0)
 #define SCP_AWAKE_UNLOCK	BIT(1)
 
+struct mt6768_scp_scan {
+	s32 values[3];
+	aligned_s64 timestamp;
+};
+
+struct mt6768_scp_sensor {
+	struct mt6768_scp *scp;
+	struct iio_dev *iio;
+	struct iio_mount_matrix orientation;
+	struct completion sample_ready;
+	struct delayed_work idle_work;
+	struct mt6768_scp_scan sample;
+	u64 last_hub_time;
+	s64 time_offset;
+	clockid_t timestamp_clock;
+	u32 request_rate;
+	int scale_divisor;
+	int sample_hz;
+	u8 id;
+	bool active;
+	bool buffered;
+};
+
 struct mt6768_scp {
 	void __iomem *tcm;
 	void __iomem *cfg;
@@ -90,16 +124,19 @@ struct mt6768_scp {
 	struct completion sensor_ready;
 	struct completion fifo_ready;
 	struct completion nano_ready;
+	struct completion snapshot_ready;
 	struct delayed_work capture_work;
-	struct iio_dev *iio;
-	struct iio_mount_matrix orientation;
+	struct mutex sensor_lock;
+	struct mt6768_scp_sensor *sensors[8];
+	unsigned int active_sensors;
+	unsigned int active_optical;
 	u8 nano_reply[272];
 	u32 nano_reply_size;
+	u32 snapshot_request;
+	u32 snapshot_value;
+	int snapshot_error;
 	u32 sequence;
 	u32 read_pos;
-	u64 last_hub_time;
-	s64 time_offset;
-	bool capture_enabled;
 	u32 shared_phys;
 	bool logger_present;
 	int fifo_error;
@@ -128,6 +165,7 @@ static irqreturn_t mt6768_scp_irq(int irq, void *data)
 		complete_all(&scp->sensor_ready);
 		complete_all(&scp->fifo_ready);
 		complete_all(&scp->nano_ready);
+		complete_all(&scp->snapshot_ready);
 	} else {
 		id = readl(rx);
 		size = readl(rx + sizeof(u32));
@@ -168,6 +206,17 @@ static irqreturn_t mt6768_scp_irq(int irq, void *data)
 			} else if ((header & 0xffff) == SCP_SENSOR_SET_FIFO << 8) {
 				scp->fifo_error = header & GENMASK(23, 16) ? -EIO : 0;
 				done = &scp->fifo_ready;
+			} else if ((header & 0xffff) == READ_ONCE(scp->snapshot_request) &&
+				   (header & GENMASK(15, 8)) == SCP_SENSOR_GET_DATA << 8) {
+				unsigned int offset = (header & 0xff) == SCP_SENSOR_PROXIMITY ?
+						      20 : 16;
+
+				scp->snapshot_error = header & GENMASK(23, 16) ? -EIO : 0;
+				if (size < offset + sizeof(u32))
+					scp->snapshot_error = -EPROTO;
+				else
+					scp->snapshot_value = readl(rx + SCP_IPI_DATA + offset);
+				done = &scp->snapshot_ready;
 			}
 			break;
 		}
@@ -384,8 +433,9 @@ static u32 mt6768_scp_crc(const u8 *bytes, size_t len)
 	return crc;
 }
 
-static int mt6768_scp_enable_accel(struct mt6768_scp *scp, bool enable)
+static int mt6768_scp_enable_sensor(struct mt6768_scp_sensor *sensor, bool enable)
 {
+	struct mt6768_scp *scp = sensor->scp;
 	u8 frame[36] = { SCP_NANOHUB_SYNC };
 	u32 payload[9], size, reason, sequence = ++scp->sequence;
 	const u8 *reply = scp->nano_reply;
@@ -396,14 +446,15 @@ static int mt6768_scp_enable_accel(struct mt6768_scp *scp, bool enable)
 	put_unaligned_le32(SCP_NANOHUB_WRITE, frame + 5);
 	frame[9] = 20;
 	put_unaligned_le32(0x300, frame + 10); /* Sensor configuration event */
-	put_unaligned_le32(enable ? SCP_ACCEL_REQUEST_HZ * 1024 : 0, frame + 22);
-	frame[26] = 1; /* Android accelerometer type */
+	put_unaligned_le32(enable ? sensor->request_rate : 0, frame + 22);
+	frame[26] = sensor->id + 1; /* Android sensor type */
 	frame[27] = enable;
 	put_unaligned_le32(mt6768_scp_crc(frame, 30), frame + 30);
 	for (i = 0; i < ARRAY_SIZE(payload); i++)
 		payload[i] = get_unaligned_le32(frame + i * sizeof(u32));
 
 	reinit_completion(&scp->nano_ready);
+	init_completion(&scp->snapshot_ready);
 	/* The mailbox length is in bytes, including the unpadded CRC. */
 	ret = mt6768_scp_send_bytes(scp, SCP_IPI_NANOHUB, payload, 34);
 	if (ret)
@@ -424,6 +475,7 @@ static int mt6768_scp_enable_accel(struct mt6768_scp *scp, bool enable)
 		reason = get_unaligned_le32(reply + 5);
 		ret = reason == SCP_NANOHUB_WRITE && reply[9] == 1 && reply[10] == 1;
 		reinit_completion(&scp->nano_ready);
+	init_completion(&scp->snapshot_ready);
 		if (mt6768_scp_send_bytes(scp, SCP_IPI_NANOHUB_ACK, &size, sizeof(size)))
 			return -EIO;
 		if (reason == SCP_NANOHUB_WRITE)
@@ -434,150 +486,289 @@ static int mt6768_scp_enable_accel(struct mt6768_scp *scp, bool enable)
 	return -EPROTO;
 }
 
-struct mt6768_accel_scan {
-	s32 xyz[3];
-	aligned_s64 timestamp;
-};
-
-static bool mt6768_scp_read_accel(struct mt6768_scp *scp,
-				  struct mt6768_accel_scan *sample)
+/* All firmware channels share one ring and one mailbox transaction stream. */
+static void mt6768_scp_drain_fifo(struct mt6768_scp *scp)
 {
+	unsigned int remaining = 256;
 	u32 write_pos = readl(scp->shared + 4);
 
-	if (write_pos >= SCP_FIFO_BYTES || write_pos % SCP_FIFO_RECORD_SIZE)
-		return false;
-	while (scp->read_pos != write_pos) {
-		void __iomem *record = scp->shared + SCP_FIFO_HEADER_SIZE + scp->read_pos;
+	lockdep_assert_held(&scp->sensor_lock);
 
+	if (write_pos >= SCP_FIFO_BYTES || write_pos % SCP_FIFO_RECORD_SIZE)
+		return;
+
+	while (scp->read_pos != write_pos && remaining--) {
+		void __iomem *record = scp->shared + SCP_FIFO_HEADER_SIZE + scp->read_pos;
+		struct mt6768_scp_scan scan = {};
+		struct mt6768_scp_sensor *sensor = NULL;
+		u32 header = readl(record);
+		u32 id = header & 0xff;
+		u64 timestamp;
+		int i;
+
+		if (!(header & 0xff00) && id < ARRAY_SIZE(scp->sensors))
+			sensor = scp->sensors[id];
+
+		if (sensor && sensor->active && !sensor->sample_hz) {
+			if (id == SCP_SENSOR_PROXIMITY) {
+				u32 state = readl(record + 16);
+
+				if (state != SCP_PROX_FIFO_NEAR && state != SCP_PROX_FIFO_FAR)
+					goto advance;
+				sensor->sample.values[0] = state == SCP_PROX_FIFO_NEAR ?
+					2 * SCP_PROX_NEAR_LEVEL : 0;
+			}
+			complete_all(&sensor->sample_ready);
+		}
+		if (sensor && sensor->active && sensor->sample_hz) {
+			timestamp = readl(record + 4);
+			timestamp |= (u64)readl(record + 8) << 32;
+			if (timestamp > sensor->last_hub_time) {
+				clockid_t clock = iio_device_get_clock(sensor->iio);
+
+				for (i = 0; i < ARRAY_SIZE(scan.values); i++)
+					scan.values[i] = readl(record + 12 + i * sizeof(u32));
+				if (!sensor->last_hub_time || clock != sensor->timestamp_clock) {
+					sensor->time_offset =
+						iio_get_time_ns(sensor->iio) - timestamp;
+					sensor->timestamp_clock = clock;
+				}
+				scan.timestamp = timestamp + sensor->time_offset;
+				sensor->last_hub_time = timestamp;
+				sensor->sample = scan;
+				if (sensor->buffered)
+					iio_push_to_buffers_with_ts(sensor->iio, &scan,
+								    sizeof(scan), scan.timestamp);
+				else
+					complete_all(&sensor->sample_ready);
+			}
+		}
+
+advance:
 		scp->read_pos += SCP_FIFO_RECORD_SIZE;
 		if (scp->read_pos == SCP_FIFO_BYTES)
 			scp->read_pos = 0;
-		/* The first two bytes are sensor ID and event type. Both are
-		 * zero for an accelerometer data record.
-		 */
-		if (!(readl(record) & 0xffff)) {
-			u32 lo = readl(record + 4);
-			u32 hi = readl(record + 8);
-			u64 timestamp = (u64)hi << 32 | lo;
-
-			if (timestamp > scp->last_hub_time) {
-				sample->xyz[0] = readl(record + 12);
-				sample->xyz[1] = readl(record + 16);
-				sample->xyz[2] = readl(record + 20);
-				if (!scp->last_hub_time)
-					scp->time_offset = iio_get_time_ns(scp->iio) - timestamp;
-				sample->timestamp = timestamp + scp->time_offset;
-				scp->last_hub_time = timestamp;
-				writel(scp->read_pos, scp->shared);
-				return true;
-			}
-		}
 		writel(scp->read_pos, scp->shared);
 	}
-	return false;
 }
 
 static void mt6768_scp_capture(struct work_struct *work)
 {
 	struct mt6768_scp *scp = container_of(to_delayed_work(work), struct mt6768_scp,
 					      capture_work);
-	struct mt6768_accel_scan scan = {};
-	unsigned int limit = 256;
 
-	if (READ_ONCE(scp->boot_error) || !READ_ONCE(scp->capture_enabled))
-		return;
-	while (limit-- && mt6768_scp_read_accel(scp, &scan))
-		iio_push_to_buffers_with_ts(scp->iio, &scan, sizeof(scan), scan.timestamp);
-	if (READ_ONCE(scp->capture_enabled))
-		schedule_delayed_work(&scp->capture_work, msecs_to_jiffies(20));
+	mutex_lock(&scp->sensor_lock);
+	if ((scp->active_sensors || scp->active_optical) && !READ_ONCE(scp->boot_error)) {
+		mt6768_scp_drain_fifo(scp);
+		schedule_delayed_work(&scp->capture_work,
+				      msecs_to_jiffies(scp->active_sensors ? 20 : 100));
+	}
+	mutex_unlock(&scp->sensor_lock);
 }
 
-static int mt6768_scp_begin_capture(struct mt6768_scp *scp)
+static void mt6768_scp_cancel_capture(void *data)
 {
-	u32 write_pos = readl(scp->shared + 4);
+	struct mt6768_scp *scp = data;
 
-	if (READ_ONCE(scp->boot_error))
-		return -EIO;
-	if (write_pos >= SCP_FIFO_BYTES || write_pos % SCP_FIFO_RECORD_SIZE)
-		return -EPROTO;
+	cancel_delayed_work_sync(&scp->capture_work);
+	cancel_delayed_work_sync(&scp->sensors[SCP_SENSOR_LIGHT]->idle_work);
+	cancel_delayed_work_sync(&scp->sensors[SCP_SENSOR_PROXIMITY]->idle_work);
+}
 
-	/* Drop any records from a previous enable before accepting new data. */
-	scp->read_pos = write_pos;
-	writel(write_pos, scp->shared);
-	return mt6768_scp_enable_accel(scp, true);
+static int mt6768_scp_begin_capture(struct mt6768_scp_sensor *sensor, bool buffered)
+{
+	struct mt6768_scp *scp = sensor->scp;
+	u32 write_pos;
+	int ret;
+
+	mutex_lock(&scp->sensor_lock);
+	ret = READ_ONCE(scp->boot_error);
+	if (ret)
+		goto unlock;
+
+	if (!scp->active_sensors) {
+		/* No active readers: drop records from a previous enable. */
+		write_pos = readl(scp->shared + 4);
+		if (write_pos >= SCP_FIFO_BYTES || write_pos % SCP_FIFO_RECORD_SIZE) {
+			ret = -EPROTO;
+			goto unlock;
+		}
+		scp->read_pos = write_pos;
+		writel(write_pos, scp->shared);
+	} else {
+		mt6768_scp_drain_fifo(scp);
+	}
+
+	ret = mt6768_scp_enable_sensor(sensor, true);
+	if (ret)
+		goto unlock;
+
+	reinit_completion(&sensor->sample_ready);
+	sensor->buffered = buffered;
+	sensor->active = true;
+	scp->active_sensors++;
+	mod_delayed_work(system_wq, &scp->capture_work, 0);
+unlock:
+	mutex_unlock(&scp->sensor_lock);
+	return ret;
+}
+
+static int mt6768_scp_end_capture(struct mt6768_scp_sensor *sensor)
+{
+	struct mt6768_scp *scp = sensor->scp;
+	int ret = 0;
+
+	mutex_lock(&scp->sensor_lock);
+	sensor->active = false;
+	scp->active_sensors--;
+	if (!READ_ONCE(scp->boot_error))
+		ret = mt6768_scp_enable_sensor(sensor, false);
+	mutex_unlock(&scp->sensor_lock);
+	return ret;
 }
 
 static int mt6768_scp_buffer_enable(struct iio_dev *indio_dev)
 {
-	struct mt6768_scp *scp = iio_priv(indio_dev);
-	int ret;
-
-	ret = mt6768_scp_begin_capture(scp);
-	if (ret)
-		return ret;
-	WRITE_ONCE(scp->capture_enabled, true);
-	schedule_delayed_work(&scp->capture_work, 0);
-	return 0;
+	return mt6768_scp_begin_capture(iio_priv(indio_dev), true);
 }
 
 static int mt6768_scp_buffer_disable(struct iio_dev *indio_dev)
 {
-	struct mt6768_scp *scp = iio_priv(indio_dev);
-
-	WRITE_ONCE(scp->capture_enabled, false);
-	cancel_delayed_work_sync(&scp->capture_work);
-	if (READ_ONCE(scp->boot_error))
-		return 0;
-	return mt6768_scp_enable_accel(scp, false);
+	return mt6768_scp_end_capture(iio_priv(indio_dev));
 }
 
-static int mt6768_scp_sample(struct mt6768_scp *scp, int index, int *value)
+static int mt6768_scp_sample(struct mt6768_scp_sensor *sensor, int index, int *value)
 {
-	struct mt6768_accel_scan scan;
-	unsigned long deadline;
+	struct mt6768_scp *scp = sensor->scp;
+	unsigned long ready;
 	int ret, stop;
 
-	ret = mt6768_scp_begin_capture(scp);
+	ret = mt6768_scp_begin_capture(sensor, false);
 	if (ret)
 		return ret;
-	deadline = jiffies + msecs_to_jiffies(750);
-	do {
+
+	ready = wait_for_completion_timeout(&sensor->sample_ready, msecs_to_jiffies(750));
+	mutex_lock(&scp->sensor_lock);
+	ret = READ_ONCE(scp->boot_error);
+	if (!ret && !ready)
+		ret = -ETIMEDOUT;
+	if (!ret)
+		*value = sensor->sample.values[index];
+	mutex_unlock(&scp->sensor_lock);
+
+	stop = mt6768_scp_end_capture(sensor);
+	return ret ? ret : stop;
+}
+
+/* Optical sensors report changes to the FIFO; use the hub snapshot RPC for polling. */
+static void mt6768_scp_optical_idle(struct work_struct *work)
+{
+	struct mt6768_scp_sensor *sensor =
+		container_of(to_delayed_work(work), struct mt6768_scp_sensor, idle_work);
+	struct mt6768_scp *scp = sensor->scp;
+
+	mutex_lock(&scp->sensor_lock);
+	if (!delayed_work_pending(&sensor->idle_work) && sensor->active) {
+		if (READ_ONCE(scp->boot_error) || !mt6768_scp_enable_sensor(sensor, false)) {
+			sensor->active = false;
+			scp->active_optical--;
+		} else {
+			mod_delayed_work(system_wq, &sensor->idle_work,
+					 msecs_to_jiffies(SCP_OPTICAL_IDLE_MS));
+		}
+	}
+	mutex_unlock(&scp->sensor_lock);
+}
+
+static int mt6768_scp_optical_sample(struct mt6768_scp_sensor *sensor, int *value)
+{
+	struct mt6768_scp *scp = sensor->scp;
+	u32 request = sensor->id | SCP_SENSOR_GET_DATA << 8;
+	int ret;
+
+	mutex_lock(&scp->sensor_lock);
+	ret = READ_ONCE(scp->boot_error);
+	if (ret)
+		goto unlock;
+	if (!sensor->active) {
+		mt6768_scp_drain_fifo(scp);
+		ret = mt6768_scp_enable_sensor(sensor, true);
+		if (ret)
+			goto unlock;
+		reinit_completion(&sensor->sample_ready);
+		sensor->active = true;
+		scp->active_optical++;
+		schedule_delayed_work(&scp->capture_work, 0);
+		mutex_unlock(&scp->sensor_lock);
+		/* The first optical event signals that the converter has settled. */
+		wait_for_completion_timeout(&sensor->sample_ready, msecs_to_jiffies(600));
+		mutex_lock(&scp->sensor_lock);
 		ret = READ_ONCE(scp->boot_error);
 		if (ret)
-			break;
-		if (mt6768_scp_read_accel(scp, &scan)) {
-			*value = scan.xyz[index];
-			break;
-		}
-		ret = -ETIMEDOUT;
-		usleep_range(10000, 12000);
-	} while (time_before(jiffies, deadline));
+			goto idle;
+	}
 
-	stop = READ_ONCE(scp->boot_error);
-	if (!stop)
-		stop = mt6768_scp_enable_accel(scp, false);
-	return ret ? ret : stop;
+	/* A proximity change record is authoritative while this sensor stays enabled. */
+	if (sensor->id == SCP_SENSOR_PROXIMITY && completion_done(&sensor->sample_ready)) {
+		*value = sensor->sample.values[0];
+		goto idle;
+	}
+
+	reinit_completion(&scp->snapshot_ready);
+	WRITE_ONCE(scp->snapshot_request, request);
+	ret = mt6768_scp_send_bytes(scp, SCP_IPI_SENSOR, &request, sizeof(request));
+	if (!ret && !wait_for_completion_timeout(&scp->snapshot_ready, msecs_to_jiffies(600)))
+		ret = -ETIMEDOUT;
+	WRITE_ONCE(scp->snapshot_request, 0);
+	if (!ret)
+		ret = READ_ONCE(scp->boot_error);
+	if (!ret)
+		ret = scp->snapshot_error;
+	if (!ret) {
+		u32 reading = scp->snapshot_value;
+
+		if (sensor->id == SCP_SENSOR_PROXIMITY) {
+			/* The snapshot oneshot is 0 for near and 1 for far. */
+			if (reading > 1)
+				ret = -EPROTO;
+			else
+				*value = reading ? 0 : 2 * SCP_PROX_NEAR_LEVEL;
+		} else if (reading > INT_MAX) {
+			ret = -EPROTO;
+		} else {
+			*value = reading;
+		}
+	}
+idle:
+	mod_delayed_work(system_wq, &sensor->idle_work, msecs_to_jiffies(SCP_OPTICAL_IDLE_MS));
+unlock:
+	mutex_unlock(&scp->sensor_lock);
+	return ret;
 }
 
 static int mt6768_scp_read_raw(struct iio_dev *indio_dev,
 			     const struct iio_chan_spec *chan, int *val, int *val2, long mask)
 {
-	struct mt6768_scp *scp = iio_priv(indio_dev);
+	struct mt6768_scp_sensor *sensor = iio_priv(indio_dev);
 	int ret;
 
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW:
+	case IIO_CHAN_INFO_PROCESSED:
 		if (!iio_device_claim_direct(indio_dev))
 			return -EBUSY;
-		ret = mt6768_scp_sample(scp, chan->scan_index, val);
+		if (sensor->sample_hz)
+			ret = mt6768_scp_sample(sensor, chan->scan_index, val);
+		else
+			ret = mt6768_scp_optical_sample(sensor, val);
 		iio_device_release_direct(indio_dev);
 		return ret ? ret : IIO_VAL_INT;
 	case IIO_CHAN_INFO_SCALE:
-		*val = 0;
-		*val2 = 1000;
-		return IIO_VAL_INT_PLUS_MICRO;
+		*val = 1;
+		*val2 = sensor->scale_divisor;
+		return IIO_VAL_FRACTIONAL;
 	case IIO_CHAN_INFO_SAMP_FREQ:
-		*val = SCP_ACCEL_SAMPLE_HZ;
+		*val = sensor->sample_hz;
 		return IIO_VAL_INT;
 	default:
 		return -EINVAL;
@@ -587,9 +778,9 @@ static int mt6768_scp_read_raw(struct iio_dev *indio_dev,
 static const struct iio_mount_matrix *
 mt6768_scp_mount_matrix(const struct iio_dev *indio_dev, const struct iio_chan_spec *chan)
 {
-	struct mt6768_scp *scp = iio_priv(indio_dev);
+	struct mt6768_scp_sensor *sensor = iio_priv(indio_dev);
 
-	return &scp->orientation;
+	return &sensor->orientation;
 }
 
 static const struct iio_chan_spec_ext_info mt6768_scp_ext_info[] = {
@@ -597,24 +788,105 @@ static const struct iio_chan_spec_ext_info mt6768_scp_ext_info[] = {
 	{ }
 };
 
-#define SCP_ACCEL_CHAN(axis, idx) {					\
-	.type = IIO_ACCEL,						\
-	.modified = 1,							\
-	.channel2 = IIO_MOD_ ## axis,					\
-	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),			\
-	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE) |		\
+#define SCP_VECTOR_CHAN(channel_type, axis, idx, ext) {		\
+	.type = (channel_type),					\
+	.modified = 1,						\
+	.channel2 = IIO_MOD_ ## axis,				\
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),		\
+	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE) |	\
 				    BIT(IIO_CHAN_INFO_SAMP_FREQ),	\
-	.scan_index = idx,						\
-	.scan_type = { .sign = 's', .realbits = 32, .storagebits = 32,	\
+	.scan_index = (idx),					\
+	.scan_type = { .sign = 's', .realbits = 32, .storagebits = 32, \
 		       .endianness = IIO_CPU },				\
-	.ext_info = mt6768_scp_ext_info,					\
+	.ext_info = (ext),					\
 }
 
-static const struct iio_chan_spec mt6768_scp_channels[] = {
-	SCP_ACCEL_CHAN(X, 0),
-	SCP_ACCEL_CHAN(Y, 1),
-	SCP_ACCEL_CHAN(Z, 2),
-	IIO_CHAN_SOFT_TIMESTAMP(3),
+#define SCP_VECTOR_CHANNELS(name, type, ext)				\
+static const struct iio_chan_spec name[] = {				\
+	SCP_VECTOR_CHAN(type, X, 0, ext),					\
+	SCP_VECTOR_CHAN(type, Y, 1, ext),					\
+	SCP_VECTOR_CHAN(type, Z, 2, ext),					\
+	IIO_CHAN_SOFT_TIMESTAMP(3),					\
+}
+
+SCP_VECTOR_CHANNELS(mt6768_scp_accel_channels, IIO_ACCEL, mt6768_scp_ext_info);
+SCP_VECTOR_CHANNELS(mt6768_scp_gyro_channels, IIO_ANGL_VEL, NULL);
+SCP_VECTOR_CHANNELS(mt6768_scp_mag_channels, IIO_MAGN, NULL);
+
+static const struct iio_chan_spec mt6768_scp_light_channels[] = {
+	{
+		.type = IIO_LIGHT,
+		.info_mask_separate = BIT(IIO_CHAN_INFO_PROCESSED),
+		.scan_index = -1,
+	},
+};
+
+static ssize_t mt6768_scp_proximity_nearlevel(struct iio_dev *indio_dev, uintptr_t priv,
+					     const struct iio_chan_spec *chan, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", SCP_PROX_NEAR_LEVEL);
+}
+
+static const struct iio_chan_spec_ext_info mt6768_scp_prox_ext_info[] = {
+	{
+		.name = "nearlevel",
+		.shared = IIO_SEPARATE,
+		.read = mt6768_scp_proximity_nearlevel,
+	},
+	{ }
+};
+
+static const struct iio_chan_spec mt6768_scp_prox_channels[] = {
+	{
+		.type = IIO_PROXIMITY,
+		.ext_info = mt6768_scp_prox_ext_info,
+		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),
+		.scan_index = -1,
+	},
+};
+
+static const struct mt6768_scp_sensor_spec {
+	const char *name;
+	const struct iio_chan_spec *channels;
+	unsigned int num_channels;
+	int scale_divisor;
+	int sample_hz;
+	u8 id;
+} mt6768_scp_sensor_specs[] = {
+	{
+		.name = "mt6768-scp-accelerometer",
+		.channels = mt6768_scp_accel_channels,
+		.num_channels = ARRAY_SIZE(mt6768_scp_accel_channels),
+		.scale_divisor = 1000,
+		.sample_hz = 25,
+		.id = SCP_SENSOR_ACCEL,
+	}, {
+		.name = "mt6768-scp-gyroscope",
+		.channels = mt6768_scp_gyro_channels,
+		.num_channels = ARRAY_SIZE(mt6768_scp_gyro_channels),
+		/* The vendor gyrohub ABI uses 7505747 counts per rad/s. */
+		.scale_divisor = 7505747,
+		.sample_hz = 25,
+		.id = SCP_SENSOR_GYRO,
+	}, {
+		.name = "mt6768-scp-magnetometer",
+		.channels = mt6768_scp_mag_channels,
+		.num_channels = ARRAY_SIZE(mt6768_scp_mag_channels),
+		/* The vendor maghub ABI uses 100 counts per microtesla. */
+		.scale_divisor = 10000, /* Counts per gauss for IIO */
+		.sample_hz = 50,
+		.id = SCP_SENSOR_MAG,
+	}, {
+		.name = "mt6768-scp-ambient-light",
+		.channels = mt6768_scp_light_channels,
+		.num_channels = ARRAY_SIZE(mt6768_scp_light_channels),
+		.id = SCP_SENSOR_LIGHT,
+	}, {
+		.name = "mt6768-scp-proximity",
+		.channels = mt6768_scp_prox_channels,
+		.num_channels = ARRAY_SIZE(mt6768_scp_prox_channels),
+		.id = SCP_SENSOR_PROXIMITY,
+	},
 };
 
 static const unsigned long mt6768_scp_scan_masks[] = { GENMASK(2, 0), 0 };
@@ -628,10 +900,65 @@ static const struct iio_buffer_setup_ops mt6768_scp_buffer_ops = {
 	.predisable = mt6768_scp_buffer_disable,
 };
 
+static int mt6768_scp_register_sensors(struct device *dev, struct mt6768_scp *scp)
+{
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(mt6768_scp_sensor_specs); i++) {
+		const struct mt6768_scp_sensor_spec *spec = &mt6768_scp_sensor_specs[i];
+		struct mt6768_scp_sensor *sensor;
+		struct iio_dev *indio_dev;
+
+		indio_dev = devm_iio_device_alloc(dev, sizeof(*sensor));
+		if (!indio_dev)
+			return -ENOMEM;
+		sensor = iio_priv(indio_dev);
+		sensor->scp = scp;
+		sensor->iio = indio_dev;
+		sensor->id = spec->id;
+		sensor->request_rate = spec->sample_hz ?
+			SCP_VECTOR_REQUEST_RATE : SCP_ON_CHANGE_RATE;
+		sensor->scale_divisor = spec->scale_divisor;
+		sensor->sample_hz = spec->sample_hz;
+		init_completion(&sensor->sample_ready);
+		if (spec->id == SCP_SENSOR_ACCEL) {
+			ret = iio_read_mount_matrix(dev, &sensor->orientation);
+			if (ret)
+				return ret;
+		}
+		scp->sensors[spec->id] = sensor;
+		indio_dev->name = spec->name;
+		indio_dev->modes = INDIO_DIRECT_MODE;
+		indio_dev->info = &mt6768_scp_iio_info;
+		indio_dev->channels = spec->channels;
+		indio_dev->num_channels = spec->num_channels;
+		if (!spec->sample_hz) {
+			INIT_DELAYED_WORK(&sensor->idle_work, mt6768_scp_optical_idle);
+			continue;
+		}
+		indio_dev->available_scan_masks = mt6768_scp_scan_masks;
+		ret = devm_iio_kfifo_buffer_setup(dev, indio_dev, &mt6768_scp_buffer_ops);
+		if (ret)
+			return ret;
+	}
+
+	ret = devm_add_action_or_reset(dev, mt6768_scp_cancel_capture, scp);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(mt6768_scp_sensor_specs); i++) {
+		u8 id = mt6768_scp_sensor_specs[i].id;
+
+		ret = devm_iio_device_register(dev, scp->sensors[id]->iio);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 static int mt6768_scp_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct iio_dev *indio_dev;
 	struct reserved_mem *staging, *shared;
 	struct device_node *np;
 	struct mt6768_scp *scp;
@@ -640,15 +967,11 @@ static int mt6768_scp_probe(struct platform_device *pdev)
 	u32 sys_ctrl;
 	int irq, ret;
 
-	indio_dev = devm_iio_device_alloc(dev, sizeof(*scp));
-	if (!indio_dev)
+	scp = devm_kzalloc(dev, sizeof(*scp), GFP_KERNEL);
+	if (!scp)
 		return -ENOMEM;
-	scp = iio_priv(indio_dev);
-	scp->iio = indio_dev;
+	mutex_init(&scp->sensor_lock);
 	INIT_DELAYED_WORK(&scp->capture_work, mt6768_scp_capture);
-	ret = iio_read_mount_matrix(dev, &scp->orientation);
-	if (ret)
-		return ret;
 
 	scp->tcm = devm_platform_ioremap_resource_byname(pdev, "tcm");
 	if (IS_ERR(scp->tcm))
@@ -720,6 +1043,7 @@ static int mt6768_scp_probe(struct platform_device *pdev)
 	init_completion(&scp->sensor_ready);
 	init_completion(&scp->fifo_ready);
 	init_completion(&scp->nano_ready);
+	init_completion(&scp->snapshot_ready);
 	memset_io(scp->shared, 0, SCP_FIFO_HEADER_SIZE);
 	memset_io(scp->shared + SCP_LOGGER_OFFSET, 0, 32);
 	writel(SCP_LOGGER_MAGIC, scp->shared + SCP_LOGGER_OFFSET);
@@ -754,16 +1078,7 @@ static int mt6768_scp_probe(struct platform_device *pdev)
 	ret = mt6768_scp_configure(scp);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot configure SCP sensor FIFO\n");
-	indio_dev->name = "mt6768-scp-accelerometer";
-	indio_dev->modes = INDIO_DIRECT_MODE;
-	indio_dev->info = &mt6768_scp_iio_info;
-	indio_dev->channels = mt6768_scp_channels;
-	indio_dev->num_channels = ARRAY_SIZE(mt6768_scp_channels);
-	indio_dev->available_scan_masks = mt6768_scp_scan_masks;
-	ret = devm_iio_kfifo_buffer_setup(dev, indio_dev, &mt6768_scp_buffer_ops);
-	if (ret)
-		return ret;
-	return devm_iio_device_register(dev, indio_dev);
+	return mt6768_scp_register_sensors(dev, scp);
 }
 
 static const struct of_device_id mt6768_scp_match[] = {

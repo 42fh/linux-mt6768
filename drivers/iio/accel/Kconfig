@@ -644,8 +644,9 @@ config MT6768_SCP_SENSORHUB
 	select IIO_KFIFO_BUF
 	help
 	  Boot the legacy MediaTek MT6768 sensor hub and expose its
-	  accelerometer through direct and buffered IIO reads. The driver
-	  requires the factory SCP firmware for the Rephone.
+	  accelerometer, gyroscope and magnetometer through IIO direct
+	  reads and buffers. Ambient light and proximity use direct
+	  reads. The driver requires the factory Rephone SCP firmware.
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called mt6768-scp.
