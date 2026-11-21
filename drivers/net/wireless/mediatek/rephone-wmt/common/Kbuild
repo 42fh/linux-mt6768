@@ -218,6 +218,9 @@ ccflags-y += -D CFG_WMT_EVB
 endif
 
 ifeq ($(REPHONE_NATIVE_CONSYS),y)
+ifeq ($(REPHONE_GNSS),y)
+ccflags-y += -DCONFIG_MTK_COMBO_GPS=1
+endif
 ccflags-y += -DREPHONE_NATIVE_CONSYS=1
 $(MODULE_NAME)-objs += common_main/platform/rephone_consys_bridge.o
 else

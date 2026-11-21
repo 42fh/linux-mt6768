@@ -8,3 +8,7 @@ endif
 ifeq ($(REPHONE_HCI),y)
 obj-m += hci-native/
 endif
+
+ifeq ($(REPHONE_GNSS),y)
+obj-m += gnss-native/
+endif

@@ -138,7 +138,12 @@ INT32 mtk_wcn_consys_hw_efuse_paldo_ctrl(UINT32 enable, UINT32 co_clock_type)
 
 INT32 mtk_wcn_consys_hw_vcn28_ctrl(UINT32 enable)
 {
+#ifdef CONFIG_MTK_COMBO_GPS
+ /* The native session includes the VCN28 vote for its entire lifetime. */
+ return READ_ONCE(session_on) ? 0 : -ENOTCONN;
+#else
  return -EOPNOTSUPP;
+#endif
 }
 
 UINT32 mtk_wcn_consys_soc_chipid(VOID)
