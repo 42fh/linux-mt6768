@@ -69,6 +69,7 @@ obj-$(CONFIG_MMA9553)		+= mma9553.o
 
 obj-$(CONFIG_MSA311)		+= msa311.o
 
+obj-$(CONFIG_MT6768_SCP_SENSORHUB) += mt6768-scp.o
 obj-$(CONFIG_MXC4005)		+= mxc4005.o
 obj-$(CONFIG_MXC6255)		+= mxc6255.o
 

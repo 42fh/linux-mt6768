@@ -1,0 +1,788 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * MT6768 legacy sensor hub firmware startup.
+ * Loader layout follows the MediaTek MT6768 vendor SCP handoff and the
+ * Gigaset Rephone stock loader verified on hardware.
+ */
+#include <linux/bitops.h>
+#include <linux/iio/buffer.h>
+#include <linux/iio/iio.h>
+#include <linux/iio/kfifo_buf.h>
+#include <linux/workqueue.h>
+#include <linux/clk.h>
+#include <linux/completion.h>
+#include <linux/delay.h>
+#include <linux/firmware.h>
+#include <linux/interrupt.h>
+#include <linux/io.h>
+#include <linux/iopoll.h>
+#include <linux/mfd/syscon.h>
+#include <linux/regmap.h>
+#include <linux/unaligned.h>
+#include <linux/module.h>
+#include <linux/of_reserved_mem.h>
+#include <linux/platform_device.h>
+#include <linux/sizes.h>
+
+#define SCP_FW_DIR		"mediatek/mt6768/rephone/"
+#define SCP_LOADER_FIRMWARE	SCP_FW_DIR "loader.bin"
+#define SCP_MAIN_FIRMWARE	SCP_FW_DIR "sensorhub.bin"
+#define SCP_DRAM_FIRMWARE	SCP_FW_DIR "sensorhub-dram.bin"
+
+#define SCP_RESET		0x0000
+#define SCP_IRQ_STATUS		0x001c
+#define SCP_IRQ_IPC		BIT(0)
+#define SCP_IRQ_WATCHDOG	BIT(8)
+#define SCP_TO_SPM		0x0020
+#define SCP_HOST_IPI		0x0028
+#define SCP_HOST_AWAKE		BIT(2)
+#define SCP_SYS_CTRL		0x00e4
+#define SCP_AHB_SLICE_POST_WT	BIT(1)
+
+#define SCP_TCM_PDN		0x002c
+#define SCP_L1_PDN		0x0080
+#define SCP_TCM_TAIL_PDN	0x0094
+
+#define SCP_LOADER_INFO		0x0400
+#define SCP_IPI_RX		0x05c0
+#define SCP_IPI_DATA		0x0010
+#define SCP_IPI_TX		0x06e0
+#define SCP_HOST_SEND		BIT(0)
+#define SCP_IPI_LOGGER		4
+#define SCP_IPI_SENSOR		8
+#define SCP_IPI_READY		12
+#define SCP_IPI_NANOHUB		24
+#define SCP_IPI_NANOHUB_ACK	25
+#define SCP_NANOHUB_WRITE	0x1091
+#define SCP_NANOHUB_SYNC		0x31
+/* The firmware delivers 25 Hz for this NanoHub rate request. */
+#define SCP_ACCEL_REQUEST_HZ	20
+#define SCP_ACCEL_SAMPLE_HZ	25
+#define SCP_TCM_SIZE		SZ_512K
+#define SCP_FIRMWARE_OFFSET	0x0800
+#define SCP_DRAM_OFFSET		0x80000
+#define SCP_BACKUP_OFFSET	0x180000
+#define SCP_DRAM_CAPACITY	SZ_1M
+#define SCP_SENSOR_NOTIFY	6
+#define SCP_SENSOR_INIT_DONE	0
+#define SCP_SENSOR_SET_FIFO	4
+#define SCP_FIFO_RECORD_SIZE	68
+#define SCP_FIFO_HEADER_SIZE	16
+#define SCP_FIFO_BYTES		((SZ_1M - SCP_FIFO_HEADER_SIZE) / \
+				 SCP_FIFO_RECORD_SIZE * SCP_FIFO_RECORD_SIZE)
+#define SCP_LOGGER_OFFSET	(SZ_1M + SZ_4K)
+#define SCP_LOGGER_MAGIC	0x504c5402
+#define SCP_LOGGER_ACK		0x5a5a5a5a
+#define SCP_AWAKE_SET		0xb14
+#define SCP_AWAKE_CLEAR		0xb18
+#define SCP_AWAKE_MAGIC		0xa0
+#define SCP_AWAKE_LOCK		BIT(0)
+#define SCP_AWAKE_UNLOCK	BIT(1)
+
+struct mt6768_scp {
+	void __iomem *tcm;
+	void __iomem *cfg;
+	void __iomem *clocks;
+	void __iomem *staging;
+	void __iomem *shared;
+	struct regmap *infra;
+	struct completion ready;
+	struct completion sensor_ready;
+	struct completion fifo_ready;
+	struct completion nano_ready;
+	struct delayed_work capture_work;
+	struct iio_dev *iio;
+	struct iio_mount_matrix orientation;
+	u8 nano_reply[272];
+	u32 nano_reply_size;
+	u32 sequence;
+	u32 read_pos;
+	u64 last_hub_time;
+	s64 time_offset;
+	bool capture_enabled;
+	u32 shared_phys;
+	bool logger_present;
+	int fifo_error;
+	u32 saved_pdn;
+	u32 saved_l1_pdn;
+	u32 saved_tail_pdn;
+	bool post_write_enabled_by_driver;
+	int boot_error;
+};
+
+static irqreturn_t mt6768_scp_irq(int irq, void *data)
+{
+	struct mt6768_scp *scp = data;
+	u32 status = readl(scp->cfg + SCP_IRQ_STATUS);
+	void __iomem *rx = scp->tcm + SCP_IPI_RX;
+	struct completion *done = NULL;
+	u32 id, size, header;
+
+	if (!(status & (SCP_IRQ_IPC | SCP_IRQ_WATCHDOG)))
+		return IRQ_NONE;
+
+	if (status & SCP_IRQ_WATCHDOG) {
+		writel(0, scp->cfg + SCP_RESET);
+		WRITE_ONCE(scp->boot_error, -EIO);
+		complete_all(&scp->ready);
+		complete_all(&scp->sensor_ready);
+		complete_all(&scp->fifo_ready);
+		complete_all(&scp->nano_ready);
+	} else {
+		id = readl(rx);
+		size = readl(rx + sizeof(u32));
+		header = readl(rx + SCP_IPI_DATA);
+		switch (id) {
+		case SCP_IPI_READY:
+			if (size != sizeof(u32) || header != SCP_TCM_SIZE)
+				WRITE_ONCE(scp->boot_error, -EPROTO);
+			done = &scp->ready;
+			break;
+		case SCP_IPI_LOGGER:
+			/* Firmware supplies a word address in its own SRAM. */
+			if (size == 5 * sizeof(u32) &&
+			    header >= SCP_FIRMWARE_OFFSET &&
+			    header < SCP_TCM_SIZE && IS_ALIGNED(header, 4)) {
+				writel(scp->shared_phys + SCP_LOGGER_OFFSET,
+				       scp->tcm + header);
+				WRITE_ONCE(scp->logger_present, true);
+			}
+			break;
+		case SCP_IPI_NANOHUB:
+			if (size >= 14 && size <= sizeof(scp->nano_reply)) {
+				u32 i;
+
+				for (i = 0; i < ALIGN(size, 4); i += sizeof(u32))
+					put_unaligned_le32(readl(rx + SCP_IPI_DATA + i),
+							   scp->nano_reply + i);
+				scp->nano_reply_size = size;
+				done = &scp->nano_ready;
+			}
+			break;
+		case SCP_IPI_SENSOR:
+			if (size < sizeof(u32) || size > 272)
+				break;
+			if (header == (SCP_SENSOR_NOTIFY << 8 | 0xff |
+				       SCP_SENSOR_INIT_DONE << 16)) {
+				done = &scp->sensor_ready;
+			} else if ((header & 0xffff) == SCP_SENSOR_SET_FIFO << 8) {
+				scp->fifo_error = header & GENMASK(23, 16) ? -EIO : 0;
+				done = &scp->fifo_ready;
+			}
+			break;
+		}
+	}
+
+	if (status & SCP_IRQ_IPC) {
+		writel(SCP_HOST_AWAKE, scp->cfg + SCP_HOST_IPI);
+		writel(1, scp->cfg + SCP_TO_SPM);
+	}
+	writel(status & (SCP_IRQ_IPC | SCP_IRQ_WATCHDOG), scp->cfg + SCP_IRQ_STATUS);
+	if (done)
+		complete(done);
+	return IRQ_HANDLED;
+}
+
+static void mt6768_scp_power_down(void *data)
+{
+	struct mt6768_scp *scp = data;
+	u32 sys_ctrl;
+
+	writel(0, scp->cfg + SCP_RESET);
+	readl(scp->cfg + SCP_RESET);
+	if (scp->post_write_enabled_by_driver) {
+		sys_ctrl = readl(scp->cfg + SCP_SYS_CTRL);
+		writel(sys_ctrl & ~SCP_AHB_SLICE_POST_WT, scp->cfg + SCP_SYS_CTRL);
+	}
+	writel(scp->saved_tail_pdn, scp->clocks + SCP_TCM_TAIL_PDN);
+	writel(scp->saved_l1_pdn, scp->clocks + SCP_L1_PDN);
+	writel(scp->saved_pdn, scp->clocks + SCP_TCM_PDN);
+}
+
+static void mt6768_scp_write_image(void __iomem *to, const struct firmware *fw)
+{
+	size_t offset = 0;
+	u32 tail = 0;
+
+	while (offset + sizeof(u32) <= fw->size) {
+		writel_relaxed(get_unaligned_le32(fw->data + offset), to + offset);
+		offset += sizeof(u32);
+	}
+	if (offset != fw->size) {
+		memcpy(&tail, fw->data + offset, fw->size - offset);
+		writel_relaxed(le32_to_cpu((__force __le32)tail), to + offset);
+	}
+}
+
+static int mt6768_scp_stage(struct device *dev, struct mt6768_scp *scp, u32 base)
+{
+	const struct firmware *loader, *main, *dram;
+	void __iomem *info = scp->tcm + SCP_LOADER_INFO;
+	u32 banks;
+	int ret;
+
+	ret = request_firmware(&loader, SCP_LOADER_FIRMWARE, dev);
+	if (ret)
+		return ret;
+	ret = request_firmware(&main, SCP_MAIN_FIRMWARE, dev);
+	if (ret)
+		goto release_loader;
+	ret = request_firmware(&dram, SCP_DRAM_FIRMWARE, dev);
+	if (ret)
+		goto release_main;
+
+	/* The stock loader copies the main image in aligned 32-bit words. */
+	if (loader->size < 8 || loader->size > SCP_IPI_RX ||
+	    !IS_ALIGNED(loader->size, 4) ||
+	    main->size < 8 || main->size > SCP_TCM_SIZE - SCP_FIRMWARE_OFFSET ||
+	    !IS_ALIGNED(main->size, 4) ||
+	    !dram->size || dram->size > SCP_DRAM_CAPACITY) {
+		ret = -EINVAL;
+		goto release_dram;
+	}
+
+	/* Clear one power-down bit at a time, as on the stock MT6768. */
+	banks = scp->saved_pdn;
+	while (banks) {
+		banks &= ~BIT(fls(banks) - 1);
+		writel(banks, scp->clocks + SCP_TCM_PDN);
+	}
+	writel(0, scp->clocks + SCP_L1_PDN);
+	writel(0, scp->clocks + SCP_TCM_TAIL_PDN);
+	readl(scp->clocks + SCP_TCM_TAIL_PDN);
+
+	mt6768_scp_write_image(scp->staging, loader);
+	mt6768_scp_write_image(scp->staging + SCP_FIRMWARE_OFFSET, main);
+	memset_io(scp->staging + SCP_DRAM_OFFSET, 0, 2 * SCP_DRAM_CAPACITY);
+	mt6768_scp_write_image(scp->staging + SCP_DRAM_OFFSET, dram);
+	mt6768_scp_write_image(scp->staging + SCP_BACKUP_OFFSET, dram);
+	mt6768_scp_write_image(scp->tcm, loader);
+
+	for (banks = SCP_LOADER_INFO; banks < SCP_FIRMWARE_OFFSET; banks += sizeof(u32))
+		writel_relaxed(0, scp->tcm + banks);
+	writel(base, info);
+	writel(loader->size, info + 0x04);
+	writel(base + SCP_FIRMWARE_OFFSET, info + 0x08);
+	writel(main->size, info + 0x0c);
+	writel(base + SCP_DRAM_OFFSET, info + 0x10);
+	writel(dram->size, info + 0x14);
+	writel(base + SCP_BACKUP_OFFSET, info + 0x18);
+	/* Stock LK initializes both cache configuration words to 0x10d. */
+	writel(0x10d, info + 0x28);
+	writel(0x10d, info + 0x2c);
+	/* Publish the staged images and descriptor before releasing SCP reset. */
+	wmb();
+	if (readl(scp->tcm) != get_unaligned_le32(loader->data) ||
+	    readl(scp->tcm + 4) != get_unaligned_le32(loader->data + 4) ||
+	    readl(info + 8) != base + SCP_FIRMWARE_OFFSET ||
+	    readl(scp->staging + SCP_FIRMWARE_OFFSET) != get_unaligned_le32(main->data)) {
+		dev_err(dev, "SCP image readback failed: vectors=%#x/%#x pdn=%#x\n",
+			readl(scp->tcm), readl(scp->tcm + 4),
+			readl(scp->clocks + SCP_TCM_PDN));
+		ret = -EIO;
+	}
+
+release_dram:
+	release_firmware(dram);
+release_main:
+	release_firmware(main);
+release_loader:
+	release_firmware(loader);
+	return ret;
+}
+
+static int mt6768_scp_awake(struct mt6768_scp *scp, u32 bit)
+{
+	unsigned int value;
+	int ret;
+
+	ret = regmap_write(scp->infra, SCP_AWAKE_SET, SCP_AWAKE_MAGIC | bit);
+	if (ret)
+		return ret;
+	ret = regmap_read_poll_timeout(scp->infra, SCP_AWAKE_SET, value,
+				       (value & 0xf0) != SCP_AWAKE_MAGIC ||
+				       !(value & bit), 10, 100000);
+	if (ret)
+		return ret;
+	ret = regmap_write(scp->infra, SCP_AWAKE_CLEAR, value);
+	if (ret)
+		return ret;
+	return (value & 0xf0) == SCP_AWAKE_MAGIC ? 0 : -EIO;
+}
+
+/* Probe is the only transmitter until the sensor interface is registered. */
+static int mt6768_scp_send_bytes(struct mt6768_scp *scp, u32 id,
+				 const u32 *payload, size_t len)
+{
+	void __iomem *tx = scp->tcm + SCP_IPI_TX;
+	u32 value;
+	size_t i;
+	int ret;
+
+	ret = mt6768_scp_awake(scp, SCP_AWAKE_LOCK);
+	if (ret)
+		return ret;
+	ret = readl_poll_timeout(scp->cfg + SCP_HOST_IPI, value,
+				 !(value & SCP_HOST_SEND), 20, 100000);
+	if (!ret) {
+		for (i = 0; i < DIV_ROUND_UP(len, sizeof(u32)); i++)
+			writel(payload[i], tx + SCP_IPI_DATA + i * sizeof(u32));
+		writel(len, tx + sizeof(u32));
+		writel(id, tx);
+		readl(tx);
+		writel(SCP_HOST_SEND, scp->cfg + SCP_HOST_IPI);
+	}
+	mt6768_scp_awake(scp, SCP_AWAKE_UNLOCK);
+	return ret;
+}
+
+static int mt6768_scp_configure(struct mt6768_scp *scp)
+{
+	void __iomem *logger = scp->shared + SCP_LOGGER_OFFSET;
+	u32 fifo_size = SCP_FIFO_BYTES / SCP_FIFO_RECORD_SIZE * SCP_FIFO_RECORD_SIZE;
+	u32 log_ack[] = { SCP_LOGGER_ACK };
+	u32 config[] = { SCP_SENSOR_SET_FIFO << 8, scp->shared_phys,
+			 fifo_size, 0, 0, 0, 0 };
+	int ret;
+
+	if (!wait_for_completion_timeout(&scp->sensor_ready, msecs_to_jiffies(5000)))
+		return -ETIMEDOUT;
+	ret = READ_ONCE(scp->boot_error);
+	if (ret)
+		return ret;
+	if (READ_ONCE(scp->logger_present)) {
+		ret = mt6768_scp_send_bytes(scp, SCP_IPI_LOGGER, log_ack, sizeof(log_ack));
+		if (ret)
+			return ret;
+		writel(1, logger + 8);
+	}
+	writel(fifo_size, scp->shared + 8);
+	ret = mt6768_scp_send_bytes(scp, SCP_IPI_SENSOR, config, sizeof(config));
+	if (ret)
+		return ret;
+	if (!wait_for_completion_timeout(&scp->fifo_ready, msecs_to_jiffies(1000)))
+		return -ETIMEDOUT;
+	ret = READ_ONCE(scp->boot_error);
+	return ret ? ret : scp->fifo_error;
+}
+
+static u32 mt6768_scp_crc(const u8 *bytes, size_t len)
+{
+	u32 crc = U32_MAX, word;
+	size_t i;
+	unsigned int bit;
+
+	/* The wire CRC consumes little-endian words and pads the last one. */
+	for (i = 0; i < len; i += sizeof(u32)) {
+		word = get_unaligned_le32(bytes + i);
+		if (len - i < sizeof(u32))
+			word &= GENMASK((len - i) * 8 - 1, 0);
+		crc ^= word;
+		for (bit = 0; bit < 32; bit++)
+			crc = (crc << 1) ^ (crc & BIT(31) ? 0x04c11db7 : 0);
+	}
+	return crc;
+}
+
+static int mt6768_scp_enable_accel(struct mt6768_scp *scp, bool enable)
+{
+	u8 frame[36] = { SCP_NANOHUB_SYNC };
+	u32 payload[9], size, reason, sequence = ++scp->sequence;
+	const u8 *reply = scp->nano_reply;
+	unsigned int i, attempt;
+	int ret;
+
+	put_unaligned_le32(sequence, frame + 1);
+	put_unaligned_le32(SCP_NANOHUB_WRITE, frame + 5);
+	frame[9] = 20;
+	put_unaligned_le32(0x300, frame + 10); /* Sensor configuration event */
+	put_unaligned_le32(enable ? SCP_ACCEL_REQUEST_HZ * 1024 : 0, frame + 22);
+	frame[26] = 1; /* Android accelerometer type */
+	frame[27] = enable;
+	put_unaligned_le32(mt6768_scp_crc(frame, 30), frame + 30);
+	for (i = 0; i < ARRAY_SIZE(payload); i++)
+		payload[i] = get_unaligned_le32(frame + i * sizeof(u32));
+
+	reinit_completion(&scp->nano_ready);
+	/* The mailbox length is in bytes, including the unpadded CRC. */
+	ret = mt6768_scp_send_bytes(scp, SCP_IPI_NANOHUB, payload, 34);
+	if (ret)
+		return ret;
+
+	for (attempt = 0; attempt < 2; attempt++) {
+		if (!wait_for_completion_timeout(&scp->nano_ready, msecs_to_jiffies(800)))
+			return -ETIMEDOUT;
+		ret = READ_ONCE(scp->boot_error);
+		if (ret)
+			return ret;
+		size = scp->nano_reply_size;
+		if (reply[0] != SCP_NANOHUB_SYNC ||
+		    get_unaligned_le32(reply + 1) != sequence ||
+		    size != 14 + reply[9] ||
+		    mt6768_scp_crc(reply, size - 4) != get_unaligned_le32(reply + size - 4))
+			return -EPROTO;
+		reason = get_unaligned_le32(reply + 5);
+		ret = reason == SCP_NANOHUB_WRITE && reply[9] == 1 && reply[10] == 1;
+		reinit_completion(&scp->nano_ready);
+		if (mt6768_scp_send_bytes(scp, SCP_IPI_NANOHUB_ACK, &size, sizeof(size)))
+			return -EIO;
+		if (reason == SCP_NANOHUB_WRITE)
+			return ret ? 0 : -EIO;
+		if (reason)
+			return -EIO;
+	}
+	return -EPROTO;
+}
+
+struct mt6768_accel_scan {
+	s32 xyz[3];
+	aligned_s64 timestamp;
+};
+
+static bool mt6768_scp_read_accel(struct mt6768_scp *scp,
+				  struct mt6768_accel_scan *sample)
+{
+	u32 write_pos = readl(scp->shared + 4);
+
+	if (write_pos >= SCP_FIFO_BYTES || write_pos % SCP_FIFO_RECORD_SIZE)
+		return false;
+	while (scp->read_pos != write_pos) {
+		void __iomem *record = scp->shared + SCP_FIFO_HEADER_SIZE + scp->read_pos;
+
+		scp->read_pos += SCP_FIFO_RECORD_SIZE;
+		if (scp->read_pos == SCP_FIFO_BYTES)
+			scp->read_pos = 0;
+		/* The first two bytes are sensor ID and event type. Both are
+		 * zero for an accelerometer data record.
+		 */
+		if (!(readl(record) & 0xffff)) {
+			u32 lo = readl(record + 4);
+			u32 hi = readl(record + 8);
+			u64 timestamp = (u64)hi << 32 | lo;
+
+			if (timestamp > scp->last_hub_time) {
+				sample->xyz[0] = readl(record + 12);
+				sample->xyz[1] = readl(record + 16);
+				sample->xyz[2] = readl(record + 20);
+				if (!scp->last_hub_time)
+					scp->time_offset = iio_get_time_ns(scp->iio) - timestamp;
+				sample->timestamp = timestamp + scp->time_offset;
+				scp->last_hub_time = timestamp;
+				writel(scp->read_pos, scp->shared);
+				return true;
+			}
+		}
+		writel(scp->read_pos, scp->shared);
+	}
+	return false;
+}
+
+static void mt6768_scp_capture(struct work_struct *work)
+{
+	struct mt6768_scp *scp = container_of(to_delayed_work(work), struct mt6768_scp,
+					      capture_work);
+	struct mt6768_accel_scan scan = {};
+	unsigned int limit = 256;
+
+	if (READ_ONCE(scp->boot_error) || !READ_ONCE(scp->capture_enabled))
+		return;
+	while (limit-- && mt6768_scp_read_accel(scp, &scan))
+		iio_push_to_buffers_with_ts(scp->iio, &scan, sizeof(scan), scan.timestamp);
+	if (READ_ONCE(scp->capture_enabled))
+		schedule_delayed_work(&scp->capture_work, msecs_to_jiffies(20));
+}
+
+static int mt6768_scp_begin_capture(struct mt6768_scp *scp)
+{
+	u32 write_pos = readl(scp->shared + 4);
+
+	if (READ_ONCE(scp->boot_error))
+		return -EIO;
+	if (write_pos >= SCP_FIFO_BYTES || write_pos % SCP_FIFO_RECORD_SIZE)
+		return -EPROTO;
+
+	/* Drop any records from a previous enable before accepting new data. */
+	scp->read_pos = write_pos;
+	writel(write_pos, scp->shared);
+	return mt6768_scp_enable_accel(scp, true);
+}
+
+static int mt6768_scp_buffer_enable(struct iio_dev *indio_dev)
+{
+	struct mt6768_scp *scp = iio_priv(indio_dev);
+	int ret;
+
+	ret = mt6768_scp_begin_capture(scp);
+	if (ret)
+		return ret;
+	WRITE_ONCE(scp->capture_enabled, true);
+	schedule_delayed_work(&scp->capture_work, 0);
+	return 0;
+}
+
+static int mt6768_scp_buffer_disable(struct iio_dev *indio_dev)
+{
+	struct mt6768_scp *scp = iio_priv(indio_dev);
+
+	WRITE_ONCE(scp->capture_enabled, false);
+	cancel_delayed_work_sync(&scp->capture_work);
+	if (READ_ONCE(scp->boot_error))
+		return 0;
+	return mt6768_scp_enable_accel(scp, false);
+}
+
+static int mt6768_scp_sample(struct mt6768_scp *scp, int index, int *value)
+{
+	struct mt6768_accel_scan scan;
+	unsigned long deadline;
+	int ret, stop;
+
+	ret = mt6768_scp_begin_capture(scp);
+	if (ret)
+		return ret;
+	deadline = jiffies + msecs_to_jiffies(750);
+	do {
+		ret = READ_ONCE(scp->boot_error);
+		if (ret)
+			break;
+		if (mt6768_scp_read_accel(scp, &scan)) {
+			*value = scan.xyz[index];
+			break;
+		}
+		ret = -ETIMEDOUT;
+		usleep_range(10000, 12000);
+	} while (time_before(jiffies, deadline));
+
+	stop = READ_ONCE(scp->boot_error);
+	if (!stop)
+		stop = mt6768_scp_enable_accel(scp, false);
+	return ret ? ret : stop;
+}
+
+static int mt6768_scp_read_raw(struct iio_dev *indio_dev,
+			     const struct iio_chan_spec *chan, int *val, int *val2, long mask)
+{
+	struct mt6768_scp *scp = iio_priv(indio_dev);
+	int ret;
+
+	switch (mask) {
+	case IIO_CHAN_INFO_RAW:
+		if (!iio_device_claim_direct(indio_dev))
+			return -EBUSY;
+		ret = mt6768_scp_sample(scp, chan->scan_index, val);
+		iio_device_release_direct(indio_dev);
+		return ret ? ret : IIO_VAL_INT;
+	case IIO_CHAN_INFO_SCALE:
+		*val = 0;
+		*val2 = 1000;
+		return IIO_VAL_INT_PLUS_MICRO;
+	case IIO_CHAN_INFO_SAMP_FREQ:
+		*val = SCP_ACCEL_SAMPLE_HZ;
+		return IIO_VAL_INT;
+	default:
+		return -EINVAL;
+	}
+}
+
+static const struct iio_mount_matrix *
+mt6768_scp_mount_matrix(const struct iio_dev *indio_dev, const struct iio_chan_spec *chan)
+{
+	struct mt6768_scp *scp = iio_priv(indio_dev);
+
+	return &scp->orientation;
+}
+
+static const struct iio_chan_spec_ext_info mt6768_scp_ext_info[] = {
+	IIO_MOUNT_MATRIX(IIO_SHARED_BY_TYPE, mt6768_scp_mount_matrix),
+	{ }
+};
+
+#define SCP_ACCEL_CHAN(axis, idx) {					\
+	.type = IIO_ACCEL,						\
+	.modified = 1,							\
+	.channel2 = IIO_MOD_ ## axis,					\
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),			\
+	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE) |		\
+				    BIT(IIO_CHAN_INFO_SAMP_FREQ),	\
+	.scan_index = idx,						\
+	.scan_type = { .sign = 's', .realbits = 32, .storagebits = 32,	\
+		       .endianness = IIO_CPU },				\
+	.ext_info = mt6768_scp_ext_info,					\
+}
+
+static const struct iio_chan_spec mt6768_scp_channels[] = {
+	SCP_ACCEL_CHAN(X, 0),
+	SCP_ACCEL_CHAN(Y, 1),
+	SCP_ACCEL_CHAN(Z, 2),
+	IIO_CHAN_SOFT_TIMESTAMP(3),
+};
+
+static const unsigned long mt6768_scp_scan_masks[] = { GENMASK(2, 0), 0 };
+
+static const struct iio_info mt6768_scp_iio_info = {
+	.read_raw = mt6768_scp_read_raw,
+};
+
+static const struct iio_buffer_setup_ops mt6768_scp_buffer_ops = {
+	.postenable = mt6768_scp_buffer_enable,
+	.predisable = mt6768_scp_buffer_disable,
+};
+
+static int mt6768_scp_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct iio_dev *indio_dev;
+	struct reserved_mem *staging, *shared;
+	struct device_node *np;
+	struct mt6768_scp *scp;
+	struct clk *clk;
+	unsigned int clk_status;
+	u32 sys_ctrl;
+	int irq, ret;
+
+	indio_dev = devm_iio_device_alloc(dev, sizeof(*scp));
+	if (!indio_dev)
+		return -ENOMEM;
+	scp = iio_priv(indio_dev);
+	scp->iio = indio_dev;
+	INIT_DELAYED_WORK(&scp->capture_work, mt6768_scp_capture);
+	ret = iio_read_mount_matrix(dev, &scp->orientation);
+	if (ret)
+		return ret;
+
+	scp->tcm = devm_platform_ioremap_resource_byname(pdev, "tcm");
+	if (IS_ERR(scp->tcm))
+		return PTR_ERR(scp->tcm);
+	scp->cfg = devm_platform_ioremap_resource_byname(pdev, "cfg");
+	if (IS_ERR(scp->cfg))
+		return PTR_ERR(scp->cfg);
+	scp->clocks = devm_platform_ioremap_resource_byname(pdev, "clocks");
+	if (IS_ERR(scp->clocks))
+		return PTR_ERR(scp->clocks);
+	clk = devm_clk_get_enabled(dev, NULL);
+	if (IS_ERR(clk))
+		return dev_err_probe(dev, PTR_ERR(clk), "cannot enable SCP clock\n");
+
+	if (readl(scp->cfg + SCP_RESET))
+		return dev_err_probe(dev, -EBUSY, "SCP is out of reset\n");
+
+	np = of_parse_phandle(dev->of_node, "memory-region", 0);
+	if (!np)
+		return -EINVAL;
+	staging = of_reserved_mem_lookup(np);
+	of_node_put(np);
+	if (!staging || staging->size < SCP_BACKUP_OFFSET + SCP_DRAM_CAPACITY ||
+	    staging->base < 0x90000000 || staging->base >= 0xa0000000 ||
+	    staging->size > 0xa0000000 - staging->base)
+		return dev_err_probe(dev, -EINVAL, "invalid SCP staging region\n");
+	scp->staging = devm_ioremap_wc(dev, staging->base, staging->size);
+	if (!scp->staging)
+		return -ENOMEM;
+
+	scp->infra = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,infracfg");
+	if (IS_ERR(scp->infra))
+		return PTR_ERR(scp->infra);
+	ret = regmap_read(scp->infra, 0x90, &clk_status);
+	if (ret)
+		return ret;
+	dev_info(dev, "SCP clock %lu Hz gate status %#x reset PC %#x\n",
+		 clk_get_rate(clk), clk_status, readl(scp->cfg + 0xb4));
+
+	np = of_parse_phandle(dev->of_node, "memory-region", 1);
+	if (!np)
+		return -EINVAL;
+	shared = of_reserved_mem_lookup(np);
+	of_node_put(np);
+	if (!shared || shared->size < SCP_LOGGER_OFFSET + SZ_1M + 32 ||
+	    shared->base < 0x40000000 || shared->base >= 0x90000000 ||
+	    shared->size > 0x90000000 - shared->base)
+		return dev_err_probe(dev, -EINVAL, "invalid SCP shared region\n");
+	scp->shared = devm_ioremap_wc(dev, shared->base, shared->size);
+	if (!scp->shared)
+		return -ENOMEM;
+	scp->shared_phys = shared->base;
+
+	scp->saved_pdn = readl(scp->clocks + SCP_TCM_PDN);
+	scp->saved_l1_pdn = readl(scp->clocks + SCP_L1_PDN);
+	scp->saved_tail_pdn = readl(scp->clocks + SCP_TCM_TAIL_PDN);
+	ret = devm_add_action_or_reset(dev, mt6768_scp_power_down, scp);
+	if (ret)
+		return ret;
+
+	ret = mt6768_scp_stage(dev, scp, staging->base);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot stage SCP firmware\n");
+
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return irq;
+	init_completion(&scp->ready);
+	init_completion(&scp->sensor_ready);
+	init_completion(&scp->fifo_ready);
+	init_completion(&scp->nano_ready);
+	memset_io(scp->shared, 0, SCP_FIFO_HEADER_SIZE);
+	memset_io(scp->shared + SCP_LOGGER_OFFSET, 0, 32);
+	writel(SCP_LOGGER_MAGIC, scp->shared + SCP_LOGGER_OFFSET);
+	writel(24, scp->shared + SCP_LOGGER_OFFSET + 4);
+	writel(24, scp->shared + SCP_LOGGER_OFFSET + 12);
+	writel(32, scp->shared + SCP_LOGGER_OFFSET + 16);
+	writel(SZ_1M, scp->shared + SCP_LOGGER_OFFSET + 20);
+	writel(SCP_IRQ_IPC | SCP_IRQ_WATCHDOG, scp->cfg + SCP_IRQ_STATUS);
+	ret = devm_request_irq(dev, irq, mt6768_scp_irq, 0, dev_name(dev), scp);
+	if (ret)
+		return ret;
+
+	/* The factory boot enables posted AHB writes for remapped DRAM. */
+	sys_ctrl = readl(scp->cfg + SCP_SYS_CTRL);
+	if (!(sys_ctrl & SCP_AHB_SLICE_POST_WT)) {
+		scp->post_write_enabled_by_driver = true;
+		writel(sys_ctrl | SCP_AHB_SLICE_POST_WT, scp->cfg + SCP_SYS_CTRL);
+		if (!(readl(scp->cfg + SCP_SYS_CTRL) & SCP_AHB_SLICE_POST_WT))
+			return dev_err_probe(dev, -EIO, "cannot enable SCP AHB posted writes\n");
+	}
+	writel(1, scp->cfg + SCP_RESET);
+	if (!wait_for_completion_timeout(&scp->ready, msecs_to_jiffies(3000))) {
+		dev_err(dev, "SCP READY timed out: pc=%#x irq=%#x rx=%#x vector=%#x\n",
+			readl(scp->cfg + 0xb4), readl(scp->cfg + SCP_IRQ_STATUS),
+			readl(scp->tcm + SCP_IPI_RX),
+			readl(scp->tcm + SCP_FIRMWARE_OFFSET + sizeof(u32)));
+		return -ETIMEDOUT;
+	}
+	ret = READ_ONCE(scp->boot_error);
+	if (ret)
+		return dev_err_probe(dev, ret, "SCP startup failed\n");
+	ret = mt6768_scp_configure(scp);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot configure SCP sensor FIFO\n");
+	indio_dev->name = "mt6768-scp-accelerometer";
+	indio_dev->modes = INDIO_DIRECT_MODE;
+	indio_dev->info = &mt6768_scp_iio_info;
+	indio_dev->channels = mt6768_scp_channels;
+	indio_dev->num_channels = ARRAY_SIZE(mt6768_scp_channels);
+	indio_dev->available_scan_masks = mt6768_scp_scan_masks;
+	ret = devm_iio_kfifo_buffer_setup(dev, indio_dev, &mt6768_scp_buffer_ops);
+	if (ret)
+		return ret;
+	return devm_iio_device_register(dev, indio_dev);
+}
+
+static const struct of_device_id mt6768_scp_match[] = {
+	{ .compatible = "mediatek,mt6768-scp-sensorhub" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, mt6768_scp_match);
+
+static struct platform_driver mt6768_scp_driver = {
+	.probe = mt6768_scp_probe,
+	.driver = {
+		.name = "mt6768-scp-sensorhub",
+		.of_match_table = mt6768_scp_match,
+	},
+};
+module_platform_driver(mt6768_scp_driver);
+
+MODULE_FIRMWARE(SCP_LOADER_FIRMWARE);
+MODULE_FIRMWARE(SCP_MAIN_FIRMWARE);
+MODULE_FIRMWARE(SCP_DRAM_FIRMWARE);
+MODULE_DESCRIPTION("MediaTek MT6768 legacy SCP sensor hub");
+MODULE_LICENSE("GPL");
