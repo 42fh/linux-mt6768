@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/remoteproc/mediatek,mt6768-scp-sensorhub.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6768 legacy System Control Processor sensor hub
+
+maintainers:
+  - Linux MediaTek mailing list <linux-mediatek@lists.infradead.org>
+
+description:
+  The MT6768 Cortex-M4 SCP firmware uses a firmware-specific SRAM mailbox and
+  a loader descriptor. The reserved staging memory contains the loader,
+  the firmware image, and its DRAM overlay and backup. The separate shared
+  memory region is used for the firmware logger and sensor event FIFO.
+
+properties:
+  compatible:
+    const: mediatek,mt6768-scp-sensorhub
+
+  reg:
+    items:
+      - description: SCP tightly coupled SRAM
+      - description: SCP control and mailbox interrupt registers
+      - description: SCP clock and SRAM power control registers
+
+  reg-names:
+    items:
+      - const: tcm
+      - const: cfg
+      - const: clocks
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  mediatek,infracfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Infrastructure syscon containing the SCP wake doorbells
+
+  memory-region:
+    items:
+      - description: Reserved no-map staging memory in the loader remap window
+      - description: Reserved no-map memory for the sensor FIFO and logger
+
+  memory-region-names:
+    items:
+      - const: staging
+      - const: shared
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - clocks
+  - mediatek,infracfg
+  - memory-region
+  - memory-region-names
+
+additionalProperties: false
