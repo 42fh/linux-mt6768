@@ -27,6 +27,16 @@
 		#size-cells = <2>;
 		ranges;
 
+		scp_shared: sensorhub-shared@88000000 {
+			reg = <0 0x88000000 0 0x300000>;
+			no-map;
+		};
+
+		scp_staging: sensorhub-staging@9f900000 {
+			reg = <0 0x9f900000 0 0x600000>;
+			no-map;
+		};
+
 		ramoops@4d010000 {
 			compatible = "ramoops";
 			reg = <0 0x4d010000 0 0xe0000>;
@@ -36,6 +46,21 @@
 			pmsg-size = <0x20000>;
 			ecc-size = <16>;
 		};
+	};
+
+	sensorhub: remoteproc@10500000 {
+		compatible = "mediatek,mt6768-scp-sensorhub";
+		reg = <0 0x10500000 0 0x80000>,
+		      <0 0x105c0000 0 0x3000>,
+		      <0 0x105c4000 0 0x1000>;
+		reg-names = "tcm", "cfg", "clocks";
+		interrupts = <GIC_SPI 205 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&infracfg_ao CLK_INFRA_SCP_CORE>;
+		mediatek,infracfg = <&infracfg_ao>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sensorhub_pins>;
+		memory-region = <&scp_staging>, <&scp_shared>;
+		memory-region-names = "staging", "shared";
 	};
 
 	rear_camera_i2c: i2c-rear {
@@ -260,6 +285,17 @@
 };
 
 &pio {
+	sensorhub_pins: sensorhub-pins {
+		pins {
+			pinmux = <PINMUX_GPIO81__FUNC_SCP_SDA0>,
+				 <PINMUX_GPIO84__FUNC_SCP_SCL0>,
+				 <PINMUX_GPIO85__FUNC_SCP_SPI1_MI>,
+				 <PINMUX_GPIO86__FUNC_SCP_SPI1_CS>,
+				 <PINMUX_GPIO87__FUNC_SCP_SPI1_MO>,
+				 <PINMUX_GPIO88__FUNC_SCP_SPI1_CK>;
+		};
+	};
+
 	rear_camera_pins: rear-camera-bus-pins {
 		pins-bus {
 			pinmux = <PINMUX_GPIO103__FUNC_GPIO103>, <PINMUX_GPIO104__FUNC_GPIO104>;
