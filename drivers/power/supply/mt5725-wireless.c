@@ -9,6 +9,7 @@
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/unaligned.h>
+#include <linux/workqueue.h>
 
 #define MT5725_CHIP_ID		0x5725
 #define MT5725_REG_CHIP_ID	0x0000
@@ -19,6 +20,9 @@ struct mt5725 {
 	struct regmap *map;
 	struct gpio_desc *status;
 	struct power_supply *supply;
+	struct delayed_work sample;
+	int voltage_uv;
+	int current_ua;
 };
 
 static const struct regmap_config mt5725_regmap_config = {
@@ -43,8 +47,7 @@ static int mt5725_get_property(struct power_supply *supply,
 			       union power_supply_propval *val)
 {
 	struct mt5725 *rx = power_supply_get_drvdata(supply);
-	int online, ret;
-	u16 word;
+	int online;
 
 	online = gpiod_get_value_cansleep(rx->status);
 	if (online < 0)
@@ -55,26 +58,41 @@ static int mt5725_get_property(struct power_supply *supply,
 		val->intval = online;
 		return 0;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+		val->intval = READ_ONCE(rx->voltage_uv);
+		break;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+		val->intval = READ_ONCE(rx->current_ua);
 		break;
 	default:
 		return -EINVAL;
 	}
 
-	if (!online)
-		return -ENODATA;
+	return online && val->intval >= 0 ? 0 : -ENODATA;
+}
 
-	ret = mt5725_read_word(rx, MT5725_REG_CHIP_ID, &word);
-	if (ret)
-		return ret;
-	if (word != MT5725_CHIP_ID)
-		return -ENODEV;
+static void mt5725_sample(struct work_struct *work)
+{
+	struct mt5725 *rx = container_of(to_delayed_work(work), struct mt5725, sample);
+	u16 id, voltage, current_ma;
 
-	ret = mt5725_read_word(rx, prop == POWER_SUPPLY_PROP_VOLTAGE_NOW ?
-			       MT5725_REG_VOUT : MT5725_REG_IOUT, &word);
-	if (!ret)
-		val->intval = word * 1000;
-	return ret;
+	if (gpiod_get_value_cansleep(rx->status) != 1)
+		return;
+
+	if (!mt5725_read_word(rx, MT5725_REG_CHIP_ID, &id) &&
+	    id == MT5725_CHIP_ID &&
+	    !mt5725_read_word(rx, MT5725_REG_VOUT, &voltage) &&
+	    !mt5725_read_word(rx, MT5725_REG_IOUT, &current_ma)) {
+		WRITE_ONCE(rx->voltage_uv, voltage * 1000);
+		WRITE_ONCE(rx->current_ua, current_ma * 1000);
+		power_supply_changed(rx->supply);
+	}
+}
+
+static void mt5725_cancel_sample(void *data)
+{
+	struct mt5725 *rx = data;
+
+	cancel_delayed_work_sync(&rx->sample);
 }
 
 static enum power_supply_property mt5725_properties[] = {
@@ -95,7 +113,11 @@ static irqreturn_t mt5725_status_irq(int irq, void *data)
 {
 	struct mt5725 *rx = data;
 
+	cancel_delayed_work_sync(&rx->sample);
+	WRITE_ONCE(rx->voltage_uv, -1);
+	WRITE_ONCE(rx->current_ua, -1);
 	power_supply_changed(rx->supply);
+	schedule_delayed_work(&rx->sample, msecs_to_jiffies(100));
 	return IRQ_HANDLED;
 }
 
@@ -104,11 +126,15 @@ static int mt5725_probe(struct i2c_client *client)
 	struct device *dev = &client->dev;
 	struct power_supply_config config = {};
 	struct mt5725 *rx;
-	int irq;
+	int irq, ret;
 
 	rx = devm_kzalloc(dev, sizeof(*rx), GFP_KERNEL);
 	if (!rx)
 		return -ENOMEM;
+
+	rx->voltage_uv = -1;
+	rx->current_ua = -1;
+	INIT_DELAYED_WORK(&rx->sample, mt5725_sample);
 
 	rx->map = devm_regmap_init_i2c(client, &mt5725_regmap_config);
 	if (IS_ERR(rx->map))
@@ -128,9 +154,16 @@ static int mt5725_probe(struct i2c_client *client)
 	if (IS_ERR(rx->supply))
 		return dev_err_probe(dev, PTR_ERR(rx->supply), "registering receiver supply\n");
 
-	return devm_request_irq(dev, irq, mt5725_status_irq,
-				IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
-				dev_name(dev), rx);
+	ret = devm_add_action_or_reset(dev, mt5725_cancel_sample, rx);
+	if (ret)
+		return ret;
+
+	ret = devm_request_threaded_irq(dev, irq, NULL, mt5725_status_irq,
+					IRQF_ONESHOT | IRQF_TRIGGER_RISING |
+					IRQF_TRIGGER_FALLING, dev_name(dev), rx);
+	if (!ret)
+		schedule_delayed_work(&rx->sample, msecs_to_jiffies(100));
+	return ret;
 }
 
 static const struct of_device_id mt5725_of_match[] = {
