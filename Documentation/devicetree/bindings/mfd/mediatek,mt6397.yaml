@@ -101,6 +101,26 @@ properties:
     required:
       - compatible
 
+  nfc-clock:
+    type: object
+    additionalProperties: false
+    description: MT6358 software-controlled XO_NFC output.
+    properties:
+      compatible:
+        const: mediatek,mt6358-xo-nfc
+
+      "#clock-cells":
+        const: 0
+
+      clocks:
+        maxItems: 1
+        description: Oscillator input to the buffer.
+
+    required:
+      - compatible
+      - "#clock-cells"
+      - clocks
+
   regulators:
     type: object
     description:

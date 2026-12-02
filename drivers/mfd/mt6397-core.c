@@ -168,6 +168,8 @@ static const struct resource mt6358_accdet_resources[] = {
 };
 
 static const struct mfd_cell mt6358_devs[] = {
+	MFD_CELL_OF("mt6358-xo-nfc", NULL, NULL, 0, 0,
+		    "mediatek,mt6358-xo-nfc"),
 	MFD_CELL_OF("mt6358-accdet", mt6358_accdet_resources, NULL, 0, 0,
 		    "mediatek,mt6358-accdet"),
 	MFD_CELL_OF("mt6359-auxadc", NULL, NULL, 0, 0, "mediatek,mt6358-auxadc"),
