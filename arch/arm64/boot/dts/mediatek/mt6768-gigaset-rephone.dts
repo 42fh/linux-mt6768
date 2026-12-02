@@ -421,6 +421,12 @@
 		reset-gpios = <&pio 159 GPIO_ACTIVE_LOW>;
 		clocks = <&xo_nfc>;
 	};
+
+	charger@2b {
+		compatible = "maxic,mt5725";
+		reg = <0x2b>;
+		status-gpios = <&pio 0 GPIO_ACTIVE_HIGH>;
+	};
 };
 
 &i2c4 {
