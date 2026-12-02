@@ -219,6 +219,15 @@
 };
 
 &pio {
+	rephone_i2c3_pins: i2c3-pins {
+		pins {
+			pinmux = <PINMUX_GPIO50__FUNC_SCL3>,
+				 <PINMUX_GPIO51__FUNC_SDA3>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
 	mmc0_default_pins: mmc0-default-pins {
 		pins-clk {
 			pinmux = <PINMUX_GPIO124__FUNC_MSDC0_CLK>;
@@ -275,6 +284,12 @@
 
 &pmic {
 	interrupts-extended = <&pio 144 IRQ_TYPE_LEVEL_HIGH>;
+
+	xo_nfc: nfc-clock {
+		compatible = "mediatek,mt6358-xo-nfc";
+		#clock-cells = <0>;
+		clocks = <&clk26m>;
+	};
 };
 
 &uart0 {
@@ -388,6 +403,23 @@
 			function-enumerator = <1>;
 			function = LED_FUNCTION_STATUS;
 		};
+	};
+};
+
+&i2c3 {
+	clock-frequency = <400000>;
+	mediatek,ap-channel = <1>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&rephone_i2c3_pins>;
+	status = "okay";
+
+	nfc@8 {
+		compatible = "gigaset,rephone-nfc";
+		reg = <0x08>;
+		interrupt-parent = <&pio>;
+		interrupts = <9 IRQ_TYPE_LEVEL_HIGH>;
+		reset-gpios = <&pio 159 GPIO_ACTIVE_LOW>;
+		clocks = <&xo_nfc>;
 	};
 };
 
