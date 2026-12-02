@@ -1065,6 +1065,8 @@ patternProperties:
     description: Marvell Technology Group Ltd.
   "^maxbotix,.*":
     description: MaxBotix Inc.
+  "^maxic,.*":
+    description: Maxic Technology
   "^maxim,.*":
     description: Maxim Integrated Products
   "^maxlinear,.*":

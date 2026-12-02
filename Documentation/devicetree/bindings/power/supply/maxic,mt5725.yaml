@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/maxic,mt5725.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Maxic MT5725 wireless power receiver
+
+maintainers:
+  - 42fh <telefax-coeval-2m@icloud.com>
+
+properties:
+  compatible:
+    const: maxic,mt5725
+
+  reg:
+    maxItems: 1
+
+  status-gpios:
+    maxItems: 1
+    description: Receiver status output, asserted when wireless power is available.
+
+required:
+  - compatible
+  - reg
+  - status-gpios
+
+additionalProperties: false
