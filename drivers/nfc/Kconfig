@@ -66,6 +66,12 @@ source "drivers/nfc/pn533/Kconfig"
 source "drivers/nfc/microread/Kconfig"
 source "drivers/nfc/nfcmrvl/Kconfig"
 source "drivers/nfc/st21nfca/Kconfig"
+config NFC_ST_NCI_RAW_I2C
+	tristate "Raw ST NCI NFC controller over I2C"
+	depends on NFC_NCI && I2C && GPIOLIB && COMMON_CLK
+	help
+	  Support ST raw NCI hardware as fitted to the Gigaset Rephone.
+
 source "drivers/nfc/st-nci/Kconfig"
 source "drivers/nfc/nxp-nci/Kconfig"
 source "drivers/nfc/s3fwrn5/Kconfig"
