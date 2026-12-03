@@ -559,6 +559,7 @@ MODULE_DEVICE_TABLE(of, mtk_i2c_of_match);
 /* MT6768 camera controllers route AP transactions through channel 1. */
 #define I2C_AP_CHANNEL_OFFSET 0x100
 #define I2C_AP_MCU_INTR_EN 0x40
+#define I2C_AP_RESUME_ARBIT BIT(1)
 #define I2C_CONTROL_IRQ_SEL BIT(7)
 #define I2C_FIFO_ADDR_CLR_MCH BIT(2)
 #define I2C_AP_TIMEOUT BIT(5)
@@ -1258,9 +1259,17 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 			OFFSET_INTR_MASK);
 
 	if (ret == 0) {
+		u16 start = mtk_i2c_readw(i2c, OFFSET_START);
+
 		dev_dbg(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
 		i2c_dump_register(i2c);
 		mtk_i2c_init_hw(i2c);
+
+		/* Resume arbitration through the shared shadow register. */
+		if (i2c->channel_offset && (start & I2C_AP_RESUME_ARBIT))
+			writew(I2C_AP_RESUME_ARBIT,
+			       i2c->base + i2c->dev_comp->regs[OFFSET_START]);
+
 		ret = -ETIMEDOUT;
 	} else if (i2c->channel_offset && (i2c->irq_stat & I2C_AP_ERRORS)) {
 		ret = i2c->irq_stat & I2C_AP_TIMEOUT ? -ETIMEDOUT : -EIO;
