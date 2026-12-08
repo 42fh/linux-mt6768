@@ -41,6 +41,13 @@ properties:
       the driver holds it asserted for the device lifetime. Its underlying
       electrical rail/reset implementation is not specified here.
 
+  gigaset,retain-for-gestures:
+    type: boolean
+    description: |
+      Keep the display assembly out of reset and DCS sleep and retain its
+      bias references during DRM blanking so the integrated touch controller
+      can detect wake gestures with the backlight off.
+
   reset-gpios:
     maxItems: 1
     description: Active-low panel reset

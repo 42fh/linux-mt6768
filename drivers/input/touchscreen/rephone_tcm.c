@@ -5,9 +5,11 @@
 #include <linux/input.h>
 #include <linux/input/mt.h>
 #include <linux/input/touchscreen.h>
+#include <linux/interrupt.h>
 #include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/unaligned.h>
@@ -18,10 +20,17 @@
 #include "rephone_tcm_report.h"
 
 #define TCM_MAX_PAYLOAD 256
+#define TCM_CONFIG_SIZE 128
+#define TCM_GESTURE_DOUBLE_TAP 1
+
+static const u8 gesture_config[TCM_CONFIG_SIZE] = { 0x10, 8 };
 
 struct rephone_tcm {
 	struct i2c_client *client;
 	struct input_dev *input;
+	struct input_dev *wake_input;
+	bool gesture_armed;
+	bool gesture_restore;
 	struct touchscreen_properties props;
 	/* Protect transport, report publication, and consumer/shutdown state. */
 	struct mutex lock;
@@ -78,7 +87,7 @@ static int tcm_receive(struct rephone_tcm *tcm)
 static int tcm_command(struct rephone_tcm *tcm, u8 command,
 		       const u8 *payload, u8 size, u8 response)
 {
-	u8 packet[6] = { command, size, 0 };
+	u8 packet[TCM_CONFIG_SIZE + 3] = { command, size, 0 };
 	unsigned long deadline = jiffies + msecs_to_jiffies(1000);
 	int ret;
 
@@ -242,6 +251,111 @@ static void tcm_close(struct input_dev *input)
 	cancel_delayed_work_sync(&tcm->poll_work);
 }
 
+static int tcm_gesture_mode(struct rephone_tcm *tcm, bool enabled)
+{
+	u8 config[] = { 0x09, enabled, 0 };
+	int ret;
+
+	ret = tcm_command(tcm, 0x24, config, sizeof(config), 1);
+	if (ret)
+		return ret;
+	ret = tcm_command(tcm, 0x23, config, 1, 1);
+	if (ret)
+		return ret;
+	if (tcm->length != 2 || get_unaligned_le16(tcm->data) != enabled)
+		return -EPROTO;
+	return 0;
+}
+
+static void tcm_gesture_disable_irq(struct rephone_tcm *tcm)
+{
+	if (!tcm->gesture_armed)
+		return;
+	tcm->gesture_armed = false;
+	disable_irq_nosync(tcm->client->irq);
+}
+
+static int tcm_restore_reports(struct rephone_tcm *tcm)
+{
+	u8 normal_config[TCM_CONFIG_SIZE] = {};
+	u8 report = 0x11;
+	int ret;
+
+	memcpy(normal_config, report_config, sizeof(report_config));
+	ret = tcm_command(tcm, 0x06, &report, 1, 1);
+	if (ret)
+		return ret;
+	ret = tcm_gesture_mode(tcm, false);
+	if (ret)
+		return ret;
+	ret = tcm_command(tcm, 0x26, normal_config, sizeof(normal_config), 1);
+	if (!ret)
+		tcm->gesture_restore = false;
+	return ret;
+}
+
+static int tcm_arm_gesture(struct rephone_tcm *tcm)
+{
+	u8 report = 0x11;
+	int ret;
+
+	/* Even a failed command may have changed the controller. */
+	tcm->gesture_restore = true;
+	ret = tcm_command(tcm, 0x06, &report, 1, 1);
+	if (ret)
+		return ret;
+	ret = tcm_command(tcm, 0x26, gesture_config, sizeof(gesture_config), 1);
+	if (ret)
+		return ret;
+	ret = tcm_command(tcm, 0x25, NULL, 0, 1);
+	if (ret)
+		return ret;
+	if (tcm->length != sizeof(gesture_config) ||
+	    memcmp(tcm->data, gesture_config, sizeof(gesture_config)))
+		return -EPROTO;
+	ret = tcm_gesture_mode(tcm, true);
+	if (ret)
+		return ret;
+	tcm->gesture_armed = true;
+	enable_irq(tcm->client->irq);
+	ret = tcm_command(tcm, 0x05, &report, 1, 1);
+	if (ret)
+		tcm_gesture_disable_irq(tcm);
+	return ret;
+}
+
+static irqreturn_t tcm_gesture_irq(int irq, void *data)
+{
+	struct rephone_tcm *tcm = data;
+	int code, i;
+
+	guard(mutex)(&tcm->lock);
+	if (!tcm->gesture_armed)
+		return IRQ_HANDLED;
+
+	for (i = 0; i < 32; i++) {
+		code = tcm_receive(tcm);
+		if (code == 0 || code == 2 || code == 0xff)
+			return IRQ_HANDLED;
+		if (code < 0 || code == 0x10)
+			break;
+		if (code != 0x11 || tcm->length != 1 ||
+		    tcm->data[0] != TCM_GESTURE_DOUBLE_TAP)
+			continue;
+
+		dev_dbg(&tcm->client->dev, "Double-tap wake gesture\n");
+		input_report_key(tcm->wake_input, KEY_WAKEUP, 1);
+		input_sync(tcm->wake_input);
+		input_report_key(tcm->wake_input, KEY_WAKEUP, 0);
+		input_sync(tcm->wake_input);
+	}
+
+	tcm_gesture_disable_irq(tcm);
+	dev_warn(&tcm->client->dev, "Gesture IRQ stopped after report error or drain limit: %d\n",
+		 code);
+	return IRQ_HANDLED;
+}
+
 static int tcm_validate(struct rephone_tcm *tcm)
 {
 	int ret, i;
@@ -287,7 +401,9 @@ static void tcm_resume_work(struct work_struct *work)
 		tcm->ready = false;
 		tcm->enabled = false;
 		for (i = 0; i < 4; i++) {
-			ret = tcm_validate(tcm);
+			ret = tcm->gesture_restore ? tcm_restore_reports(tcm) : 0;
+			if (!ret)
+				ret = tcm_validate(tcm);
 			if (!ret || (ret != -ETIMEDOUT && ret != -EIO &&
 				     ret != -EPROTO && ret != -EAGAIN))
 				break;
@@ -329,6 +445,7 @@ static int tcm_panel_prepared(struct drm_panel_follower *follower)
 
 	guard(mutex)(&tcm->lock);
 	if (!tcm->shutting_down) {
+		tcm_gesture_disable_irq(tcm);
 		tcm->panel_prepared = true;
 		schedule_work(&tcm->resume_work);
 	}
@@ -340,7 +457,20 @@ static int tcm_panel_unpreparing(struct drm_panel_follower *follower)
 	struct rephone_tcm *tcm = container_of(follower, struct rephone_tcm, follower);
 
 	scoped_guard(mutex, &tcm->lock) {
-		tcm_stop_reports(tcm);
+		if (tcm->wake_input && tcm->ready && tcm->panel_prepared &&
+		    !tcm->shutting_down && !tcm->gesture_restore) {
+			int ret = tcm_arm_gesture(tcm);
+
+			tcm->enabled = false;
+			if (ret) {
+				dev_warn(&tcm->client->dev, "Cannot arm gesture wake: %d\n", ret);
+				tcm_restore_reports(tcm);
+			} else {
+				dev_dbg(&tcm->client->dev, "Gesture wake armed\n");
+			}
+		} else {
+			tcm_stop_reports(tcm);
+		}
 		tcm->panel_prepared = false;
 		tcm->ready = false;
 		if (tcm->registered)
@@ -363,6 +493,9 @@ static void tcm_shutdown(struct i2c_client *client)
 
 	scoped_guard(mutex, &tcm->lock) {
 		tcm_stop_reports(tcm);
+		tcm_gesture_disable_irq(tcm);
+		if (tcm->gesture_restore)
+			tcm_restore_reports(tcm);
 		tcm->shutting_down = true;
 		tcm->panel_prepared = false;
 		tcm->ready = false;
@@ -383,6 +516,41 @@ static void tcm_remove(struct i2c_client *client)
 		input_unregister_device(tcm->input);
 	else
 		input_free_device(tcm->input);
+}
+
+static int tcm_setup_gesture(struct rephone_tcm *tcm)
+{
+	struct device *dev = &tcm->client->dev;
+	struct device_node *panel;
+	struct input_dev *input;
+	bool retain;
+	int ret;
+
+	panel = of_parse_phandle(dev->of_node, "panel", 0);
+	retain = of_property_read_bool(panel, "gigaset,retain-for-gestures");
+	of_node_put(panel);
+	if (!retain)
+		return 0;
+	if (tcm->client->irq <= 0)
+		return -EINVAL;
+
+	input = devm_input_allocate_device(dev);
+	if (!input)
+		return -ENOMEM;
+	input->name = "Rephone TD4321 wake gesture";
+	input->id.bustype = BUS_I2C;
+	input_set_capability(input, EV_KEY, KEY_WAKEUP);
+	ret = input_register_device(input);
+	if (ret)
+		return ret;
+
+	ret = devm_request_threaded_irq(dev, tcm->client->irq, NULL,
+					tcm_gesture_irq, IRQF_ONESHOT | IRQF_NO_AUTOEN,
+					dev_name(dev), tcm);
+	if (ret)
+		return ret;
+	tcm->wake_input = input;
+	return 0;
 }
 
 static int tcm_probe(struct i2c_client *client)
@@ -420,6 +588,9 @@ static int tcm_probe(struct i2c_client *client)
 				  INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
 	if (ret)
 		goto free_input;
+	ret = tcm_setup_gesture(tcm);
+	if (ret)
+		goto free_input;
 	/* Initial validation/registration follows the panel's first prepare. */
 	ret = drm_panel_add_follower(&client->dev, &tcm->follower);
 	if (ret)
@@ -429,7 +600,7 @@ static int tcm_probe(struct i2c_client *client)
 
 free_input:
 	input_free_device(tcm->input);
-	return dev_err_probe(&client->dev, ret, "Cannot follow touch panel\n");
+	return dev_err_probe(&client->dev, ret, "Cannot set up touch panel follower\n");
 }
 
 static const struct of_device_id tcm_of_match[] = {

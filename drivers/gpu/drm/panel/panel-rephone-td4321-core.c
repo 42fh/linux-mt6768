@@ -16,6 +16,7 @@ struct rephone_panel {
 	struct drm_panel panel;
 	struct rephone_td4321 lifecycle;
 	struct gpio_desc *enable;
+	bool retain_for_gestures;
 	struct drm_display_mode mode;
 	struct mutex lock;
 };
@@ -74,6 +75,14 @@ static int rephone_panel_unprepare(struct drm_panel *panel)
 	int ret;
 
 	mutex_lock(&ctx->lock);
+	/*
+	 * DRM has already blanked the backlight. Keep the assembly running
+	 * while the host stops scanout, without sending DCS sleep.
+	 */
+	if (ctx->retain_for_gestures && ctx->lifecycle.prepared) {
+		mutex_unlock(&ctx->lock);
+		return 0;
+	}
 	ret = rephone_td4321_unprepare(&ctx->lifecycle);
 	if (ret)
 		dev_err(panel->dev, "Panel unprepare failed: %d, cleanup: %d\n",
@@ -117,6 +126,8 @@ static int rephone_panel_probe(struct mipi_dsi_device *dsi)
 	/* DCS prepare/unprepare require the DSI host clocks and LP command path. */
 	ctx->panel.prepare_prev_first = true;
 	mutex_init(&ctx->lock);
+	ctx->retain_for_gestures = of_property_read_bool(dev->of_node,
+						       "gigaset,retain-for-gestures");
 	ret = of_get_drm_panel_display_mode(dev->of_node, &ctx->mode, NULL);
 	if (ret)
 		return dev_err_probe(dev, ret, "Explicit panel timing is required\n");
@@ -173,6 +184,9 @@ static void rephone_panel_remove(struct mipi_dsi_device *dsi)
 {
 	struct rephone_panel *ctx = mipi_dsi_get_drvdata(dsi);
 
+	mutex_lock(&ctx->lock);
+	ctx->retain_for_gestures = false;
+	mutex_unlock(&ctx->lock);
 	if (ctx->panel.enabled)
 		drm_panel_disable(&ctx->panel);
 	if (ctx->panel.prepared)

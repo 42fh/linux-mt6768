@@ -24,6 +24,10 @@ properties:
   reg:
     maxItems: 1
 
+  interrupts:
+    maxItems: 1
+    description: Active-low controller attention signal on EINT1.
+
   panel: true
 
 required:
