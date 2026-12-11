@@ -83,8 +83,14 @@ static int md1_ring_send(void __iomem *ap, struct md1_ring *ring, u32 q,
 	u8 prefix[8], suffix[8], zero[8] = { 0 };
 	if (q >= 8 || !ring->tx || bytes < 16 || bytes > ring->tx - 16 ||
 	    readl(b + 28) != ring->tx || readl(b + 16) != ring->rx ||
-	    read >= ring->tx || write >= ring->tx || (read & 7) || (write & 7))
+	    write >= ring->tx || (write & 7))
 		return -EINVAL;
+	/* On multipart FS replies the modem can be advancing its read
+	 * cursor while we sample it. Never use an invalid sample. Queue 4
+	 * has bounded retries before publishing any part of the frame.
+	 */
+	if (read >= ring->tx || (read & 7))
+		return q == 4 ? -EBUSY : -EINVAL;
 	space = (read + ring->tx - write - 1) % ring->tx;
 	if (total > space)
 		return -ENOSPC;
