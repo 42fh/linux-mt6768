@@ -89,4 +89,13 @@ config MTK_SOCINFO
 	  information about the SoC to the userspace including the
 	  manufacturer name, marketing name and soc name.
 
+config REPHONE_MD1
+	tristate "Rephone staged MD1 cellular transport (experimental)"
+	depends on ARM64 && ARCH_MEDIATEK && OF && UNIX && REGULATOR && m
+	help
+	  Enable the handset-specific CCIF and CLDMA transport. Requires
+	  matched boot firmware, reserved memory and userspace services.
+	  Only the UART development handset is supported. Suspend is
+	  blocked while the transport is bound. If unsure, say N.
+
 endmenu

@@ -1,0 +1,108 @@
+/* SPDX-License-Identifier: GPL-2.0-only
+ * RPC envelope and GET_EINT_ATTR behavior adapted from MediaTek port_rpc.c.
+ * Copyright (C) MediaTek Inc. Fixed archived UART handset hardware description;
+ * no pin configuration, live SIM query, NVRAM write or subscriber logging.
+ */
+#include "sim_eint.h"
+static u32 md1_u32(const u8 *p)
+{
+	return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) |
+	       ((u32)p[3] << 24);
+}
+static void md1_put32(u8 *p, u32 value)
+{
+	u32 i;
+	for (i = 0; i < 4; i++)
+		p[i] = value >> (8 * i);
+}
+static int md1_rpc_eint_reply(const u8 *request, u32 bytes, u8 response[40],
+			      u32 *socket, u32 *kind)
+{
+	const u8 *arg[3];
+	u32 sizes[3], pos = 24, i, type, sim, result = 0;
+	const char *names[] = { "MD1_SIM1_HOT_PLUG_EINT",
+				"MD1_SIM2_HOT_PLUG_EINT" };
+	if (bytes < 24 || bytes > 2072 || md1_u32(request + 8) % 65536 != 32 ||
+	    md1_u32(request + 4) != bytes || md1_u32(request + 12) > 1)
+		return -EINVAL;
+	if (md1_u32(request + 16) != 0x4005)
+		return -EOPNOTSUPP;
+	if (md1_u32(request + 20) != 3)
+		return -EINVAL;
+	for (i = 0; i < 3; i++) {
+		if (pos > bytes || bytes - pos < 4)
+			return -EINVAL;
+		sizes[i] = md1_u32(request + pos);
+		pos += 4;
+		if (sizes[i] > bytes - pos || ALIGN(sizes[i], 4) > bytes - pos)
+			return -EINVAL;
+		arg[i] = request + pos;
+		pos += ALIGN(sizes[i], 4);
+	}
+	if (pos != bytes || sizes[1] != 4 || sizes[2] != 4)
+		return -EINVAL;
+	type = md1_u32(arg[2]);
+	if (type >= 7)
+		return -EOPNOTSUPP;
+	for (sim = 0; sim < 2; sim++) {
+		u32 len = strlen(names[sim]);
+		if ((sizes[0] == len ||
+		     (sizes[0] == len + 1 && arg[0][len] == 0)) &&
+		    !memcmp(arg[0], names[sim], len))
+			break;
+	}
+	if (sim == 2)
+		result = (u32)-11; /* vendor ERR_SIM_HOT_PLUG_QUERY_STRING */
+	memset(response, 0, 40);
+	md1_put32(response + 4, 40);
+	md1_put32(response + 8, 33);
+	md1_put32(response + 12, md1_u32(request + 12));
+	md1_put32(response + 16, 0xffff4005);
+	md1_put32(response + 20, 2);
+	md1_put32(response + 24, 4);
+	md1_put32(response + 28, result);
+	md1_put32(response + 32, 4);
+	md1_put32(response + 36, result ? result : md1_sim_eint[sim][type]);
+	*socket = sim < 2 ? sim + 1 : 0;
+	*kind = type;
+	return 0;
+}
+static void md1_ring_put(void __iomem *buffer, u32 at, u32 length,
+			 const u8 *data, u32 bytes)
+{
+	u32 i;
+	for (i = 0; i < bytes; i++)
+		writeb(data[i], buffer + ((at + i) % length));
+}
+static int md1_ring_send(void __iomem *ap, struct md1_ring *ring, u32 q,
+			 const u8 *packet, u32 bytes)
+{
+	void __iomem *b = ring->base, *data = b + 32 + ring->rx;
+	u32 read = readl(b + 20), write = readl(b + 24),
+	    total = ALIGN(bytes + 16, 8), space;
+	u8 prefix[8], suffix[8], zero[8] = { 0 };
+	if (q >= 8 || !ring->tx || bytes < 16 || bytes > ring->tx - 16 ||
+	    readl(b + 28) != ring->tx || readl(b + 16) != ring->rx ||
+	    read >= ring->tx || write >= ring->tx || (read & 7) || (write & 7))
+		return -EINVAL;
+	space = (read + ring->tx - write - 1) % ring->tx;
+	if (total > space)
+		return -ENOSPC;
+	if (readl(ap + 4) & BIT(q))
+		return -EBUSY;
+	md1_put32(prefix, 0xaabbaabb);
+	md1_put32(prefix + 4, bytes);
+	md1_put32(suffix, 0xccddeeff);
+	md1_put32(suffix + 4, 0xccddeeff);
+	md1_ring_put(data, write, ring->tx, prefix, 8);
+	md1_ring_put(data, write + 8, ring->tx, packet, bytes);
+	if (ALIGN(bytes, 8) != bytes)
+		md1_ring_put(data, write + 8 + bytes, ring->tx, zero,
+			     ALIGN(bytes, 8) - bytes);
+	md1_ring_put(data, write + total - 8, ring->tx, suffix, 8);
+	wmb();
+	writel((write + total) % ring->tx, b + 24);
+	writel(BIT(q), ap + 4);
+	writel(q, ap + 0x0c);
+	return 0;
+}
