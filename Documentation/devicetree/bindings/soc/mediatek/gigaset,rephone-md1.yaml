@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/gigaset,rephone-md1.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Gigaset Rephone MT6768 MD1 CCIF and CLDMA transport
+
+maintainers:
+  - 42fh <telefax-coeval-2m@icloud.com>
+
+description: |
+  Local experimental interface for the integrated MT6768 modem.
+  The UART development board uses CCIF for control messages and
+  CLDMA for IP traffic. The bootloader reserves modem RAM.
+
+properties:
+  compatible:
+    const: gigaset,rephone-md1
+
+  reg:
+    items:
+      - description: Application processor CCIF
+      - description: Modem CCIF
+      - description: Always-on CLDMA registers
+      - description: Power-gated CLDMA registers
+
+  reg-names:
+    items:
+      - const: ap
+      - const: md
+      - const: cldma-ao
+      - const: cldma-pdn
+
+  clocks:
+    maxItems: 7
+
+  clock-names:
+    items:
+      - const: ccif-ap
+      - const: ccif-md
+      - const: ccif1-ap
+      - const: ccif1-md
+      - const: ccif2-ap
+      - const: ccif2-md
+      - const: cldma-bclk
+
+  interrupts:
+    maxItems: 2
+
+  interrupt-names:
+    items:
+      - const: ccif0
+      - const: ccif1
+
+  vmodem-supply:
+    description: Modem core power supply
+
+  pinctrl-0: true
+  pinctrl-names:
+    const: default
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - clocks
+  - clock-names
+  - interrupts
+  - interrupt-names
+  - vmodem-supply
+  - pinctrl-0
+  - pinctrl-names
+
+additionalProperties: false

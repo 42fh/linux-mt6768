@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* UART handset only. The matched loader reserves the three MD1 ranges. */
+#include "mt6768-gigaset-rephone.dts"
+
+&pio {
+	md1_rf_bsi: md1-rf-bsi-pins {
+		pins-bus {
+			pinmux = <PINMUX_GPIO58__FUNC_RFIC0_BSI_D2>,
+				 <PINMUX_GPIO59__FUNC_RFIC0_BSI_D1>,
+				 <PINMUX_GPIO60__FUNC_RFIC0_BSI_D0>,
+				 <PINMUX_GPIO167__FUNC_RFIC0_BSI_EN>,
+				 <PINMUX_GPIO168__FUNC_RFIC0_BSI_CK>,
+				 <PINMUX_GPIO53__FUNC_BPI_BUS13>,
+				 <PINMUX_GPIO54__FUNC_BPI_BUS12>,
+				 <PINMUX_GPIO55__FUNC_BPI_BUS8>,
+				 <PINMUX_GPIO56__FUNC_BPI_BUS9>,
+				 <PINMUX_GPIO57__FUNC_BPI_BUS10>,
+				 <PINMUX_GPIO61__FUNC_MIPI1_SDATA>,
+				 <PINMUX_GPIO62__FUNC_MIPI1_SCLK>,
+				 <PINMUX_GPIO63__FUNC_MIPI0_SDATA>,
+				 <PINMUX_GPIO64__FUNC_MIPI0_SCLK>,
+				 <PINMUX_GPIO65__FUNC_MIPI3_SDATA>,
+				 <PINMUX_GPIO66__FUNC_MIPI3_SCLK>,
+				 <PINMUX_GPIO67__FUNC_MIPI2_SDATA>,
+				 <PINMUX_GPIO68__FUNC_MIPI2_SCLK>,
+				 <PINMUX_GPIO69__FUNC_BPI_BUS7>,
+				 <PINMUX_GPIO70__FUNC_BPI_BUS6>,
+				 <PINMUX_GPIO71__FUNC_BPI_BUS5>,
+				 <PINMUX_GPIO72__FUNC_BPI_BUS4>,
+				 <PINMUX_GPIO73__FUNC_BPI_BUS3>,
+				 <PINMUX_GPIO74__FUNC_BPI_BUS2>,
+				 <PINMUX_GPIO75__FUNC_BPI_BUS1>,
+				 <PINMUX_GPIO76__FUNC_BPI_BUS0>,
+				 <PINMUX_GPIO77__FUNC_BPI_BUS14>,
+				 <PINMUX_GPIO78__FUNC_BPI_BUS11>;
+		};
+	};
+};
+
+&{/soc} {
+	md1-ccif@10209000 {
+		compatible = "gigaset,rephone-md1";
+		reg = <0 0x10209000 0 0x1000>, <0 0x1020a000 0 0x1000>,
+		      <0 0x10014000 0 0x1000>, <0 0x1021b000 0 0x1000>;
+		reg-names = "ap", "md", "cldma-ao", "cldma-pdn";
+		clocks = <&infracfg_ao CLK_INFRA_CCIF_AP>,
+			 <&infracfg_ao CLK_INFRA_CCIF_MD>,
+			 <&infracfg_ao CLK_INFRA_CCIF1_AP>,
+			 <&infracfg_ao CLK_INFRA_CCIF1_MD>,
+			 <&infracfg_ao CLK_INFRA_CCIF2_AP>,
+			 <&infracfg_ao CLK_INFRA_CCIF2_MD>,
+			 <&infracfg_ao CLK_INFRA_CLDMA_BCLK>;
+		clock-names = "ccif-ap", "ccif-md", "ccif1-ap", "ccif1-md",
+			      "ccif2-ap", "ccif2-md", "cldma-bclk";
+		interrupt-parent = <&sysirq>;
+		interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_LOW>,
+			     <GIC_SPI 165 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-names = "ccif0", "ccif1";
+		pinctrl-names = "default";
+		pinctrl-0 = <&md1_rf_bsi>;
+		vmodem-supply = <&mt6358_vmodem_reg>;
+	};
+};
