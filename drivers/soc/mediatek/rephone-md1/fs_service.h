@@ -45,8 +45,10 @@ static int md1_fs_exchange(struct device *dev, struct socket *socket,
 	dev_dbg(dev, "MD1 FS RX op=%x bytes=%u buffer=%u more=%u\n", operation,
 		bytes, buffer, flags >> 31);
 	ret = kernel_sendmsg(socket, &message, &data, 1, bytes);
-	if (ret != bytes)
+	if (ret != bytes) {
+		dev_err(dev, "MD1 FS send op=%x ret=%d bytes=%u\n", operation, ret, bytes);
 		return ret < 0 ? ret : -EIO;
+	}
 	if (flags & BIT(31))
 		return 0;
 	for (unsigned int part = 0; part < 16; part++) {
@@ -54,8 +56,10 @@ static int md1_fs_exchange(struct device *dev, struct socket *socket,
 		data.iov_len = 8192;
 		ret = kernel_recvmsg(socket, &message, &data, 1, data.iov_len,
 				     0);
-		if (ret < 0)
+		if (ret < 0) {
+			dev_err(dev, "MD1 FS receive op=%x ret=%d\n", operation, ret);
 			return ret;
+		}
 		bytes = ret;
 		if (bytes < 20 || message.msg_flags & MSG_TRUNC ||
 		    md1_u32(frame + 4) != bytes || md1_u32(frame + 8) != 15 ||
@@ -82,8 +86,13 @@ static int md1_fs_exchange(struct device *dev, struct socket *socket,
 			}
 			usleep_range(500, 1000);
 		}
-		if (ret)
+		if (ret) {
+			dev_err(dev, "MD1 FS reply op=%x ret=%d bytes=%u tx=%u/%u rx=%u/%u cursors=%u/%u\n",
+				operation, ret, bytes, ring->tx, readl(ring->base + 28),
+				ring->rx, readl(ring->base + 16), readl(ring->base + 20),
+				readl(ring->base + 24));
 			return ret;
+		}
 		md1_sequence_tx_commit(sequence, frame);
 		dev_dbg(dev, "MD1 FS TX op=%x bytes=%u buffer=%u more=%u\n",
 			md1_u32(frame + 16), bytes, buffer, flags >> 31);

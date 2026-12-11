@@ -350,9 +350,10 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 			       void __iomem *md_commands, void __iomem *spm,
 			       struct socket *fs_socket,
 			       u32 hs1_channel_sequence,
-			       struct socket **at_socket, struct md1_cldma *dma)
+			       struct socket *at_port, struct md1_cldma *dma)
 {
 	enum { WAITING_FOR_HS2, READY } state = WAITING_FOR_HS2;
+	struct socket *at_socket = NULL;
 	unsigned int commands_sent = 0;
 	int consumed_uv = 0;
 	u32 q4_before = 0, q4_after = 0;
@@ -373,7 +374,7 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 	began = ktime_get_ns();
 	deadline = began + 145000000000ULL;
 	while (!kthread_should_stop() &&
-	       (*at_socket || ktime_get_ns() < deadline)) {
+	       (at_socket || ktime_get_ns() < deadline)) {
 		unsigned long ready = wait_for_completion_timeout(
 			&event->ready, dma->data_open ? msecs_to_jiffies(2) :
 							msecs_to_jiffies(20));
@@ -401,16 +402,14 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 			dev_dbg(dev, "MD1 VMODEM consumed_uv=%d q4=%u/%u\n",
 				consumed_uv, q4_before, q4_after);
 		}
-		if (state == READY && !*at_socket) {
+		if (state == READY && !at_socket) {
 			dev_dbg(dev,
 				"MD1 READY verified at HS2; FS RX frames=%u RPC replies=%u\n",
 				rx[4], rpc_count);
-			ret = md1_port_connect(at_socket, true);
-			if (ret)
-				return ret;
+			at_socket = at_port;
 		}
-		if (*at_socket) {
-			ret = md1_at_command(dev, *at_socket, ap, rings,
+		if (at_socket) {
+			ret = md1_at_command(dev, at_socket, ap, rings,
 					     sequence, &commands_sent, dma,
 					     packet);
 			if (ret)
@@ -444,10 +443,10 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 					"MD1 ring RX: q=%u count=%u bytes=%u channel=%u sequence=%04x\n",
 					q, rx[q], bytes, header[2] & 0xffff,
 					header[2] >> 16);
-				if ((header[2] & 0xffff) == 10 && *at_socket) {
+				if ((header[2] & 0xffff) == 10 && state == READY) {
 					if (q != 5)
 						return -EPROTO;
-					ret = md1_at_receive(dev, *at_socket,
+					ret = md1_at_receive(dev, at_port,
 							     packet, bytes);
 					if (ret)
 						return ret;

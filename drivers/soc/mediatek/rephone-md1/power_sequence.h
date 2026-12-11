@@ -78,6 +78,9 @@ static int md1_check_policy(struct device *dev, void __iomem *infra)
 		for (f = 0; f < 4; f++) {
 			arm_smccc_smc(0xc200050b, 2, type[f], r, group[f], 0, 0,
 				      0, &res);
+			/* Preserve either preloader value accepted by BL31. */
+			if (r == 8 && f == 2 && res.a0 == 0xb6db6a)
+				continue;
 			if (res.a0 != expected_policy[r][f])
 				return dev_err_probe(
 					dev, -EPERM,
@@ -172,13 +175,12 @@ static int md1_pll(struct device *dev, void __iomem *pll, void __iomem *sw,
 }
 static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
 		   int count, void __iomem *spm, void __iomem *ap, int irq0,
-		   int irq1)
+		   int irq1, struct socket *fs_socket, struct socket *at_socket)
 {
 	struct device *dev = &pdev->dev;
 	struct md1_cldma dma = { .dev = dev };
 	void __iomem *md_commands;
 	bool md_bclk_changed = false;
-	struct socket *fs_socket = NULL, *at_socket = NULL;
 	struct md1_pmic_clock pmic = { 0 };
 	int dma_stopped = 0;
 	struct regulator *supply;
@@ -412,9 +414,6 @@ static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
 			"MD1 runtime IRQ mode enabled; ACK before dispatch\n");
 		dev_dbg(dev, "MD1 SPM before HS1 reply config=%08x\n",
 			readl(spm));
-		ret = md1_port_connect(&fs_socket, false);
-		if (ret)
-			goto stop;
 		ret = md1_runtime_reply(dev, ap, shared, pmic.control.map,
 					md_commands);
 		if (!ret) {
@@ -423,7 +422,7 @@ static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
 			ret = md1_runtime_receive(dev, ap, rings, &event,
 						  supply, pmic.control.map,
 						  md_commands, spm, fs_socket,
-						  hdr[2], &at_socket, &dma);
+						  hdr[2], at_socket, &dma);
 			runtime_rx = ret == 0;
 			md1_vmodem_readback(dev, pmic.control.map, "endpoint");
 			dev_dbg(dev, "MD1 VMODEM endpoint_uv=%d\n",
@@ -468,10 +467,6 @@ static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
 		ret = -ETIMEDOUT;
 	}
 stop:
-	if (at_socket)
-		sock_release(at_socket);
-	if (fs_socket)
-		sock_release(fs_socket);
 	md1_irq_quiesce(irq0, &o0);
 	md1_irq_quiesce(irq1, &o1);
 	dma_stopped = md1_cldma_stop_rx(&dma);
