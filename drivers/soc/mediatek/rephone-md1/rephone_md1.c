@@ -142,7 +142,7 @@ static int md1_resume(struct device *dev)
 }
 static DEFINE_SIMPLE_DEV_PM_OPS(md1_pm, md1_suspend, md1_resume);
 
-/* Only the pinned receiver profile is accepted. No raw CCIF access. */
+/* Only the two pinned handset profiles are accepted. No raw CCIF access. */
 static ssize_t speech_params_write(struct file *file, struct kobject *kobj,
 				   const struct bin_attribute *attr,
 				   char *buf, loff_t off, size_t count)
@@ -153,21 +153,34 @@ static ssize_t speech_params_write(struct file *file, struct kobject *kobj,
 		0xb0, 0xb6, 0xb1, 0xeb, 0xde, 0x75, 0xb2, 0x5a,
 		0xec, 0xb2, 0xb6, 0x0d, 0xd6, 0x4a, 0x0c, 0x9b
 	};
+	static const u8 handsfree[] = {
+		0x15, 0x4e, 0x78, 0x58, 0xe8, 0x7e, 0x46, 0x50,
+		0x2d, 0x6a, 0x8f, 0xa2, 0xd5, 0xbc, 0x34, 0xd0,
+		0x6b, 0xef, 0x76, 0x50, 0x89, 0x8b, 0x77, 0x4e,
+		0x7a, 0x7e, 0x57, 0xc4, 0xb3, 0xe4, 0x18, 0x7e,
+	};
 	struct md1 *md = dev_get_drvdata(kobj_to_dev(kobj));
+	bool speaker;
 	u8 digest[SHA256_DIGEST_SIZE];
 
 	if (off || count != SPH_PARAMS)
 		return -EINVAL;
 	sha256(buf, count, digest);
-	if (memcmp(digest, expected, sizeof(expected)))
+	speaker = !memcmp(digest, handsfree, sizeof(handsfree));
+	if (!speaker && memcmp(digest, expected, sizeof(expected)))
 		return -EINVAL;
 	mutex_lock(&md->speech_lock);
 	if (!md->speech->online || md->speech->phase != SPH_IDLE) {
 		mutex_unlock(&md->speech_lock);
 		return -EBUSY;
 	}
-	memcpy(md->speech->params, buf, count);
-	md->speech->loaded = true;
+	if (speaker) {
+		memcpy(md->speech->handsfree, buf, count);
+		md->speech->speaker_loaded = true;
+	} else {
+		memcpy(md->speech->params, buf, count);
+		md->speech->loaded = true;
+	}
 	mutex_unlock(&md->speech_lock);
 	return count;
 }
@@ -181,9 +194,9 @@ static ssize_t speech_show(struct device *dev, struct device_attribute *attr, ch
 
 	mutex_lock(&md->speech_lock);
 	ret = sysfs_emit(buf, "online=%u loaded=%u phase=%u tx=%u rx=%u ack=%04x "
-			 "timeouts=%u codecs=%u errors=%u\n",
+			 "timeouts=%u codecs=%u errors=%u speaker_loaded=%u\n",
 			 s->online, s->loaded, s->phase, s->tx, s->rx, s->last_ack,
-			 s->timeouts, s->codecs, s->errors);
+			 s->timeouts, s->codecs, s->errors, s->speaker_loaded);
 	mutex_unlock(&md->speech_lock);
 	return ret;
 }
@@ -192,7 +205,8 @@ static ssize_t speech_store(struct device *dev, struct device_attribute *attr,
 			    const char *buf, size_t count)
 {
 	struct md1 *md = dev_get_drvdata(dev);
-	bool on = sysfs_streq(buf, "gen93-receiver");
+	bool speaker = sysfs_streq(buf, "gen93-speaker");
+	bool on = speaker || sysfs_streq(buf, "gen93-receiver");
 	int ret;
 
 	if (!on && !sysfs_streq(buf, "off"))
@@ -200,8 +214,10 @@ static ssize_t speech_store(struct device *dev, struct device_attribute *attr,
 	mutex_lock(&md->speech_lock);
 	if (atomic_read(&md->sleep) != MD1_RUNNING)
 		ret = -EBUSY;
+	else if (on)
+		ret = md1_sph_start(md->speech, ktime_get_ns(), speaker);
 	else
-		ret = md1_sph_request(md->speech, ktime_get_ns(), on);
+		ret = md1_sph_request(md->speech, ktime_get_ns(), false);
 	mutex_unlock(&md->speech_lock);
 	if (ret)
 		return ret;
