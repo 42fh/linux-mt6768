@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/dts-v1/;
+/plugin/;
+
+/*
+ * Apply after the TD4321 panel and touchscreen with EINT1 are present.
+ * Retain the assembly on display blanking only, without enabling
+ * system suspend wake.
+ */
+&{/soc/dsi@14014000/panel@0} {
+	gigaset,retain-for-gestures;
+};
