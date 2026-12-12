@@ -396,10 +396,17 @@ static const struct snd_kcontrol_new rephone_audio_controls[] = {
 	SOC_DAPM_PIN_SWITCH("Earpiece"),
 };
 
+SND_SOC_DAILINK_DEFS(rephone_md1_rx,
+	DAILINK_COMP_ARRAY(COMP_CPU("UL_MONO_1")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
 static const struct snd_soc_dapm_widget rephone_audio_widgets[] = {
 	SND_SOC_DAPM_HP("Headphone", NULL),
 	SND_SOC_DAPM_SPK("Speaker", NULL),
 	SND_SOC_DAPM_SPK("Earpiece", NULL),
+	SND_SOC_DAPM_INPUT("MD1_TO_AFE"),
+	SND_SOC_DAPM_OUTPUT("AFE_TO_MD1"),
 };
 
 static const struct snd_soc_dapm_route rephone_audio_routes[] = {
@@ -407,6 +414,8 @@ static const struct snd_soc_dapm_route rephone_audio_routes[] = {
 	{"Headphone", NULL, "Headphone R"},
 	{"Speaker", NULL, "audio_out"},
 	{"Earpiece", NULL, "Receiver"},
+	{"AFE_TO_MD1", NULL, "PCM 2 Playback"},
+	{"PCM 2 Capture", NULL, "MD1_TO_AFE"},
 };
 
 static struct snd_soc_dai_link rephone_headphone_links[] = {
@@ -443,6 +452,27 @@ static struct snd_soc_dai_link rephone_headphone_links[] = {
 		.capture_only = 1,
 		.ops = &rephone_headphone_ops,
 		SND_SOC_DAILINK_REG(capture1),
+	},
+	{
+		.name = "MD1 Uplink",
+		.stream_name = "MD1 Uplink",
+		.trigger = { SND_SOC_DPCM_TRIGGER_PRE, SND_SOC_DPCM_TRIGGER_PRE },
+		.dynamic = 1,
+		.playback_only = 1,
+		SND_SOC_DAILINK_REG(playback2),
+	},
+	{
+		.name = "MD1 Downlink",
+		.stream_name = "MD1 Downlink",
+		.trigger = { SND_SOC_DPCM_TRIGGER_PRE, SND_SOC_DPCM_TRIGGER_PRE },
+		.dynamic = 1,
+		.capture_only = 1,
+		SND_SOC_DAILINK_REG(rephone_md1_rx),
+	},
+	{
+		.name = "PCM 2",
+		.no_pcm = 1,
+		SND_SOC_DAILINK_REG(pcm2),
 	},
 };
 
