@@ -26,7 +26,7 @@ static int md1_cldma_allocate(struct md1_cldma *d)
 	ret = dma_set_mask_and_coherent(d->dev, DMA_BIT_MASK(32));
 	if (ret)
 		return ret;
-	d->desc = dma_alloc_coherent(d->dev, 4096, &d->desc_dma, GFP_KERNEL);
+	d->desc = dma_alloc_coherent(d->dev, MD1_CLDMA_DESC_BYTES, &d->desc_dma, GFP_KERNEL);
 	if (!d->desc)
 		return -ENOMEM;
 	d->buffers = dma_alloc_coherent(
@@ -38,13 +38,13 @@ static int md1_cldma_allocate(struct md1_cldma *d)
 	if (ret)
 		return ret;
 	for (q = 0; q < 4; q++) {
-		ret = md1_cldma_tx_layout(d->desc + 128 + q * 64,
-					  d->desc_dma + 128 + q * 64, 4);
+		ret = md1_cldma_tx_layout(d->desc + MD1_CLDMA_TX_BASE + q * 64,
+					  d->desc_dma + MD1_CLDMA_TX_BASE + q * 64, 4);
 		if (ret)
 			return ret;
 	}
 	dev_dbg(d->dev,
-		"MD1 CLDMA allocated coherent32: descriptors=%pad buffers=%pad RX=8x3584 TX=4x4 empty\n",
+		"MD1 CLDMA allocated coherent32: descriptors=%pad buffers=%pad RX=512x3584 TX=4x4 empty\n",
 		&d->desc_dma, &d->buffer_dma);
 	return 0;
 }
@@ -62,7 +62,7 @@ static void md1_cldma_free(struct md1_cldma *d)
 			(MD1_CLDMA_RX_COUNT * MD1_CLDMA_RX_BYTES + 4 * 1536),
 			d->buffers, d->buffer_dma);
 	if (d->desc)
-		dma_free_coherent(d->dev, 4096, d->desc, d->desc_dma);
+		dma_free_coherent(d->dev, MD1_CLDMA_DESC_BYTES, d->desc, d->desc_dma);
 	d->buffers = NULL;
 	d->desc = NULL;
 }
@@ -112,7 +112,7 @@ static int md1_cldma_program(struct md1_cldma *d)
 	/* The entire coherent allocation and all next pointers are published before
   * the queue start command. Upper address nibbles are explicitly zero. */
 	for (q = 0; q < 4; q++) {
-		u32 addr = d->desc_dma + 128 + q * 64;
+		u32 addr = d->desc_dma + MD1_CLDMA_TX_BASE + q * 64;
 		writel(addr, d->pdn + q * 4);
 		writel(addr, d->ao + 4 + q * 4);
 	}
@@ -122,7 +122,7 @@ static int md1_cldma_program(struct md1_cldma *d)
 	writel(0, d->ao + 0x40c);
 	dma_wmb();
 	for (q = 0; q < 4; q++) {
-		u32 addr = d->desc_dma + 128 + q * 64;
+		u32 addr = d->desc_dma + MD1_CLDMA_TX_BASE + q * 64;
 		if (readl(d->pdn + q * 4) != addr ||
 		    readl(d->ao + 4 + q * 4) != addr)
 			return -EIO;

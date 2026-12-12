@@ -21,7 +21,7 @@ static int probe_ip_tx(struct md1_cldma *d, const u8 *p, unsigned len)
 {
 	unsigned slot = d->tx_count % 4;
 	unsigned off = MD1_CLDMA_RX_COUNT * MD1_CLDMA_RX_BYTES + slot * 1536;
-	u8 *g = d->desc + 128 + slot * 16;
+	u8 *g = d->desc + MD1_CLDMA_TX_BASE + slot * 16;
 	if (!d->data_open || !probe_ip_allowed(p, len, true, d->address))
 		return -EPERM;
 	if (READ_ONCE(g[0]) & 1)
@@ -69,7 +69,7 @@ static int probe_ip_rx(struct md1_cldma *d, struct socket *port)
 		len = g[12] + 256 * g[13];
 		if (len < 4 || len > MD1_CLDMA_RX_BYTES)
 			return -EPROTO;
-		if ((b[3] & 31) == d->netif &&
+		if (d->data_open && (b[3] & 31) == d->netif &&
 		    probe_ip_allowed(b + 4, len - 4, false, d->address)) {
 			if (d->wwan) {
 				md1_net_rx(d->wwan, b + 4, len - 4);
@@ -96,17 +96,25 @@ delivered:
 		WRITE_ONCE(g[0], 0x81);
 		d->rx_count++;
 	}
-	if (i) {
-		dma_wmb();
-		/* ccci_hif_cldma.c RX collect only resumes an inactive queue. */
-		if (!(readl(d->ao + 0x414) & 1)) {
-			writel(1, d->pdn + 0x408);
-			readl(d->pdn + 0x408);
-		}
-		/* Acknowledge only observed queue-zero DONE with IRQs still masked. */
-		if (readl(d->pdn + 0x830) & 1)
-			writel(1, d->pdn + 0x830);
-		writel(readl(d->pdn + 0x860), d->pdn + 0x860);
+	/* MediaTek MT6293 ccci_hif_cldma.c checks for an inactive DL
+	 * queue even after an empty pass. The hardware can exhaust the
+	 * ring just as the last descriptor is being given back.
+	 */
+	dma_wmb();
+	if (!(readl(d->ao + 0x414) & 1)) {
+		writel(1, d->pdn + 0x408);
+		readl(d->pdn + 0x408);
+		dev_info_once(d->dev, "MD1 CLDMA DL queue resumed\n");
 	}
+	/* On 6293 the raw queue-empty bit is eight positions above DONE.
+	 * Acknowledge only observed queue-zero events, with IRQs masked.
+	 */
+	done = readl(d->pdn + 0x830) & (BIT(8) | BIT(0));
+	if (done & BIT(8))
+		writel(BIT(8), d->pdn + 0x830);
+	if (done & BIT(0))
+		writel(BIT(0), d->pdn + 0x830);
+	if (done || i)
+		writel(readl(d->pdn + 0x860), d->pdn + 0x860);
 	return 0;
 }

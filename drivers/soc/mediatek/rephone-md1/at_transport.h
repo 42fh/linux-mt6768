@@ -12,14 +12,14 @@ static int md1_at_command(struct device *dev, struct socket *port,
 	struct kvec data = { .iov_base = command, .iov_len = 1500 };
 	struct msghdr message = { 0 };
 	int ret;
-	if (dma->data_open) {
+	if (w || dma->data_open) {
 		ret = probe_ip_rx(dma, port);
 		if (ret)
 			return ret;
 	}
 	/* Apply socket backpressure until the next queue slot is CPU-owned. */
 	if (!w && dma->data_open &&
-	    (READ_ONCE(dma->desc[128 + (dma->tx_count % 4) * 16]) & 1))
+	    (READ_ONCE(dma->desc[MD1_CLDMA_TX_BASE + (dma->tx_count % 4) * 16]) & 1))
 		return 0;
 	ret = kernel_recvmsg(port, &message, &data, 1, 1500, MSG_DONTWAIT);
 	if (ret == -EAGAIN) {
@@ -28,7 +28,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 		if (!w)
 			return 0;
 		if (dma->data_open &&
-		    !(READ_ONCE(dma->desc[128 + (dma->tx_count % 4) * 16]) & 1)) {
+		    !(READ_ONCE(dma->desc[MD1_CLDMA_TX_BASE + (dma->tx_count % 4) * 16]) & 1)) {
 			skb = skb_dequeue(&w->packets);
 			if (skb) {
 				if (!skb_linearize(skb) &&
@@ -78,7 +78,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 				dma->tx_count, dma->tx_bytes, dma->delivered,
 				dma->rx_bytes, readl(dma->pdn + 0x28),
 				readl(dma->ao + 0x414),
-				READ_ONCE(dma->desc[128]) & 1);
+				READ_ONCE(dma->desc[MD1_CLDMA_TX_BASE]) & 1);
 			return 0;
 		}
 		return w ? -EPROTO : probe_ip_tx(dma, command, ret);

@@ -4,7 +4,12 @@
  * Conservative 32-bit DMA addresses; no hardware commands in this codec.
  */
 #define MD1_CLDMA_GPD_SIZE 16
-#define MD1_CLDMA_RX_COUNT 8
+/* MT6293 normal DL ring from MediaTek ccci_hif_cldma.c. Keep the
+ * four bounded uplink rings separate from the entire receive chain.
+ */
+#define MD1_CLDMA_RX_COUNT 512
+#define MD1_CLDMA_TX_BASE (MD1_CLDMA_RX_COUNT * MD1_CLDMA_GPD_SIZE)
+#define MD1_CLDMA_DESC_BYTES (MD1_CLDMA_TX_BASE + 4 * 4 * MD1_CLDMA_GPD_SIZE)
 #define MD1_CLDMA_RX_BYTES 3584
 static void md1_cldma_le32(u8 *p, u32 v)
 {
