@@ -14,16 +14,19 @@ enum md1_sph_phase {
 	SPH_QUEUE_OFF, SPH_WAIT_OFF, SPH_FAULT
 };
 
+enum md1_sph_route { SPH_RECEIVER, SPH_SPEAKER, SPH_BT };
+
 struct md1_speech {
 	enum md1_sph_phase phase;
 	u64 deadline;
 	u64 lease;
 	u32 rx, tx, timeouts, last_ack, param, value;
-	bool online, loaded, published, speaker_loaded, speaker;
+	bool online, loaded, published, speaker_loaded, bt_loaded;
+	enum md1_sph_route route;
 	void __iomem *memory;
 	u32 index, codecs, errors;
 	u64 codec_deadline;
-	u8 params[SPH_PARAMS], handsfree[SPH_PARAMS];
+	u8 params[SPH_PARAMS], handsfree[SPH_PARAMS], bluetooth[SPH_PARAMS];
 };
 
 static void md1_sph_stop(struct md1_speech *s, u64 now)
@@ -58,13 +61,14 @@ static int md1_sph_request(struct md1_speech *s, u64 now, bool on)
 }
 
 /* Require an acknowledged stop before changing acoustic profiles. */
-static int md1_sph_start(struct md1_speech *s, u64 now, bool speaker)
+static int md1_sph_start(struct md1_speech *s, u64 now, enum md1_sph_route route)
 {
-	if (speaker && !s->speaker_loaded)
+	if ((route == SPH_SPEAKER && !s->speaker_loaded) ||
+	    (route == SPH_BT && !s->bt_loaded) || (unsigned int)route > SPH_BT)
 		return -EINVAL;
-	if (s->phase != SPH_IDLE && s->speaker != speaker)
+	if (s->phase != SPH_IDLE && s->route != route)
 		return -EBUSY;
-	s->speaker = speaker;
+	s->route = route;
 	return md1_sph_request(s, now, true);
 }
 
@@ -140,7 +144,12 @@ static void md1_sph_tick(struct md1_speech *s, u64 now, void __iomem *ap,
 		md1_put32(frame + 16, 0x0019a2a2);
 		frame[20] = 128;
 		if (!s->published) {
-			const u8 *profile = s->speaker ? s->handsfree : s->params;
+			const u8 *profile = s->params;
+
+			if (s->route == SPH_SPEAKER)
+				profile = s->handsfree;
+			else if (s->route == SPH_BT)
+				profile = s->bluetooth;
 
 			if (md1_sph_params(s->memory, profile, &s->index)) {
 				s->errors++;
