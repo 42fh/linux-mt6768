@@ -25,9 +25,12 @@ static irqreturn_t md1_power_irq(int irq, void *data)
 			disable_irq_nosync(irq);
 		return IRQ_HANDLED;
 	}
-	/* MT6293 has24 channels; only lower16 are normal-data ACK bits. */
-	writel(bits & 0xffff, o->ap + 0x14);
-	if (bits & 0xffff0000) {
+	/* Combine normal data ACK with the peer notification from
+	 * modem_sys1.c:md_cd_ccif_isr. The AP stays awake while bound.
+	 * Leave all fault bits sticky for the shutdown path.
+	 */
+	writel(bits & (GENMASK(15, 0) | MD1_CCIF_PEER_WAKE), o->ap + 0x14);
+	if (bits & MD1_CCIF_FATAL) {
 		/* Unknown/exception notification: freeze the level until bounded cleanup. */
 		if (!xchg(&o->masked, true))
 			disable_irq_nosync(irq);

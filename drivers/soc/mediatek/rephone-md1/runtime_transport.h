@@ -590,8 +590,10 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 				}
 			}
 		}
-		if (pending & 0x005e0000) {
-			dev_dbg(dev,
+		if (pending & MD1_CCIF_PEER_WAKE)
+			dev_info_once(dev, "MD1 CCIF peer wake acknowledged\n");
+		if (pending & MD1_CCIF_FATAL) {
+			dev_err(dev,
 				"MD1 exception notification after runtime reply: %08x\n",
 				pending);
 			return -EIO;
