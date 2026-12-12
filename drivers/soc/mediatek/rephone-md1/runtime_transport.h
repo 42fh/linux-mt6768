@@ -332,7 +332,6 @@ static int md1_ring_take(struct md1_ring *ring, u32 header[4], u32 *bytes,
 #include "at_transport.h"
 #ifndef MD1_TRANSPORT_HOST_TEST
 #include <linux/slab.h>
-#include "speech_transport.h"
 #endif
 #include "rx_event.h"
 static void md1_latency_summary(struct device *dev, u32 count, u64 began,
@@ -366,9 +365,6 @@ static int md1_park(struct md1 *md, struct md1_cldma *d,
 		    !(readl(d->pdn + 0x28) & 15) && md1_retained(d);
 	unsigned int i;
 
-	mutex_lock(&md->speech_lock);
-	idle = idle && md->speech->phase == SPH_IDLE;
-	mutex_unlock(&md->speech_lock);
 	for (i = 0; idle && i < 4; i++)
 		if (READ_ONCE(d->desc[MD1_CLDMA_TX_BASE + i * 16]) & 1)
 			idle = false;
@@ -472,14 +468,6 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 			if (ret)
 				return ret == 1 ? 0 : ret;
 		}
-#ifndef MD1_TRANSPORT_HOST_TEST
-		if (state == READY && dma->wwan) {
-			mutex_lock(&md->speech_lock);
-			md->speech->online = true;
-			md1_sph_tick(md->speech, ktime_get_ns(), ap, &rings[0], sequence);
-			mutex_unlock(&md->speech_lock);
-		}
-#endif
 		if (!ready)
 			continue;
 		pending = md1_rx_event_take(event);
@@ -508,13 +496,6 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 					"MD1 ring RX: q=%u count=%u bytes=%u channel=%u sequence=%04x\n",
 					q, rx[q], bytes, header[2] & 0xffff,
 					header[2] >> 16);
-#ifndef MD1_TRANSPORT_HOST_TEST
-				if (q == 0 && (header[2] & 0xffff) == 4 && state == READY) {
-					mutex_lock(&md->speech_lock);
-					md1_sph_rx(md->speech, header, bytes);
-					mutex_unlock(&md->speech_lock);
-				}
-#endif
 				if ((header[2] & 0xffff) == 10 && state == READY) {
 					if (q != 5)
 						return -EPROTO;
