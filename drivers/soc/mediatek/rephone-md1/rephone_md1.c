@@ -17,6 +17,7 @@ enum md1_sleep_state {
 	MD1_RUNNING, MD1_REQUEST, MD1_PARKED, MD1_INTERRUPTED, MD1_BUSY,
 };
 
+struct md1_speech;
 struct md1 {
 	struct platform_device *pdev;
 	struct task_struct *worker;
@@ -25,6 +26,8 @@ struct md1 {
 	void __iomem *spm, *ap;
 	int count, irq0, irq1;
 	struct notifier_block pm;
+	struct mutex speech_lock;
+	struct md1_speech *speech;
 	atomic_t sleep;
 	wait_queue_head_t gate;
 };
@@ -37,6 +40,9 @@ static int md1_worker(void *arg)
 	int ret = md1_run(md->pdev, md->clocks, md->count, md->spm, md->ap,
 			  md->irq0, md->irq1, md->fs, md->at);
 
+	mutex_lock(&md->speech_lock);
+	md->speech->online = false;
+	mutex_unlock(&md->speech_lock);
 	kernel_sock_shutdown(md->at, SHUT_RDWR);
 	kernel_sock_shutdown(md->fs, SHUT_RDWR);
 	if (ret)
@@ -134,6 +140,46 @@ static int md1_resume(struct device *dev)
 }
 static DEFINE_SIMPLE_DEV_PM_OPS(md1_pm, md1_suspend, md1_resume);
 
+/* Root-only diagnostic. No raw CCCI data or user-provided payloads. */
+static ssize_t speech_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct md1 *md = dev_get_drvdata(dev);
+	struct md1_speech s;
+
+	mutex_lock(&md->speech_lock);
+	s = *md->speech;
+	mutex_unlock(&md->speech_lock);
+	return sysfs_emit(buf, "online=%u phase=%u tx=%u rx=%u ack=%04x param=%u value=%u timeouts=%u\n",
+			  s.online, s.phase, s.tx, s.rx, s.last_ack, s.param, s.value, s.timeouts);
+}
+
+static ssize_t speech_store(struct device *dev, struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	struct md1 *md = dev_get_drvdata(dev);
+	bool on = sysfs_streq(buf, "handset-8k");
+	int ret;
+
+	if (!on && !sysfs_streq(buf, "off"))
+		return -EINVAL;
+	mutex_lock(&md->speech_lock);
+	if (atomic_read(&md->sleep) != MD1_RUNNING)
+		ret = -EBUSY;
+	else
+		ret = md1_sph_request(md->speech, ktime_get_ns(), on);
+	mutex_unlock(&md->speech_lock);
+	if (ret)
+		return ret;
+	return count;
+}
+static DEVICE_ATTR_ADMIN_RW(speech);
+
+static struct attribute *md1_attrs[] = {
+	&dev_attr_speech.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(md1);
+
 static int rephone_ccif_probe(struct platform_device *pdev)
 {
 	struct md1 *md;
@@ -201,6 +247,10 @@ static int rephone_ccif_probe(struct platform_device *pdev)
 	md = devm_kzalloc(&pdev->dev, sizeof(*md), GFP_KERNEL);
 	if (!md)
 		return -ENOMEM;
+	md->speech = devm_kzalloc(&pdev->dev, sizeof(*md->speech), GFP_KERNEL);
+	if (!md->speech)
+		return -ENOMEM;
+	mutex_init(&md->speech_lock);
 	md->pdev = pdev;
 	md->clocks = clocks;
 	md->count = count;
@@ -253,6 +303,7 @@ static struct platform_driver rephone_ccif_driver = {
 	.remove = md1_stop_worker,
 	.shutdown = md1_stop_worker,
 	.driver = {
+		.dev_groups = md1_groups,
 		.pm = pm_sleep_ptr(&md1_pm),
 		.name = "rephone-md1",
 		.of_match_table = rephone_ccif_match,
