@@ -6,7 +6,8 @@ static int md1_at_command(struct device *dev, struct socket *port,
 			  struct md1_sequence *seq, unsigned int *sent,
 			  struct md1_cldma *dma, u8 *command)
 {
-	u8 frame[80] = { 0 };
+	struct md1_wwan *w = dma->wwan;
+	u8 frame[272] = { 0 };
 	u32 bytes;
 	struct kvec data = { .iov_base = command, .iov_len = 1500 };
 	struct msghdr message = { 0 };
@@ -17,26 +18,61 @@ static int md1_at_command(struct device *dev, struct socket *port,
 			return ret;
 	}
 	/* Apply socket backpressure until the next queue slot is CPU-owned. */
-	if (dma->data_open &&
+	if (!w && dma->data_open &&
 	    (READ_ONCE(dma->desc[128 + (dma->tx_count % 4) * 16]) & 1))
 		return 0;
 	ret = kernel_recvmsg(port, &message, &data, 1, 1500, MSG_DONTWAIT);
-	if (ret == -EAGAIN)
-		return 0;
+	if (ret == -EAGAIN) {
+		struct sk_buff *skb;
+
+		if (!w)
+			return 0;
+		if (dma->data_open &&
+		    !(READ_ONCE(dma->desc[128 + (dma->tx_count % 4) * 16]) & 1)) {
+			skb = skb_dequeue(&w->packets);
+			if (skb) {
+				if (!skb_linearize(skb) &&
+				    !probe_ip_tx(dma, skb->data, skb->len))
+					dev_sw_netstats_tx_add(w->net, 1, skb->len);
+				else
+					dev_core_stats_tx_dropped_inc(w->net);
+				consume_skb(skb);
+			}
+		}
+		skb = skb_dequeue(&w->commands);
+		if (!skb)
+			return 0;
+		ret = skb->len;
+		if (skb_copy_bits(skb, 0, command, ret)) {
+			kfree_skb(skb);
+			return -EIO;
+		}
+		consume_skb(skb);
+		goto send;
+	}
 	if (ret < 0)
 		return ret;
 	if (message.msg_flags & MSG_TRUNC)
 		return -EPROTO;
+	if (ret == 4 && !memcmp(command, "WWAN", 4) && !w &&
+	    !dma->data_open && *sent >= 12)
+		return md1_wwan_create(dma);
 	if (ret == 9 && command[8] <= 20 && command[8] != 8 &&
-	    !memcmp(command, "IPON", 4) && *sent >= 24 && !dma->data_open) {
+	    !memcmp(command, "IPON", 4) && (w || *sent >= 24) && !dma->data_open) {
 		memcpy(dma->address, command + 4, 4);
 		dma->netif = command[8];
 		dma->data_open = true;
+		if (w)
+			netif_carrier_on(w->net);
 		return 0;
 	}
 	if (dma->data_open) {
 		if (ret == 5 && !memcmp(command, "IPOFF", 5)) {
 			dma->data_open = false;
+			if (w) {
+				netif_carrier_off(w->net);
+				skb_queue_purge(&w->packets);
+			}
 			dev_dbg(dev,
 				"MD1 IP totals TX=%u/%u RX=%u/%u UL=%x DL=%x HWO=%u\n",
 				dma->tx_count, dma->tx_bytes, dma->delivered,
@@ -45,12 +81,14 @@ static int md1_at_command(struct device *dev, struct socket *port,
 				READ_ONCE(dma->desc[128]) & 1);
 			return 0;
 		}
-		return probe_ip_tx(dma, command, ret);
+		return w ? -EPROTO : probe_ip_tx(dma, command, ret);
 	}
 	if (ret > 64)
 		return -EPROTO;
 	if (ret == 4 && !memcmp(command, "DONE", 4) && *sent > 0)
 		return 1;
+	if (w)
+		return -EPROTO;
 	if (!(ret == 17 && !memcmp(command, "AT+EAPNACT=0,0,1\r", 17)) &&
 	    !(ret == 20 && !memcmp(command, "AT+EPDN=0,\"ifst\",20\r", 20)) &&
 	    !(ret == 13 && !memcmp(command, "AT+CGACT=1,1\r", 13)) &&
@@ -113,6 +151,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 	    !(ret == 7 && !memcmp(command, "AT+CSQ\r", 7)) &&
 	    !(ret == 10 && !memcmp(command, "AT+ESIMS?\r", 10)))
 		return -EPROTO;
+send:
 	bytes = 16 + ret;
 	md1_put32(frame + 4, bytes);
 	md1_put32(frame + 8, 12);
@@ -130,7 +169,8 @@ static int md1_at_command(struct device *dev, struct socket *port,
 	return 0;
 }
 
-static int md1_at_receive(struct device *dev, struct socket *port, u8 *frame,
+static int md1_at_receive(struct device *dev, struct socket *port,
+			  struct md1_cldma *dma, u8 *frame,
 			  u32 bytes)
 {
 	struct kvec data = { .iov_base = frame + 16, .iov_len = bytes - 16 };
@@ -140,6 +180,8 @@ static int md1_at_receive(struct device *dev, struct socket *port, u8 *frame,
 		return -EPROTO;
 	dev_dbg(dev, "MD1 AT RX q=5 channel=10 bytes=%u sequence=%04x\n",
 		bytes - 16, md1_u32(frame + 8) >> 16);
+	if (dma->wwan)
+		return md1_port_rx(dma->wwan, frame + 16, bytes - 16);
 	ret = kernel_sendmsg(port, &msg, &data, 1, data.iov_len);
 	return ret == data.iov_len ? 0 : (ret < 0 ? ret : -EIO);
 }

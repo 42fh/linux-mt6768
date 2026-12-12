@@ -15,6 +15,7 @@ struct md1_cldma {
 	u32 old_cfg, old_mtu, old_ctrl;
 	bool programmed, quiesced;
 	unsigned tx_count, rx_count, delivered, tx_bytes, rx_bytes;
+	struct md1_wwan *wwan;
 	bool data_open;
 	u8 address[4], netif;
 };

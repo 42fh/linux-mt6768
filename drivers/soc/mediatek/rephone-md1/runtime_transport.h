@@ -446,7 +446,7 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 				if ((header[2] & 0xffff) == 10 && state == READY) {
 					if (q != 5)
 						return -EPROTO;
-					ret = md1_at_receive(dev, at_port,
+					ret = md1_at_receive(dev, at_port, dma,
 							     packet, bytes);
 					if (ret)
 						return ret;

@@ -4,10 +4,12 @@
  * mtk_ccci_common.h. Raw IPv4 in TGPD with negotiated netif, four-byte LHIF on RX.
  * Filter by the active IPv4 address. Retain all DMA buffers through verified stop.
  */
+#include "wwan_transport.h"
+
 static bool probe_ip_allowed(const u8 *p, unsigned len, bool tx,
 			     const u8 *address)
 {
-	/* The dedicated TUN owns a single IPv4 address. Match it in both
+	/* The negotiated bearer owns a single IPv4 address. Match it in both
   * directions and reject invalid lengths before transferring ownership. */
 	return len >= 20 && len <= 1500 && (p[0] >> 4) == 4 &&
 	       (p[0] & 15) >= 5 && (p[0] & 15) * 4U <= len &&
@@ -69,6 +71,10 @@ static int probe_ip_rx(struct md1_cldma *d, struct socket *port)
 			return -EPROTO;
 		if ((b[3] & 31) == d->netif &&
 		    probe_ip_allowed(b + 4, len - 4, false, d->address)) {
+			if (d->wwan) {
+				md1_net_rx(d->wwan, b + 4, len - 4);
+				goto delivered;
+			}
 			struct kvec data = { .iov_base = b + 4,
 					     .iov_len = len - 4 };
 			struct msghdr msg = { .msg_flags = MSG_NOSIGNAL |
@@ -78,6 +84,7 @@ static int probe_ip_rx(struct md1_cldma *d, struct socket *port)
 				break;
 			if (ret != len - 4)
 				return ret < 0 ? ret : -EIO;
+delivered:
 			d->delivered++;
 			d->rx_bytes += len - 4;
 		} else if (d->rx_count < 128)

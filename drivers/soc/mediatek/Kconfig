@@ -91,7 +91,7 @@ config MTK_SOCINFO
 
 config REPHONE_MD1
 	tristate "Rephone staged MD1 cellular transport (experimental)"
-	depends on ARM64 && ARCH_MEDIATEK && OF && UNIX && REGULATOR && m
+	depends on ARM64 && ARCH_MEDIATEK && OF && UNIX && REGULATOR && WWAN && m
 	help
 	  Enable the handset-specific CCIF and CLDMA transport. Requires
 	  matched boot firmware, reserved memory and userspace services.

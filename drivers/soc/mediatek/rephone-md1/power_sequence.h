@@ -423,6 +423,7 @@ static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
 						  supply, pmic.control.map,
 						  md_commands, spm, fs_socket,
 						  hdr[2], at_socket, &dma);
+			md1_wwan_destroy(dma.wwan);
 			runtime_rx = ret == 0;
 			md1_vmodem_readback(dev, pmic.control.map, "endpoint");
 			dev_dbg(dev, "MD1 VMODEM endpoint_uv=%d\n",
