@@ -333,6 +333,7 @@ static int md1_ring_take(struct md1_ring *ring, u32 header[4], u32 *bytes,
 #ifndef MD1_TRANSPORT_HOST_TEST
 #include <linux/slab.h>
 #endif
+#include "speech_control.h"
 #include "rx_event.h"
 static void md1_latency_summary(struct device *dev, u32 count, u64 began,
 				u64 first, u64 last, u64 gap)
@@ -400,6 +401,7 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 	struct socket *at_socket = NULL;
 	unsigned int commands_sent = 0;
 	int consumed_uv = 0;
+	u64 alive_deadline = 0;
 	u32 q4_before = 0, q4_after = 0;
 	u32 header[4], bytes, pending, rx[8] = { 0 }, rpc_count = 0, socket,
 				       kind;
@@ -468,6 +470,17 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 			if (ret)
 				return ret == 1 ? 0 : ret;
 		}
+		if (alive_deadline && state == READY) {
+			ret = md1_speech_reply(ap, &rings[0], sequence);
+			if (!ret) {
+				dev_info(dev, "MD1 speech alive acknowledged\n");
+				alive_deadline = 0;
+			} else if ((ret != -EBUSY && ret != -ENOSPC) ||
+				   ktime_get_ns() >= alive_deadline) {
+				dev_warn(dev, "MD1 speech alive reply failed: %d\n", ret);
+				alive_deadline = 0;
+			}
+		}
 		if (!ready)
 			continue;
 		pending = md1_rx_event_take(event);
@@ -496,6 +509,9 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 					"MD1 ring RX: q=%u count=%u bytes=%u channel=%u sequence=%04x\n",
 					q, rx[q], bytes, header[2] & 0xffff,
 					header[2] >> 16);
+				if (state == READY && !alive_deadline &&
+				    md1_speech_alive(q, header, bytes))
+					alive_deadline = ktime_get_ns() + 500000000ULL;
 				if ((header[2] & 0xffff) == 10 && state == READY) {
 					if (q != 5)
 						return -EPROTO;
