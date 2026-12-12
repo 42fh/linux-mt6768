@@ -8,6 +8,7 @@
 #include <linux/timekeeping.h>
 #endif
 #include "ccb_layout.h"
+#include "speech_memory.h"
 struct md1_ring {
 	void __iomem *base;
 	u32 rx, tx;
@@ -44,6 +45,9 @@ static int md1_rings_init(struct device *dev, void __iomem *shared,
 {
 	const u32 exp[8] = { 12288, 32768, 8192, 0, 0, 0, 8192, 0 };
 	int ret;
+	ret = md1_audio_init(shared);
+	if (ret)
+		return ret;
 	md1_ccb_init(shared);
 	dev_dbg(dev,
 		"MD1 CCB control initialized: 20 configs, offsets0/18/19, data bytes=178000\n");
@@ -113,6 +117,7 @@ static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 		0, 0, 0, 0
 	}; /* normal boot, idle logging, RX control channel0 */
 	const u32 exception[2] = { 0x40000000, 0x10000 };
+	const u32 audio[2] = { 0x40000000 + MD1_AUDIO_OFFSET, MD1_AUDIO_SIZE };
 	const u32 normal[2] = { 0x40028000, 0xb0140 },
 		  exp[2] = { 0x400dc400, 0x1e400 };
 	const u32 dhl[2] = { 0x46200000, 0x1400000 }, mtee_disabled[1] = { 0 };
@@ -130,7 +135,7 @@ static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 			return -EPROTONOSUPPORT;
 		if ((state & 15) == 2 && i != 0 && i != 1 && i != 2 && i != 7 &&
 		    i != 9 && i != 10 && i != 11 && i != 13 && i != 15 &&
-		    i != 16 && i != 27 && i != 28 && i != 32)
+		    i != 16 && i != MD1_AUDIO_FEATURE && i != 27 && i != 28 && i != 32)
 			return -EOPNOTSUPP;
 		if ((state & 15) != 0 && (state & 15) != 2 && (state & 15) != 3)
 			return -EPROTONOSUPPORT;
@@ -199,6 +204,12 @@ static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 				state = 2;
 				data = dhl;
 				words = 2;
+				break;
+			case MD1_AUDIO_FEATURE:
+				state = 2;
+				data = audio;
+				words = 2;
+				dev_info(dev, "MD1 Gen93 audio feature 26 selected\n");
 				break;
 			case 27:
 				state = 2;
