@@ -5,6 +5,7 @@
  */
 #include "rx_event.h"
 struct md1_irq_observation {
+	struct md1 *md;
 	atomic_t count;
 	void __iomem *ap;
 	u32 channels;
@@ -26,7 +27,7 @@ static irqreturn_t md1_power_irq(int irq, void *data)
 		return IRQ_HANDLED;
 	}
 	/* Combine normal data ACK with the peer notification from
-	 * modem_sys1.c:md_cd_ccif_isr. The AP stays awake while bound.
+	 * modem_sys1.c:md_cd_ccif_isr. Retain wake events while parked.
 	 * Leave all fault bits sticky for the shutdown path.
 	 */
 	writel(bits & (GENMASK(15, 0) | MD1_CCIF_PEER_WAKE), o->ap + 0x14);
@@ -36,6 +37,11 @@ static irqreturn_t md1_power_irq(int irq, void *data)
 			disable_irq_nosync(irq);
 	}
 	md1_rx_event_notify(event, bits);
+	/* Cover the interval between worker park and suspend_device_irqs().
+	 * After that the irq core handles wake without dispatching here.
+	 */
+	if (atomic_cmpxchg(&o->md->sleep, MD1_PARKED, MD1_INTERRUPTED) == MD1_PARKED)
+		pm_system_wakeup();
 	return IRQ_HANDLED;
 }
 static void md1_irq_runtime_enable(int irq, struct md1_irq_observation *o,

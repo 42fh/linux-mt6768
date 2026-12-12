@@ -184,8 +184,10 @@ static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
 	struct md1_pmic_clock pmic = { 0 };
 	int dma_stopped = 0;
 	struct regulator *supply;
-	struct md1_irq_observation o0 = { .count = ATOMIC_INIT(0), .ap = ap };
-	struct md1_irq_observation o1 = { .count = ATOMIC_INIT(0), .ap = ap };
+	struct md1_irq_observation o0 = { .count = ATOMIC_INIT(0), .ap = ap,
+					   .md = platform_get_drvdata(pdev) };
+	struct md1_irq_observation o1 = { .count = ATOMIC_INIT(0), .ap = ap,
+					   .md = platform_get_drvdata(pdev) };
 	void __iomem *infra, *top, *mixed, *pll, *sw, *boot, *rgu, *shared,
 		*stats;
 	void __iomem *cldma_ao, *cldma_pdn, *dhl, *devapc, *mdccif;

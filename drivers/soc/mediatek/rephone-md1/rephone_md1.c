@@ -11,7 +11,11 @@
 #include <linux/io.h>
 #include <linux/interrupt.h>
 #include <linux/delay.h>
-#include "power_sequence.h"
+#include <linux/suspend.h>
+
+enum md1_sleep_state {
+	MD1_RUNNING, MD1_REQUEST, MD1_PARKED, MD1_INTERRUPTED, MD1_BUSY,
+};
 
 struct md1 {
 	struct platform_device *pdev;
@@ -20,7 +24,12 @@ struct md1 {
 	struct clk_bulk_data *clocks;
 	void __iomem *spm, *ap;
 	int count, irq0, irq1;
+	struct notifier_block pm;
+	atomic_t sleep;
+	wait_queue_head_t gate;
 };
+
+#include "power_sequence.h"
 
 static int md1_worker(void *arg)
 {
@@ -51,12 +60,79 @@ static void md1_stop_worker(struct platform_device *pdev)
 	}
 }
 
+/* Stop at a frame boundary BEFORE freezing the socket servers. The
+ * device callback alone would be too late for a pending FS exchange.
+ * The PM notifier chain rolls back earlier clients on prepare failure,
+ * but the failing client must undo its own request.
+ */
+static void md1_unpark(struct md1 *md)
+{
+	atomic_set_release(&md->sleep, MD1_RUNNING);
+	wake_up_all(&md->gate);
+}
+
+static int md1_prepare(struct notifier_block *nb, unsigned long action, void *arg)
+{
+	struct md1 *md = container_of(nb, struct md1, pm);
+
+	switch (action) {
+	case PM_SUSPEND_PREPARE:
+		if (atomic_cmpxchg(&md->sleep, MD1_RUNNING, MD1_REQUEST) != MD1_RUNNING)
+			return notifier_from_errno(-EBUSY);
+		if (!wait_event_timeout(md->gate,
+					atomic_read(&md->sleep) != MD1_REQUEST,
+					msecs_to_jiffies(500)) ||
+		    atomic_read_acquire(&md->sleep) != MD1_PARKED) {
+			md1_unpark(md);
+			return notifier_from_errno(-EBUSY);
+		}
+		break;
+	case PM_POST_SUSPEND:
+		md1_unpark(md);
+		break;
+	case PM_HIBERNATION_PREPARE:
+	case PM_RESTORE_PREPARE:
+		return notifier_from_errno(-EBUSY);
+	}
+	return NOTIFY_OK;
+}
+
+static void md1_unregister_pm(void *arg)
+{
+	struct md1 *md = arg;
+
+	unregister_pm_notifier(&md->pm);
+	md1_unpark(md);
+}
+
 static int md1_suspend(struct device *dev)
 {
-	/* No suspend/resume handshake with MD1 is qualified. */
-	return -EBUSY;
+	struct md1 *md = dev_get_drvdata(dev);
+	int ret;
+
+	if (atomic_read_acquire(&md->sleep) != MD1_PARKED)
+		return -EBUSY;
+	ret = enable_irq_wake(md->irq0);
+	if (ret)
+		return ret;
+	ret = enable_irq_wake(md->irq1);
+	if (ret) {
+		disable_irq_wake(md->irq0);
+		return ret;
+	}
+	dev_info(dev, "MD1 parked, CCIF wake armed\n");
+	return 0;
 }
-static DEFINE_SIMPLE_DEV_PM_OPS(md1_pm, md1_suspend, NULL);
+
+static int md1_resume(struct device *dev)
+{
+	struct md1 *md = dev_get_drvdata(dev);
+	int ret = disable_irq_wake(md->irq1);
+	int other = disable_irq_wake(md->irq0);
+
+	return ret ?: other;
+}
+static DEFINE_SIMPLE_DEV_PM_OPS(md1_pm, md1_suspend, md1_resume);
 
 static int rephone_ccif_probe(struct platform_device *pdev)
 {
@@ -150,6 +226,14 @@ static int rephone_ccif_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	init_waitqueue_head(&md->gate);
+	md->pm.notifier_call = md1_prepare;
+	ret = register_pm_notifier(&md->pm);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(&pdev->dev, md1_unregister_pm, md);
+	if (ret)
+		return ret;
 	md->worker = kthread_create(md1_worker, md, "rephone-md1");
 	if (IS_ERR(md->worker))
 		return PTR_ERR(md->worker);

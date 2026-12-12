@@ -343,6 +343,50 @@ static void md1_latency_summary(struct device *dev, u32 count, u64 began,
 		last ? (last - began) / 1000 : 0, gap / 1000,
 		(ktime_get_ns() - began) / 1000000);
 }
+#ifndef MD1_TRANSPORT_HOST_TEST
+/* Only retained MT6768 transport state is supported. Never rewind a
+ * running GPD chain or synthesize a replacement DMA address on resume.
+ */
+static bool md1_retained(struct md1_cldma *d)
+{
+	return readl(d->ao + 0x404) == (u32)d->desc_dma &&
+	       !readl(d->ao + 0x40c) && !readl(d->pdn + 0x10) &&
+	       readl(d->pdn) == (u32)d->desc_dma + MD1_CLDMA_TX_BASE &&
+	       readl(d->ao + 0x418) == MD1_CLDMA_RX_BYTES &&
+	       (readl(d->ao + 0x400) & 1);
+}
+
+static int md1_park(struct md1 *md, struct md1_cldma *d,
+		    struct md1_rx_event *event)
+{
+	struct md1_wwan *w = d->wwan;
+	bool idle = w && !d->data_open && skb_queue_empty(&w->commands) &&
+		    skb_queue_empty(&w->packets) && !atomic_read(&event->pending) &&
+		    !(readl(d->pdn + 0x28) & 15) && md1_retained(d);
+	unsigned int i;
+
+	for (i = 0; idle && i < 4; i++)
+		if (READ_ONCE(d->desc[MD1_CLDMA_TX_BASE + i * 16]) & 1)
+			idle = false;
+	if (atomic_cmpxchg(&md->sleep, MD1_REQUEST,
+			   idle ? MD1_PARKED : MD1_BUSY) != MD1_REQUEST)
+		return 0;
+	if (idle && atomic_read(&event->pending))
+		atomic_cmpxchg(&md->sleep, MD1_PARKED, MD1_INTERRUPTED);
+	wake_up_all(&md->gate);
+	if (!idle)
+		return 0;
+	wait_event(md->gate, atomic_read_acquire(&md->sleep) < MD1_PARKED ||
+		   kthread_should_stop());
+	if (!md1_retained(d)) {
+		dev_err(d->dev, "MD1 lost CLDMA state during sleep\n");
+		return -EIO;
+	}
+	dev_info(d->dev, "MD1 worker resumed, CLDMA retained\n");
+	return 0;
+}
+#endif
+
 static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 			       struct md1_ring *rings,
 			       struct md1_rx_event *event,
@@ -378,6 +422,15 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 		unsigned long ready = wait_for_completion_timeout(
 			&event->ready, dma->data_open ? msecs_to_jiffies(2) :
 							msecs_to_jiffies(20));
+#ifndef MD1_TRANSPORT_HOST_TEST
+		struct md1 *md = dev_get_drvdata(dev);
+
+		if (unlikely(atomic_read(&md->sleep) == MD1_REQUEST)) {
+			ret = md1_park(md, dma, event);
+			if (ret)
+				return ret;
+		}
+#endif
 		/* MT6768 D2H_EXCEPTION_INIT is sticky until the exception handshake.
    * Check before accepting an AT command, even when the data IRQ is quiet.
    */
