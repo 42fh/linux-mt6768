@@ -2,6 +2,7 @@
 /* Rephone MT6768 modem transport for the staged UART boot chain.
  * AP register offsets follow vendor eccci/mt6768/ccif_hif_platform.h.
  */
+#include <crypto/sha2.h>
 #include <linux/module.h>
 #include <linux/kthread.h>
 #include <linux/sched/task.h>
@@ -17,6 +18,7 @@ enum md1_sleep_state {
 	MD1_RUNNING, MD1_REQUEST, MD1_PARKED, MD1_INTERRUPTED, MD1_BUSY,
 };
 
+struct md1_speech;
 struct md1 {
 	struct platform_device *pdev;
 	struct task_struct *worker;
@@ -25,6 +27,9 @@ struct md1 {
 	void __iomem *spm, *ap;
 	int count, irq0, irq1;
 	struct notifier_block pm;
+	bool audio_feature;
+	struct mutex speech_lock;
+	struct md1_speech *speech;
 	atomic_t sleep;
 	wait_queue_head_t gate;
 };
@@ -37,6 +42,9 @@ static int md1_worker(void *arg)
 	int ret = md1_run(md->pdev, md->clocks, md->count, md->spm, md->ap,
 			  md->irq0, md->irq1, md->fs, md->at);
 
+	mutex_lock(&md->speech_lock);
+	md->speech->online = false;
+	mutex_unlock(&md->speech_lock);
 	kernel_sock_shutdown(md->at, SHUT_RDWR);
 	kernel_sock_shutdown(md->fs, SHUT_RDWR);
 	if (ret)
@@ -134,6 +142,86 @@ static int md1_resume(struct device *dev)
 }
 static DEFINE_SIMPLE_DEV_PM_OPS(md1_pm, md1_suspend, md1_resume);
 
+/* Only the pinned receiver profile is accepted. No raw CCIF access. */
+static ssize_t speech_params_write(struct file *file, struct kobject *kobj,
+				   const struct bin_attribute *attr,
+				   char *buf, loff_t off, size_t count)
+{
+	static const u8 expected[] = {
+		0xb6, 0x78, 0x60, 0x18, 0x91, 0x4e, 0x44, 0xd2,
+		0x66, 0xbf, 0x70, 0xfc, 0x17, 0xe8, 0xf8, 0xb3,
+		0xb0, 0xb6, 0xb1, 0xeb, 0xde, 0x75, 0xb2, 0x5a,
+		0xec, 0xb2, 0xb6, 0x0d, 0xd6, 0x4a, 0x0c, 0x9b
+	};
+	struct md1 *md = dev_get_drvdata(kobj_to_dev(kobj));
+	u8 digest[SHA256_DIGEST_SIZE];
+
+	if (off || count != SPH_PARAMS)
+		return -EINVAL;
+	sha256(buf, count, digest);
+	if (memcmp(digest, expected, sizeof(expected)))
+		return -EINVAL;
+	mutex_lock(&md->speech_lock);
+	if (!md->speech->online || md->speech->phase != SPH_IDLE) {
+		mutex_unlock(&md->speech_lock);
+		return -EBUSY;
+	}
+	memcpy(md->speech->params, buf, count);
+	md->speech->loaded = true;
+	mutex_unlock(&md->speech_lock);
+	return count;
+}
+static const BIN_ATTR_WO(speech_params, SPH_PARAMS);
+
+static ssize_t speech_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct md1 *md = dev_get_drvdata(dev);
+	struct md1_speech *s = md->speech;
+	ssize_t ret;
+
+	mutex_lock(&md->speech_lock);
+	ret = sysfs_emit(buf, "online=%u loaded=%u phase=%u tx=%u rx=%u ack=%04x "
+			 "timeouts=%u codecs=%u errors=%u\n",
+			 s->online, s->loaded, s->phase, s->tx, s->rx, s->last_ack,
+			 s->timeouts, s->codecs, s->errors);
+	mutex_unlock(&md->speech_lock);
+	return ret;
+}
+
+static ssize_t speech_store(struct device *dev, struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	struct md1 *md = dev_get_drvdata(dev);
+	bool on = sysfs_streq(buf, "gen93-receiver");
+	int ret;
+
+	if (!on && !sysfs_streq(buf, "off"))
+		return -EINVAL;
+	mutex_lock(&md->speech_lock);
+	if (atomic_read(&md->sleep) != MD1_RUNNING)
+		ret = -EBUSY;
+	else
+		ret = md1_sph_request(md->speech, ktime_get_ns(), on);
+	mutex_unlock(&md->speech_lock);
+	if (ret)
+		return ret;
+	return count;
+}
+static DEVICE_ATTR_ADMIN_RW(speech);
+
+static struct attribute *md1_attrs[] = {
+	&dev_attr_speech.attr,
+	NULL,
+};
+static const struct bin_attribute *const md1_bin_attrs[] = {
+	&bin_attr_speech_params, NULL,
+};
+static const struct attribute_group md1_group = {
+	.attrs = md1_attrs,
+	.bin_attrs = md1_bin_attrs,
+};
+static const struct attribute_group *md1_groups[] = { &md1_group, NULL };
+
 static int rephone_ccif_probe(struct platform_device *pdev)
 {
 	struct md1 *md;
@@ -201,6 +289,10 @@ static int rephone_ccif_probe(struct platform_device *pdev)
 	md = devm_kzalloc(&pdev->dev, sizeof(*md), GFP_KERNEL);
 	if (!md)
 		return -ENOMEM;
+	md->speech = devm_kzalloc(&pdev->dev, sizeof(*md->speech), GFP_KERNEL);
+	if (!md->speech)
+		return -ENOMEM;
+	mutex_init(&md->speech_lock);
 	md->pdev = pdev;
 	md->clocks = clocks;
 	md->count = count;
@@ -253,6 +345,7 @@ static struct platform_driver rephone_ccif_driver = {
 	.remove = md1_stop_worker,
 	.shutdown = md1_stop_worker,
 	.driver = {
+		.dev_groups = md1_groups,
 		.pm = pm_sleep_ptr(&md1_pm),
 		.name = "rephone-md1",
 		.of_match_table = rephone_ccif_match,

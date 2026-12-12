@@ -209,6 +209,9 @@ static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 				state = 2;
 				data = audio;
 				words = 2;
+#ifndef MD1_TRANSPORT_HOST_TEST
+				((struct md1 *)dev_get_drvdata(dev))->audio_feature = true;
+#endif
 				dev_info(dev, "MD1 Gen93 audio feature 26 selected\n");
 				break;
 			case 27:
@@ -343,6 +346,7 @@ static int md1_ring_take(struct md1_ring *ring, u32 header[4], u32 *bytes,
 #include "at_transport.h"
 #ifndef MD1_TRANSPORT_HOST_TEST
 #include <linux/slab.h>
+#include "speech_transport.h"
 #endif
 #include "speech_control.h"
 #include "rx_event.h"
@@ -377,6 +381,9 @@ static int md1_park(struct md1 *md, struct md1_cldma *d,
 		    !(readl(d->pdn + 0x28) & 15) && md1_retained(d);
 	unsigned int i;
 
+	mutex_lock(&md->speech_lock);
+	idle = idle && md->speech->phase == SPH_IDLE && !md->speech->codec_deadline;
+	mutex_unlock(&md->speech_lock);
 	for (i = 0; idle && i < 4; i++)
 		if (READ_ONCE(d->desc[MD1_CLDMA_TX_BASE + i * 16]) & 1)
 			idle = false;
@@ -484,6 +491,13 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 		if (alive_deadline && state == READY) {
 			ret = md1_speech_reply(ap, &rings[0], sequence);
 			if (!ret) {
+#ifndef MD1_TRANSPORT_HOST_TEST
+				mutex_lock(&md->speech_lock);
+				/* The normal ring starts immediately after RAW_AUDIO. */
+				md->speech->memory = rings[0].base - MD1_AUDIO_SIZE;
+				md->speech->online = md->audio_feature;
+				mutex_unlock(&md->speech_lock);
+#endif
 				dev_info(dev, "MD1 speech alive acknowledged\n");
 				alive_deadline = 0;
 			} else if ((ret != -EBUSY && ret != -ENOSPC) ||
@@ -492,6 +506,13 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 				alive_deadline = 0;
 			}
 		}
+#ifndef MD1_TRANSPORT_HOST_TEST
+		if (state == READY && dma->wwan) {
+			mutex_lock(&md->speech_lock);
+			md1_sph_tick(md->speech, ktime_get_ns(), ap, &rings[0], sequence);
+			mutex_unlock(&md->speech_lock);
+		}
+#endif
 		if (!ready)
 			continue;
 		pending = md1_rx_event_take(event);
@@ -520,6 +541,13 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 					"MD1 ring RX: q=%u count=%u bytes=%u channel=%u sequence=%04x\n",
 					q, rx[q], bytes, header[2] & 0xffff,
 					header[2] >> 16);
+#ifndef MD1_TRANSPORT_HOST_TEST
+				if (!q && (header[2] & 0xffff) == 4 && state == READY) {
+					mutex_lock(&md->speech_lock);
+					md1_sph_rx(md->speech, header, bytes, ktime_get_ns());
+					mutex_unlock(&md->speech_lock);
+				}
+#endif
 				if (state == READY && !alive_deadline &&
 				    md1_speech_alive(q, header, bytes))
 					alive_deadline = ktime_get_ns() + 500000000ULL;
