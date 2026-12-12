@@ -6,6 +6,9 @@
 #include <linux/if_arp.h>
 #include <linux/wwan.h>
 
+/* Allow a complete hexadecimal SMS PDU with SMSC, TPDU and Ctrl-Z. */
+#define MD1_AT_TX_MAX 512
+
 struct md1_wwan {
 	struct wwan_port *port;
 	struct net_device *net;
@@ -34,7 +37,7 @@ static int md1_port_tx(struct wwan_port *port, struct sk_buff *skb)
 {
 	struct md1_wwan *w = wwan_port_get_drvdata(port);
 
-	if (skb->len > 256)
+	if (skb->len > MD1_AT_TX_MAX)
 		return -EMSGSIZE;
 	if (skb_queue_len(&w->commands) >= 16)
 		return -EAGAIN;

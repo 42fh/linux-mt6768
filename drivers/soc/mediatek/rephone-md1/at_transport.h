@@ -7,7 +7,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 			  struct md1_cldma *dma, u8 *command)
 {
 	struct md1_wwan *w = dma->wwan;
-	u8 frame[272] = { 0 };
+	u8 frame[16 + MD1_AT_TX_MAX] = { 0 };
 	u32 bytes;
 	struct kvec data = { .iov_base = command, .iov_len = 1500 };
 	struct msghdr message = { 0 };
@@ -152,6 +152,8 @@ static int md1_at_command(struct device *dev, struct socket *port,
 	    !(ret == 10 && !memcmp(command, "AT+ESIMS?\r", 10)))
 		return -EPROTO;
 send:
+	if (ret > MD1_AT_TX_MAX)
+		return -EMSGSIZE;
 	bytes = 16 + ret;
 	md1_put32(frame + 4, bytes);
 	md1_put32(frame + 8, 12);
