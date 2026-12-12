@@ -3,6 +3,9 @@
  * The transport owns no MMIO, firmware mappings, DMA or power registers.
  */
 #include <linux/module.h>
+#include <linux/interrupt.h>
+#include <linux/of_irq.h>
+#include "../native/consys_native.h"
 #include <linux/firmware.h>
 #include <linux/unaligned.h>
 #include <linux/usb.h> /* btmtk.h contains shared USB helper types */
@@ -27,13 +30,195 @@ struct rephone_hci {
  struct work_struct rx_work, tx_work;
  bool opened, pinned;
  int fault;
+ struct sk_buff_head voice_tx;
+ u8 sequence;
+ unsigned int voice_irq, batches, valid, headers, silence;
+ atomic_t voice_enabled;
+ u16 handle;
+ bool voice_active;
 };
 static struct rephone_hci *controller;
 static bool raw_only;
 module_param(raw_only, bool, 0444);
 MODULE_PARM_DESC(raw_only, "Diagnostic user-channel only; disable automatic controller setup");
+/* mSBC silence adapted from MediaTek's mtk-btcvsd.c,
+ * Copyright (c) 2019 MediaTek Inc., KaiChieh Chuang.
+ */
+static const u8 msbc_silence[60] = {
+	0x01, 0x38, 0xad, 0x00, 0x00, 0xc5, 0x00, 0x00, 0x00, 0x00,
+	0x77, 0x6d, 0xb6, 0xdd, 0xdb, 0x6d, 0xb7, 0x76, 0xdb, 0x6d,
+	0xdd, 0xb6, 0xdb, 0x77, 0x6d, 0xb6, 0xdd, 0xdb, 0x6d, 0xb7,
+	0x76, 0xdb, 0x6d, 0xdd, 0xb6, 0xdb, 0x77, 0x6d, 0xb6, 0xdd,
+	0xdb, 0x6d, 0xb7, 0x76, 0xdb, 0x6d, 0xdd, 0xb6, 0xdb, 0x77,
+	0x6d, 0xb6, 0xdd, 0xdb, 0x6d, 0xb7, 0x76, 0xdb, 0x6c, 0x00,
+};
+
+static irqreturn_t voice_thread(int irq, void *arg)
+{
+	struct rephone_hci *d = arg;
+	static const u8 h2[] = { 0x08, 0x38, 0xc8, 0xf8 };
+	u8 tx[180], rx[180];
+	int i, valid;
+
+	for (i = 0; i < 180; i += 60) {
+		struct sk_buff *skb = skb_dequeue(&d->voice_tx);
+
+		if (skb) {
+			memcpy(tx + i, skb->data, 60);
+			kfree_skb(skb);
+		} else {
+			memcpy(tx + i, msbc_silence, 60);
+			d->silence++;
+		}
+		/* Keep H2 sequencing continuous across locally inserted silence. */
+		tx[i + 1] = h2[d->sequence++ & 3];
+	}
+	valid = rephone_consys_msbc(tx, rx);
+	if (valid < 0) {
+		bt_dev_warn(d->hdev, "voice IRQ stopped (%d)", valid);
+		if (atomic_xchg(&d->voice_enabled, 0))
+			disable_irq_nosync(irq);
+		return IRQ_HANDLED;
+	}
+	d->batches++;
+	for (i = 0; i < 3; i++) {
+		struct hci_sco_hdr *hdr;
+		struct sk_buff *skb;
+		u8 *frame = rx + 60 * i;
+
+		if (!(valid & BIT(i)))
+			continue;
+		d->valid++;
+		if (frame[0] == 1 && frame[2] == 0xad)
+			d->headers++;
+		skb = bt_skb_alloc(HCI_SCO_HDR_SIZE + 60, GFP_KERNEL);
+		if (!skb)
+			continue;
+		hdr = skb_put(skb, HCI_SCO_HDR_SIZE);
+		hdr->handle = cpu_to_le16(d->handle);
+		hdr->dlen = 60;
+		skb_put_data(skb, frame, 60);
+		hci_skb_pkt_type(skb) = HCI_SCODATA_PKT;
+		d->hdev->stat.byte_rx += skb->len;
+		hci_recv_frame(d->hdev, skb);
+	}
+	return IRQ_HANDLED;
+}
+
+static void voice_stop(struct rephone_hci *d)
+{
+	if (!d->voice_active)
+		return;
+	if (atomic_xchg(&d->voice_enabled, 0))
+		disable_irq(d->voice_irq);
+	else
+		synchronize_irq(d->voice_irq);
+	spin_lock_bh(&d->voice_tx.lock);
+	d->voice_active = false;
+	__skb_queue_purge(&d->voice_tx);
+	spin_unlock_bh(&d->voice_tx.lock);
+	bt_dev_info(d->hdev, "mSBC batches %u valid %u headers %u silence %u",
+		    d->batches, d->valid, d->headers, d->silence);
+}
+
+/* H4 events and controller close serialize the lifetime of the SCO handle.
+ * In this firmware only signalling traverses STP for transparent eSCO.
+ */
+static int voice_event(struct hci_dev *hdev, struct sk_buff *skb)
+{
+	struct rephone_hci *d = hci_get_drvdata(hdev);
+	void *data = skb->data + HCI_EVENT_HDR_SIZE;
+	struct hci_ev_sync_conn_complete *ev = data;
+	struct hci_ev_disconn_complete *disc = data;
+
+	if (skb->len == HCI_EVENT_HDR_SIZE + sizeof(*ev) &&
+	    hci_event_hdr(skb)->evt == HCI_EV_SYNC_CONN_COMPLETE &&
+	    !ev->status && ev->air_mode == SCO_AIRMODE_TRANSP &&
+	    ev->link_type == ESCO_LINK &&
+	    le16_to_cpu(ev->rx_pkt_len) == 60 && le16_to_cpu(ev->tx_pkt_len) == 60 &&
+	    !d->voice_active && d->voice_irq) {
+		d->sequence = 0;
+		d->batches = 0;
+		d->valid = 0;
+		d->headers = 0;
+		d->silence = 0;
+		spin_lock_bh(&d->voice_tx.lock);
+		d->handle = le16_to_cpu(ev->handle);
+		d->voice_active = true;
+		spin_unlock_bh(&d->voice_tx.lock);
+		atomic_set(&d->voice_enabled, 1);
+		enable_irq(d->voice_irq);
+	} else if (skb->len == HCI_EVENT_HDR_SIZE + sizeof(*disc) &&
+		   hci_event_hdr(skb)->evt == HCI_EV_DISCONN_COMPLETE &&
+		   !disc->status && le16_to_cpu(disc->handle) == d->handle) {
+		voice_stop(d);
+	}
+	return hci_recv_frame(hdev, skb);
+}
+
+static bool voice_send(struct rephone_hci *d, struct sk_buff *skb)
+{
+	bool handled = false;
+
+	spin_lock_bh(&d->voice_tx.lock);
+	if (d->voice_active && skb->len >= HCI_SCO_HDR_SIZE &&
+	    (le16_to_cpu(hci_sco_hdr(skb)->handle) & 0xfff) == d->handle) {
+		handled = true;
+		d->hdev->stat.sco_tx++;
+		d->hdev->stat.byte_tx += skb->len;
+		skb_pull(skb, HCI_SCO_HDR_SIZE);
+		if (skb->len == 60 && skb_headlen(skb) == 60 &&
+		    skb->data[0] == 1 && skb->data[2] == 0xad) {
+			if (skb_queue_len(&d->voice_tx) >= 12)
+				kfree_skb(__skb_dequeue(&d->voice_tx));
+			__skb_queue_tail(&d->voice_tx, skb);
+		} else {
+			d->hdev->stat.err_tx++;
+			kfree_skb(skb);
+		}
+	}
+	spin_unlock_bh(&d->voice_tx.lock);
+	return handled;
+}
+
+/* The enrolled DT predates BTCVSD. Rephone factory SPI 283, active low
+ * through the same MediaTek polarity controller as BTIF.
+ */
+static void voice_init(struct rephone_hci *d)
+{
+	struct of_phandle_args spec = {
+		.args_count = 3, .args = { 0, 283, IRQ_TYPE_LEVEL_LOW },
+	};
+	unsigned int irq;
+
+	skb_queue_head_init(&d->voice_tx);
+	if (raw_only || !of_machine_is_compatible("gigaset,rephone"))
+		return;
+	spec.np = of_irq_find_parent(d->parent->of_node);
+	if (!spec.np)
+		return;
+	if (of_device_is_compatible(spec.np, "mediatek,mt6768-sysirq")) {
+		irq = irq_create_of_mapping(&spec);
+		if (irq && !request_threaded_irq(irq, NULL, voice_thread,
+						  IRQF_ONESHOT | IRQF_NO_AUTOEN,
+						  "rephone-btcvsd", d))
+			d->voice_irq = irq;
+	}
+	of_node_put(spec.np);
+	if (!d->voice_irq)
+		bt_dev_warn(d->hdev, "BTCVSD IRQ unavailable");
+}
+
+static void voice_exit(struct rephone_hci *d)
+{
+	if (d->voice_irq) {
+		free_irq(d->voice_irq, d);
+		irq_dispose_mapping(d->voice_irq);
+	}
+}
+
 static const struct h4_recv_pkt packets[] = {
- { H4_RECV_EVENT, .recv = hci_recv_frame },
+ { H4_RECV_EVENT, .recv = voice_event },
  { H4_RECV_ACL, .recv = hci_recv_frame },
  { H4_RECV_SCO, .recv = hci_recv_frame },
  { H4_RECV_ISO, .recv = hci_recv_frame },
@@ -126,6 +311,7 @@ static int close_controller(struct hci_dev *hdev)
  /* Native STP unregister synchronizes callbacks before work is drained. */
  mtk_wcn_stp_register_event_cb(BT_TASK_INDX, NULL);
  cancel_work_sync(&d->rx_work);
+ voice_stop(d);
  flush_controller(hdev);
  kfree_skb(d->rx_skb);d->rx_skb = NULL;
  if (!mtk_wcn_wmt_func_off(WMTDRV_TYPE_BT)) {
@@ -140,6 +326,8 @@ static int send_frame(struct hci_dev *hdev, struct sk_buff *skb)
  u8 type = hci_skb_pkt_type(skb);
  if (!READ_ONCE(d->opened)) return -ENETDOWN;
  if (d->fault) return d->fault;
+ if (type == HCI_SCODATA_PKT && voice_send(d, skb))
+  return 0;
  if (skb_queue_len(&d->txq) >= 128) return -ENOBUFS;
  if (skb_cow_head(skb, 1)) return -ENOMEM;
  switch (type) {
@@ -229,9 +417,11 @@ static int __init rephone_hci_init(void)
  if (raw_only) hci_set_quirk(d->hdev, HCI_QUIRK_RAW_DEVICE);
  d->hdev->open = open_controller;d->hdev->close = close_controller;
  d->hdev->flush = flush_controller;d->hdev->send = send_frame;
+ voice_init(d);
  WRITE_ONCE(controller, d);
  ret = hci_register_dev(d->hdev);
  if (!ret) return 0;
+ voice_exit(d);
  WRITE_ONCE(controller, NULL);
  hci_free_dev(d->hdev);
 fail:
@@ -241,6 +431,7 @@ static void __exit rephone_hci_exit(void)
 {
  struct rephone_hci *d = controller;
  hci_unregister_dev(d->hdev);
+ voice_exit(d);
  WRITE_ONCE(controller, NULL);
  cancel_work_sync(&d->rx_work);cancel_work_sync(&d->tx_work);
  skb_queue_purge(&d->txq);kfree_skb(d->rx_skb);

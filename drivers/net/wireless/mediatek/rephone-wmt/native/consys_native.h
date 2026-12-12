@@ -17,6 +17,7 @@ int rephone_consys_session_stop(void);
 int rephone_consys_session_state(void);
 /* Cached identity sampled by the owner during this live firmware lease. */
 int rephone_consys_identity(u32 *ip, u32 *hw, u32 *fw);
+int rephone_consys_msbc(const u8 tx[180], u8 rx[180]);
 int rephone_consys_memory_read(u32 offset, void *data, size_t size);
 int rephone_consys_memory_write(u32 offset, const void *data, size_t size);
 struct device;

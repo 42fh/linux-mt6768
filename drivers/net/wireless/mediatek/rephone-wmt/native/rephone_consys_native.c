@@ -518,6 +518,47 @@ int rephone_consys_identity(u32 *ip, u32 *hw, u32 *fw)
  return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_identity);
+
+/*
+ * MT6768 BTCVSD packet registers and bank 2 share the CONSYS aperture.
+ * Adapted from sound/soc/mediatek/common/mtk-btcvsd.c
+ * Copyright (c) 2019 MediaTek Inc., KaiChieh Chuang.
+ * Only packet type 1 (three contiguous 60-byte frames) is supported.
+ * Called from a threaded IRQ with WMT BT held. Return RX validity bits.
+ */
+int rephone_consys_msbc(const u8 tx[180], u8 rx[180])
+{
+	void __iomem *pkv, *bank;
+	u32 ctl, r, w;
+	int i;
+
+	guard(mutex)(&owner_lock);
+	if (!owner || !owner->active || !owner->rom_map || owner->quarantined ||
+	    !owner->shared_mmio || sleep_preparing)
+		return -ENOTCONN;
+	pkv = owner->shared_mmio + 0x50000;
+	bank = owner->shared_mmio + 0x80000;
+	ctl = readl(pkv + 0x148);
+	if (ctl == 0xdeadfeed || !(ctl & BIT(31)))
+		return -EAGAIN;
+	r = readl(pkv + 0x140);
+	w = readl(pkv + 0x144);
+	/* Reject sleeping firmware, other SRAM banks and overlapping slots. */
+	if (((ctl >> 18) & 7) != 1 || (r | w) & 3 ||
+	    r < 0x40d000 || r > 0x40ff4c ||
+	    w < r + 180 || w > 0x40ff4c) {
+		pr_warn_ratelimited("btcvsd: unexpected layout %08x %08x %08x\n",
+				    ctl, r, w);
+		return -EPROTO;
+	}
+	for (i = 0; i < 180; i += 4) {
+		put_unaligned_le32(readl_relaxed(bank + (r & 0xffff) + i), rx + i);
+		writel_relaxed(get_unaligned_le32(tx + i), bank + (w & 0xffff) + i);
+	}
+	writel(ctl & ~(BIT(31) | GENMASK(24, 21)), pkv + 0x148);
+	return ctl & 7;
+}
+EXPORT_SYMBOL_GPL(rephone_consys_msbc);
 int rephone_consys_mmio_get(struct device *consumer, void __iomem **base, size_t *size)
 {
  struct device_node *node;
