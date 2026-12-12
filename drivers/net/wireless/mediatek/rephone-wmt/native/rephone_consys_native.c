@@ -50,6 +50,8 @@ struct consys_native {
 	void __iomem *rom_map;
 	u8 *rom_check;
 	bool active, quarantined, pinned;
+	bool staged, retained;
+	u32 policy[32][4];
 	bool rails_on, clock_on, pins_dirty, domain_on;
 	u32 ip, hw, fw;
 	unsigned int cycles;
@@ -107,6 +109,27 @@ static int native_remap_update(struct consys_native *d, u32 offset, u32 mask, u3
 {
 	return regmap_update_bits(d->infra, offset, mask, value);
 }
+
+/* The UART MD1 firmware requires these two fixed no-map pools to stay
+ * protected even with CONSYS off. Only retain a complete policy that
+ * this instance established and read back. Never adopt inherited slots.
+ */
+static int retained_verify(struct consys_native *d, u32 table[32][4])
+{
+	int ret = native_mpu_read(table);
+
+	if (ret)
+		return ret;
+	return memcmp(table, d->policy, sizeof(d->policy)) ? -EIO : 0;
+}
+
+static int retained_check(struct consys_native *d)
+{
+	u32 table[32][4];
+
+	return d->retained ? retained_verify(d, table) : 0;
+}
+
 #include "consys_memory.h"
 #include "consys_dma.h"
 
@@ -907,6 +930,11 @@ static int native_probe(struct platform_device *pdev)
   d->dma.base = mem->base;d->dma.size = mem->size;
   of_node_put(node);
  }
+	node = of_find_node_by_path("/chosen");
+	d->staged = node && d->memory.base == 0xbf000000 &&
+		    d->dma.base == 0xbf800000 &&
+		    of_property_count_u32_elems(node, "rephone,md1-staged-v1") == 14;
+	of_node_put(node);
 	platform_set_drvdata(pdev, d);
 	ret = devm_pm_runtime_set_active_enabled(d->dev);
 	if (ret)
@@ -944,27 +972,39 @@ static void native_remove(struct platform_device *pdev)
  */
 static int native_prepare(struct device *dev)
 {
- struct consys_native *d = dev_get_drvdata(dev);
- int ret = 0;
- mutex_lock(&owner_lock);
- if (d->active || d->quarantined || d->pinned || d->rom_map ||
-     d->wlan_dma_active || d->dma.dirty || d->dma.armed ||
-     d->memory.mpu_dirty || d->memory.remap_dirty[0] ||
-     d->memory.remap_dirty[1] || d->rails_on || d->clock_on ||
-     d->pins_dirty || d->domain_on) {
-  dev_err(dev, "System sleep requires verified radio shutdown; live retention is unsupported\n");
-  ret = -EBUSY;
- } else {
-  sleep_preparing = true;
- }
- mutex_unlock(&owner_lock);
- return ret;
+	struct consys_native *d = dev_get_drvdata(dev);
+	int ret = 0;
+
+	mutex_lock(&owner_lock);
+	if (d->active || d->quarantined || d->pinned || d->rom_map ||
+	    d->wlan_dma_active || d->dma.dirty || d->dma.armed ||
+	    d->memory.mpu_dirty || d->memory.remap_dirty[0] ||
+	    d->memory.remap_dirty[1] || d->rails_on || d->clock_on ||
+	    d->pins_dirty || d->domain_on) {
+		dev_err(dev,
+			"System sleep requires verified radio shutdown; live retention is unsupported\n");
+		ret = -EBUSY;
+	} else {
+		ret = retained_check(d);
+		if (ret)
+			quarantine(d, ret);
+		else
+			sleep_preparing = true;
+	}
+	mutex_unlock(&owner_lock);
+	return ret;
 }
 static void native_complete(struct device *dev)
 {
- mutex_lock(&owner_lock);
- sleep_preparing = false;
- mutex_unlock(&owner_lock);
+	struct consys_native *d = dev_get_drvdata(dev);
+	int ret;
+
+	mutex_lock(&owner_lock);
+	ret = retained_check(d);
+	if (ret)
+		quarantine(d, ret);
+	sleep_preparing = false;
+	mutex_unlock(&owner_lock);
 }
 static const struct dev_pm_ops native_pm_ops = {
  .prepare = native_prepare,

@@ -40,9 +40,14 @@ static int memory_acquire(struct consys_native *d)
 	if (ret)
 		return ret;
 	m->before_valid = true;
-	ret = memory_validate(m, m->original);
-	if (ret)
-		return ret;
+	if (d->retained) {
+		if (memcmp(m->original, d->policy, sizeof(d->policy)))
+			return -EIO;
+	} else {
+		ret = memory_validate(m, m->original);
+		if (ret)
+			return ret;
+	}
 	/* Snapshot both fields before the first write. */
 	for (i = 0; i < 2; i++) {
 		ret = native_remap_read(d, remap_offsets[i], &m->saved_remap[i]);
@@ -55,7 +60,7 @@ static int memory_acquire(struct consys_native *d)
 	expected[26][2] = CONSYS_APC0;
 	expected[26][3] = CONSYS_APC1;
 	m->mpu_dirty = true; /* A failed secure SET can still have taken effect. */
-	for (group = 1; group >= 0; group--) {
+	for (group = 1; !d->retained && group >= 0; group--) {
 		ret = native_mpu_set(m->base, m->base + m->size - 1,
 				     group, group ? CONSYS_APC1 : CONSYS_APC0);
 		if (ret)
@@ -109,6 +114,14 @@ static int memory_release(struct consys_native *d)
 	}
 	if (!m->mpu_dirty)
 		return first;
+	if (d->retained) {
+		ret = retained_verify(d, m->restored);
+		if (!ret) {
+			m->restored_valid = true;
+			m->mpu_dirty = false;
+		}
+		return first ?: ret;
+	}
 	for (i = 1; i >= 0; i--) {
 		/* Original region26 is required to be all-zero at acquisition. */
 		ret = native_mpu_set(0x40000000ULL, 0x4000ffffULL, i, 0);
