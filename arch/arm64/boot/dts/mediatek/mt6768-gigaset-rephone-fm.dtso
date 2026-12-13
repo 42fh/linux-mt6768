@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+
+/* Apply after the native CONSYS board description. */
+&{/soc/connectivity@18000000} {
+	fm {
+		compatible = "mediatek,mt6768-fm";
+		lna-enable-gpios = <&pio 29 GPIO_ACTIVE_HIGH>;
+	};
+};
