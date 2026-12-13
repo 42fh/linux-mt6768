@@ -1346,24 +1346,22 @@ static void mtk_spi_remove(struct platform_device *pdev)
 		complete(&mdata->spimem_done);
 
 	ret = pm_runtime_get_sync(&pdev->dev);
-	if (ret < 0) {
+	if (ret < 0)
 		dev_warn(&pdev->dev, "Failed to resume hardware (%pe)\n", ERR_PTR(ret));
-	} else {
-		/*
-		 * If pm runtime resume failed, clks are disabled and
-		 * unprepared. So don't access the hardware and skip clk
-		 * unpreparing.
-		 */
+	else
 		mtk_spi_reset(mdata);
 
-		if (mdata->dev_comp->no_need_unprepare) {
-			clk_unprepare(mdata->spi_clk);
-			clk_unprepare(mdata->spi_hclk);
-		}
-	}
-
-	pm_runtime_put_noidle(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
+	pm_runtime_put_noidle(&pdev->dev);
+
+	if (IS_ENABLED(CONFIG_PM) && ret >= 0) {
+		clk_disable_unprepare(mdata->spi_clk);
+		clk_disable_unprepare(mdata->spi_hclk);
+	} else if (mdata->dev_comp->no_need_unprepare) {
+		/* These clocks stay prepared from probe even if enable failed. */
+		clk_unprepare(mdata->spi_clk);
+		clk_unprepare(mdata->spi_hclk);
+	}
 }
 
 static int mtk_spi_suspend(struct device *dev)
