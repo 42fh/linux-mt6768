@@ -378,7 +378,7 @@ static int fm_tune(struct fm_radio *r, u32 freq)
 	if (r->tuned) {
 		SEND(r, 7, MODIFY_FM(0x60, 0xfff0, 7), MODIFY_FM(15, 0xf800, 0),
 		     MODIFY_FM(0x60, 0xfff0, 15), MODIFY_FM(0x63, 0xfff0, 0),
-		     MODIFY_FM(0x63, 0xffef, 16), WRITE_FM(0x6a, 0), WRITE_FM(0x6b, 0));
+		     MODIFY_FM(0x63, 0xffef, 0), WRITE_FM(0x6a, 0), WRITE_FM(0x6b, 0));
 		SEND(r, 14, MODIFY_FM(0x63, 0xfff0, 0), MODIFY_FM(0x63, 0xffff, 0x100),
 		     0x82, 5, 0x69, L16(1), L16(1), MODIFY_FM(0x63, 0xfeff, 0),
 		     MODIFY_FM(0x69, 0xffff, 1));
@@ -406,6 +406,10 @@ static int fm_tune(struct fm_radio *r, u32 freq)
 	msleep(60);
 	if ((fm_read(r, 0x65) & 1023) != chan)
 		return r->err ?: -EIO;
+	/* MediaTek mt6631_RDS_enable: interrupt after six groups. */
+	SEND(r, 7, WRITE_FM(0x80, 6), MODIFY_FM(0x63, 0xffff, BIT(4)));
+	if (r->err)
+		return r->err;
 	kfifo_reset(&r->rds);
 	r->have_rds = false;
 	r->tuned = true;
