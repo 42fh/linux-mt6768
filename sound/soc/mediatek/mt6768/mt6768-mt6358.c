@@ -418,6 +418,11 @@ static const struct snd_soc_dapm_route rephone_audio_routes[] = {
 	{"PCM 2 Capture", NULL, "MD1_TO_AFE"},
 };
 
+SND_SOC_DAILINK_DEFS(rephone_fm,
+	DAILINK_COMP_ARRAY(COMP_CPU("CONNSYS_I2S")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
 static struct snd_soc_dai_link rephone_headphone_links[] = {
 	{
 		.name = "Headphone Playback",
@@ -473,6 +478,20 @@ static struct snd_soc_dai_link rephone_headphone_links[] = {
 		.name = "PCM 2",
 		.no_pcm = 1,
 		SND_SOC_DAILINK_REG(pcm2),
+	},
+	{
+		.name = "FM Capture",
+		.stream_name = "FM Capture",
+		.trigger = { SND_SOC_DPCM_TRIGGER_PRE, SND_SOC_DPCM_TRIGGER_PRE },
+		.dynamic = 1,
+		.capture_only = 1,
+		SND_SOC_DAILINK_REG(capture2),
+	},
+	{
+		.name = "CONNSYS_I2S",
+		.no_pcm = 1,
+		.capture_only = 1,
+		SND_SOC_DAILINK_REG(rephone_fm),
 	},
 };
 

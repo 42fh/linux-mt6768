@@ -301,6 +301,8 @@ static const struct snd_kcontrol_new memif_ul1_ch2_mix[] = {
 };
 
 static const struct snd_kcontrol_new memif_ul2_ch1_mix[] = {
+	SOC_DAPM_SINGLE_AUTODISABLE("CONNSYS_I2S_CH1 Switch", AFE_CONN5_1,
+				    I_CONNSYS_I2S_CH1, 1, 0),
 	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH1 Switch", AFE_CONN5,
 				    I_ADDA_UL_CH1, 1, 0),
 	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH1 Switch", AFE_CONN5,
@@ -316,6 +318,8 @@ static const struct snd_kcontrol_new memif_ul2_ch1_mix[] = {
 };
 
 static const struct snd_kcontrol_new memif_ul2_ch2_mix[] = {
+	SOC_DAPM_SINGLE_AUTODISABLE("CONNSYS_I2S_CH2 Switch", AFE_CONN6_1,
+				    I_CONNSYS_I2S_CH2, 1, 0),
 	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH2 Switch", AFE_CONN6,
 				    I_ADDA_UL_CH2, 1, 0),
 	SOC_DAPM_SINGLE_AUTODISABLE("DL1_CH2 Switch", AFE_CONN6,
@@ -400,7 +404,9 @@ static const struct snd_soc_dapm_route mt6768_memif_routes[] = {
 	{"UL1_CH2", "I2S0_CH2 Switch", "I2S0"},
 
 	{"UL2", NULL, "UL2_CH1"},
+	{"UL2_CH1", "CONNSYS_I2S_CH1 Switch", "Connsys I2S"},
 	{"UL2", NULL, "UL2_CH2"},
+	{"UL2_CH2", "CONNSYS_I2S_CH2 Switch", "Connsys I2S"},
 	{"UL2_CH1", "ADDA_UL_CH1 Switch", "ADDA Capture"},
 	{"UL2_CH2", "ADDA_UL_CH2 Switch", "ADDA Capture"},
 	{"UL2_CH1", "I2S0_CH1 Switch", "I2S0"},
