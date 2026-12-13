@@ -12,3 +12,8 @@ endif
 ifeq ($(REPHONE_GNSS),y)
 obj-m += gnss-native/
 endif
+
+ifeq ($(REPHONE_FM),y)
+obj-m += fm-native/
+subdir-ccflags-y += -DCONFIG_MTK_FMRADIO=1
+endif
