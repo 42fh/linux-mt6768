@@ -8,7 +8,9 @@
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/gpio/consumer.h>
+#include <linux/kfifo.h>
 #include <linux/module.h>
+#include <linux/poll.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/unaligned.h>
@@ -37,19 +39,91 @@ struct fm_radio {
 	int err;
 	size_t used;
 	u8 rx[2048];
+	DECLARE_KFIFO(rds, struct v4l2_rds_data, 256);
+	unsigned long last_group;
+	bool have_rds;
 };
 
 /* STP has one callback slot per task and no context argument. */
 static DECLARE_COMPLETION(fm_rx);
 static atomic_t claimed = ATOMIC_INIT(0);
 static bool failed_stop;
+static DECLARE_WAIT_QUEUE_HEAD(rds_wait);
+static atomic_t pending = ATOMIC_INIT(0);
 
 static void fm_ready(void)
 {
+	atomic_set(&pending, 1);
 	complete(&fm_rx);
+	wake_up_interruptible(&rds_wait);
 }
 
-/* Bound every transaction. Skip unsolicited RDS and the preliminary tune ACK. */
+/* MT6631 event 0x0d: sin/cos then up to twelve little-endian
+ * A/B/C/D, correction count, CRC bitmap records (MediaTek fm_rds.h).
+ * Only forward intact groups. Never join fragments across a tune.
+ */
+static void fm_groups(struct fm_radio *r, const u8 *p, size_t len)
+{
+	struct v4l2_rds_data blocks[4];
+	unsigned int i;
+
+	if (!r->tuned || len < 16 || len > 148 || (len - 4) % 12)
+		return;
+	for (p += 4, len -= 4; len; p += 12, len -= 12) {
+		if ((get_unaligned_le16(p + 10) & 15) != 15)
+			continue;
+		r->last_group = jiffies;
+		r->have_rds = true;
+		if (kfifo_avail(&r->rds) < 4)
+			continue;
+		for (i = 0; i < 4; i++) {
+			u8 id = i;
+
+			if (i == 2 && (p[3] & BIT(3)))
+				id = V4L2_RDS_BLOCK_C_ALT;
+			blocks[i].lsb = p[2 * i];
+			blocks[i].msb = p[2 * i + 1];
+			blocks[i].block = id | (id << 3);
+		}
+		kfifo_in(&r->rds, blocks, 4);
+	}
+	if (!kfifo_is_empty(&r->rds))
+		wake_up_interruptible(&rds_wait);
+}
+
+/* Read one complete STP event without waiting. Caller holds the radio lock. */
+static int fm_event(struct fm_radio *r)
+{
+	int n;
+
+	for (;;) {
+		if (r->used >= 4) {
+			size_t total = get_unaligned_le16(r->rx + 2) + 4;
+
+			if (r->rx[0] != 4 || total > sizeof(r->rx))
+				return -EPROTO;
+			if (r->used >= total) {
+				if (r->rx[1] == 0x0d)
+					fm_groups(r, r->rx + 4, total - 4);
+				return total;
+			}
+		}
+		atomic_set(&pending, 0);
+		n = mtk_wcn_stp_receive_data(r->rx + r->used, sizeof(r->rx) - r->used,
+					     FM_TASK_INDX);
+		if (n <= 0)
+			return n < 0 ? -EIO : 0;
+		r->used += n;
+	}
+}
+
+static void fm_consume(struct fm_radio *r, int total)
+{
+	r->used -= total;
+	memmove(r->rx, r->rx + total, r->used);
+}
+
+/* Bound every transaction. Queue unsolicited RDS and skip the preliminary tune ACK. */
 static int fm_xfer(struct fm_radio *r, u8 op, const u8 *data, size_t len,
 		   void *reply, size_t expected)
 {
@@ -68,38 +142,23 @@ static int fm_xfer(struct fm_radio *r, u8 op, const u8 *data, size_t len,
 		return -EIO;
 
 	while (time_before(jiffies, deadline)) {
-		if (r->used >= 4) {
-			u8 code = r->rx[1];
-			size_t size = get_unaligned_le16(r->rx + 2);
-			size_t total = size + 4;
-			bool done = code == op && (op != 9 || size);
-
-			if (r->rx[0] != 4 || total > sizeof(r->rx))
-				return -EPROTO;
-			if (r->used < total)
-				goto receive;
-			if (done && op == 9 && (size != 1 || r->rx[4] != 1))
-				return -EPROTO;
-			if (done && op != 9 && size != expected)
-				return -EPROTO;
-			if (done && expected)
-				memcpy(reply, r->rx + 4, expected);
-			r->used -= total;
-			memmove(r->rx, r->rx + total, r->used);
-			if (done)
-				return 0;
+		reinit_completion(&fm_rx);
+		n = fm_event(r);
+		if (n < 0)
+			return n;
+		if (!n) {
+			wait_for_completion_timeout(&fm_rx, msecs_to_jiffies(50));
 			continue;
 		}
-receive:
-		reinit_completion(&fm_rx);
-		n = mtk_wcn_stp_receive_data(r->rx + r->used, sizeof(r->rx) - r->used,
-					     FM_TASK_INDX);
-		if (n < 0)
-			return -EIO;
-		if (n)
-			r->used += n;
-		else
-			wait_for_completion_timeout(&fm_rx, msecs_to_jiffies(50));
+		if (r->rx[1] == op && (op != 9 || n > 4)) {
+			if (op == 9 ? (n != 5 || r->rx[4] != 1) : n != expected + 4)
+				return -EPROTO;
+			if (expected)
+				memcpy(reply, r->rx + 4, expected);
+			fm_consume(r, n);
+			return 0;
+		}
+		fm_consume(r, n);
 	}
 	return -ETIMEDOUT;
 }
@@ -287,6 +346,9 @@ static void fm_stop(struct fm_radio *r)
 	r->clocked = false;
 	r->saved_clock = false;
 	r->tuned = false;
+	r->have_rds = false;
+	kfifo_reset(&r->rds);
+	wake_up_interruptible(&rds_wait);
 	r->err = 0;
 }
 
@@ -344,6 +406,8 @@ static int fm_tune(struct fm_radio *r, u32 freq)
 	msleep(60);
 	if ((fm_read(r, 0x65) & 1023) != chan)
 		return r->err ?: -EIO;
+	kfifo_reset(&r->rds);
+	r->have_rds = false;
 	r->tuned = true;
 	r->freq = freq;
 	return 0;
@@ -365,7 +429,8 @@ static int fm_get_tuner(struct file *file, void *priv, struct v4l2_tuner *t)
 		return -EINVAL;
 	strscpy(t->name, "FM");
 	t->type = V4L2_TUNER_RADIO;
-	t->capability = V4L2_TUNER_CAP_LOW | V4L2_TUNER_CAP_STEREO;
+	t->capability = V4L2_TUNER_CAP_LOW | V4L2_TUNER_CAP_STEREO |
+			V4L2_TUNER_CAP_RDS | V4L2_TUNER_CAP_RDS_BLOCK_IO;
 	t->rangelow = 875 * FM_STEP;
 	t->rangehigh = 1080 * FM_STEP;
 	t->audmode = V4L2_TUNER_MODE_STEREO;
@@ -376,6 +441,8 @@ static int fm_get_tuner(struct file *file, void *priv, struct v4l2_tuner *t)
 		t->signal = clamp((dbm + 110) * 900, 0, 65535);
 		t->rxsubchans = status & BIT(12) ? V4L2_TUNER_SUB_STEREO :
 						   V4L2_TUNER_SUB_MONO;
+		if (r->have_rds && time_before(jiffies, r->last_group + 3 * HZ))
+			t->rxsubchans |= V4L2_TUNER_SUB_RDS;
 	}
 	return r->err;
 }
@@ -464,8 +531,70 @@ static int fm_close(struct file *file)
 	return v4l2_fh_release(file);
 }
 
+/* Called with lock held. Drain events even when nobody queries RSSI. */
+static int fm_drain(struct fm_radio *r)
+{
+	int n;
+
+	if (r->removed || !r->tuned)
+		return -ENODEV;
+	while (kfifo_is_empty(&r->rds)) {
+		n = fm_event(r);
+		if (n <= 0)
+			return n;
+		fm_consume(r, n);
+	}
+	return 1;
+}
+
+static ssize_t fm_rds_read(struct file *file, char __user *buf, size_t len,
+			   loff_t *offset)
+{
+	struct fm_radio *r = video_drvdata(file);
+	struct v4l2_rds_data data[64];
+	size_t count = min(len / sizeof(*data), ARRAY_SIZE(data));
+	int ret;
+
+	if (!count)
+		return -EINVAL;
+	for (;;) {
+		mutex_lock(&r->lock);
+		ret = fm_drain(r);
+		if (ret > 0)
+			ret = kfifo_out(&r->rds, data, count) * sizeof(*data);
+		mutex_unlock(&r->lock);
+		if (ret < 0)
+			return ret;
+		if (ret)
+			return copy_to_user(buf, data, ret) ? -EFAULT : ret;
+		if (file->f_flags & O_NONBLOCK)
+			return -EAGAIN;
+		ret = wait_event_interruptible(rds_wait, atomic_read(&pending) ||
+					       !kfifo_is_empty(&r->rds) ||
+					       !READ_ONCE(r->tuned));
+		if (ret)
+			return ret;
+	}
+}
+
+static __poll_t fm_poll(struct file *file, poll_table *wait)
+{
+	struct fm_radio *r = video_drvdata(file);
+	__poll_t mask = v4l2_ctrl_poll(file, wait);
+	int ret;
+
+	poll_wait(file, &rds_wait, wait);
+	guard(mutex)(&r->lock);
+	ret = fm_drain(r);
+	if (ret < 0)
+		return mask | EPOLLERR;
+	return ret ? mask | EPOLLIN | EPOLLRDNORM : mask;
+}
+
 static const struct v4l2_file_operations fm_fops = {
 	.owner = THIS_MODULE,
+	.read = fm_rds_read,
+	.poll = fm_poll,
 	.open = fm_open,
 	.release = fm_close,
 	.unlocked_ioctl = video_ioctl2,
@@ -498,6 +627,7 @@ static int fm_probe(struct platform_device *pdev)
 		atomic_set(&claimed, 0);
 		return -ENOMEM;
 	}
+	INIT_KFIFO(r->rds);
 	r->lna = lna;
 	r->freq = 875;
 	mutex_init(&r->lock);
@@ -519,7 +649,8 @@ static int fm_probe(struct platform_device *pdev)
 	r->video.ioctl_ops = &fm_ioctls;
 	r->video.release = video_device_release_empty;
 	r->video.lock = &r->lock;
-	r->video.device_caps = V4L2_CAP_RADIO | V4L2_CAP_TUNER;
+	r->video.device_caps = V4L2_CAP_RADIO | V4L2_CAP_TUNER |
+			       V4L2_CAP_RDS_CAPTURE | V4L2_CAP_READWRITE;
 	strscpy(r->video.name, "MT6631 FM");
 	video_set_drvdata(&r->video, r);
 	ret = video_register_device(&r->video, VFL_TYPE_RADIO, -1);
