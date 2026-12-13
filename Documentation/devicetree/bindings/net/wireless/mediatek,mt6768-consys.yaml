@@ -69,6 +69,20 @@ properties:
       - const: active
       - const: sleep
 
+  fm:
+    type: object
+    description: FM broadcast receiver sharing the CONSYS STP transport
+    properties:
+      compatible:
+        const: mediatek,mt6768-fm
+      lna-enable-gpios:
+        description: Enable for the external antenna low-noise amplifier
+        maxItems: 1
+    required:
+      - compatible
+      - lna-enable-gpios
+    additionalProperties: false
+
   gnss:
     type: object
     description: GNSS baseband sharing the CONSYS STP transport
