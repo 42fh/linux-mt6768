@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* REPHONE_UART encoder trial. Keep JPEG off during isolation checks. */
+#include "mt6768-gigaset-rephone.dts"
+
+&jpgenc {
+	status = "disabled";
+};
+
+&{/soc} {
+	video-codec@17020000 {
+		compatible = "mediatek,mt6768-vcodec-enc";
+		reg = <0 0x17020000 0 0x10000>;
+		interrupts = <GIC_SPI 243 IRQ_TYPE_LEVEL_LOW>;
+		power-domains = <&spm MT6768_POWER_DOMAIN_VENC>;
+		iommus = <&iommu M4U_PORT_VENC_RCPU>,
+			 <&iommu M4U_PORT_VENC_REC>,
+			 <&iommu M4U_PORT_VENC_BSDMA>,
+			 <&iommu M4U_PORT_VENC_SV_COMV>,
+			 <&iommu M4U_PORT_VENC_RD_COMV>,
+			 <&iommu M4U_PORT_VENC_CUR_LUMA>,
+			 <&iommu M4U_PORT_VENC_CUR_CHROMA>,
+			 <&iommu M4U_PORT_VENC_REF_LUMA>,
+			 <&iommu M4U_PORT_VENC_REF_CHROMA>;
+	};
+};

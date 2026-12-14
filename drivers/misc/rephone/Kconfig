@@ -5,3 +5,16 @@ config REPHONE_FT93XX_ID
 	help
 	  Sample the fingerprint reader on SPI2 once and power it down.
 	  This diagnostic provides identification and interrupt counts only.
+
+config REPHONE_VENC_TEST
+	tristate "Rephone MT6768 V4L2 encoder test"
+	depends on ARCH_MEDIATEK && ARM64_4K_PAGES && OF && MTK_IOMMU
+	depends on VIDEO_DEV && PM_SLEEP && m
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_CONTIG
+	select CRYPTO_LIB_SHA256
+	select CRC32
+	help
+	  Experimental single-client H.264 encoder for REPHONE_UART.
+	  Requires the VENC test device tree and a private program file
+	  descriptor at module load. Leave disabled for normal boots.
