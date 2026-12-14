@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config REPHONE_FT93XX_ID
+	tristate "Rephone FT93xx identification test"
+	depends on ARCH_MEDIATEK && SPI && OF && GPIOLIB && m
+	help
+	  Sample the fingerprint reader on SPI2 once and power it down.
+	  This diagnostic provides identification and interrupt counts only.

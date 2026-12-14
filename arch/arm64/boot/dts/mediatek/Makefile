@@ -3,6 +3,7 @@ dtb-$(CONFIG_ARCH_MEDIATEK) += mt2712-evb.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6755-evb.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-fm.dtbo
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-ft93xx.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-gnss.dtbo
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-md1.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-tap-wake.dtbo

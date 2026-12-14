@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Identification trial only. Rephone ODM SPI2 and fingerprint wiring. */
+#include "mt6768-gigaset-rephone.dts"
+
+&pio {
+	fp_spi: fingerprint-spi-pins {
+		pins {
+			pinmux = <PINMUX_GPIO25__FUNC_SPI2_CSB>,
+				 <PINMUX_GPIO26__FUNC_SPI2_MO>,
+				 <PINMUX_GPIO27__FUNC_SPI2_CLK>,
+				 <PINMUX_GPIO28__FUNC_SPI2_MI>;
+		};
+	};
+};
+
+&spi2 {
+	mediatek,pad-select = <0>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&fp_spi>;
+	status = "okay";
+
+	fingerprint@0 {
+		compatible = "focaltech,fingerprint-spidev";
+		reg = <0>;
+		spi-max-frequency = <500000>;
+		enable-gpios = <&pio 4 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&pio 178 GPIO_ACTIVE_LOW>;
+		interrupt-parent = <&pio>;
+		interrupts = <5 IRQ_TYPE_EDGE_FALLING>;
+	};
+};
