@@ -23,6 +23,23 @@
 		stdout-path = "serial0:921600n8";
 	};
 
+	/* Keep the two rates qualified at fixed voltage on Rephone. */
+	rephone_gpu_opps: opp-table-rephone {
+		compatible = "operating-points-v2";
+
+		opp-299000000 {
+			opp-hz = /bits/ 64 <299000000>;
+			opp-microvolt = <800000>;
+			opp-supported-hw = <0x7fe>;
+		};
+
+		opp-315000000 {
+			opp-hz = /bits/ 64 <315000000>;
+			opp-microvolt = <800000>;
+			opp-supported-hw = <0x7fe>;
+		};
+	};
+
 	haptics {
 		compatible = "regulator-haptic";
 		haptic-supply = <&mt6358_vibr_reg>;
@@ -464,4 +481,54 @@
 			};
 		};
 	};
+};
+
+&gpu {
+	/* Start at the low rate while USB enumerates. */
+	assigned-clocks = <&mfgcfg CLK_MFG_BG3D>;
+	assigned-clock-rates = <299000000>;
+	mali-supply = <&mt6358_vgpu_reg>;
+	operating-points-v2 = <&rephone_gpu_opps>;
+	status = "okay";
+};
+
+&gpu_thermal {
+	/delete-property/ sustainable-power;
+	polling-delay = <1000>;
+	polling-delay-passive = <250>;
+
+	cooling-maps {
+		map0 {
+			cooling-device = <&gpu 0 1>;
+		};
+	};
+
+	trips {
+		/delete-node/ gpu-trip-point0;
+	};
+};
+
+&gpu_target {
+	temperature = <65000>;
+};
+
+&mfg {
+	domain-supply = <&mt6358_vgpu_reg>;
+};
+
+&mt6358_vgpu_reg {
+	regulator-always-on;
+	regulator-boot-on;
+	regulator-max-microvolt = <950000>;
+	regulator-coupled-with = <&mt6358_vsram_gpu_reg>;
+	regulator-coupled-max-spread = <100000>;
+};
+
+&mt6358_vsram_gpu_reg {
+	regulator-always-on;
+	regulator-boot-on;
+	regulator-min-microvolt = <850000>;
+	regulator-max-microvolt = <1050000>;
+	regulator-coupled-with = <&mt6358_vgpu_reg>;
+	regulator-coupled-max-spread = <100000>;
 };
