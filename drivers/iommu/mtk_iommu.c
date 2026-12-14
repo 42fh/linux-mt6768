@@ -102,6 +102,7 @@
 #define F_MMU_INVAL_VA_31_12_MASK		GENMASK(31, 12)
 #define F_MMU_INVAL_VA_34_32_MASK		GENMASK(11, 9)
 #define F_MMU_INVAL_PA_34_32_MASK		GENMASK(8, 6)
+#define F_MMU_MT6768_PA_33_32_MASK		GENMASK(9, 8)
 #define F_MMU_FAULT_VA_WRITE_BIT		BIT(1)
 #define F_MMU_FAULT_VA_LAYER_BIT		BIT(0)
 
@@ -539,12 +540,18 @@ static irqreturn_t mtk_iommu_isr(int irq, void *dev_id)
 	}
 	layer = fault_iova & F_MMU_FAULT_VA_LAYER_BIT;
 	write = fault_iova & F_MMU_FAULT_VA_WRITE_BIT;
-	if (MTK_IOMMU_HAS_FLAG(plat_data, IOVA_34_EN)) {
-		va34_32 = FIELD_GET(F_MMU_INVAL_VA_34_32_MASK, fault_iova);
-		fault_iova = fault_iova & F_MMU_INVAL_VA_31_12_MASK;
-		fault_iova |= (u64)va34_32 << 32;
+	if (plat_data->m4u_plat == M4U_MT6768) {
+		/* Bits 11:10 are fault flags and bits 9:8 extend the PA. */
+		pa34_32 = FIELD_GET(F_MMU_MT6768_PA_33_32_MASK, fault_iova);
+		fault_iova &= F_MMU_INVAL_VA_31_12_MASK;
+	} else {
+		if (MTK_IOMMU_HAS_FLAG(plat_data, IOVA_34_EN)) {
+			va34_32 = FIELD_GET(F_MMU_INVAL_VA_34_32_MASK, fault_iova);
+			fault_iova = fault_iova & F_MMU_INVAL_VA_31_12_MASK;
+			fault_iova |= (u64)va34_32 << 32;
+		}
+		pa34_32 = FIELD_GET(F_MMU_INVAL_PA_34_32_MASK, fault_iova);
 	}
-	pa34_32 = FIELD_GET(F_MMU_INVAL_PA_34_32_MASK, fault_iova);
 	fault_pa |= (u64)pa34_32 << 32;
 
 	if (MTK_IOMMU_IS_TYPE(plat_data, MTK_IOMMU_TYPE_MM)) {
