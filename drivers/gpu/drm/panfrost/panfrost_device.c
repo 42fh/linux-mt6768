@@ -4,6 +4,7 @@
 
 #include <linux/debugfs.h>
 #include <linux/clk.h>
+#include <linux/of.h>
 #include <linux/reset.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
@@ -575,6 +576,11 @@ static int panfrost_device_resume(struct device *dev)
 	if (pfdev->comp->pm_features & BIT(GPU_PM_VREG_OFF)) {
 		unsigned long freq = pfdev->pfdevfreq.fast_rate;
 		struct dev_pm_opp *opp;
+
+		/* Avoid an unsolicited MFGPLL transition during MT6768 resume. */
+		if (of_device_is_compatible(dev->of_node, "mediatek,mt6768-mali") &&
+		    pfdev->pfdevfreq.current_frequency)
+			freq = pfdev->pfdevfreq.current_frequency;
 
 		opp = dev_pm_opp_find_freq_ceil(dev, &freq);
 		if (IS_ERR(opp))
