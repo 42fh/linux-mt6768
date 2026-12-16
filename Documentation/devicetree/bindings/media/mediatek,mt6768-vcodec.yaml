@@ -13,13 +13,19 @@ description: |
   Local description of the direct register interfaces used on Rephone.
   Encoder and decoder have separate register windows, completion
   interrupts and power domains. Each interface uses nine translated
-  ports. Clock control is currently external to these nodes.
+  ports. Power domains and memory controllers own the clock
+  votes. The decoder also samples frame completion in VDECSYS and
+  restores the two bits that hardware clears on completion.
 
 properties:
   compatible:
     enum:
       - mediatek,mt6768-vcodec-dec
       - mediatek,mt6768-vcodec-enc
+
+  mediatek,vdecsys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Decoder clock and activity syscon shared with LARB1.
 
   reg:
     maxItems: 1
@@ -43,6 +49,17 @@ required:
   - interrupts
   - power-domains
   - iommus
+
+if:
+  properties:
+    compatible:
+      const: mediatek,mt6768-vcodec-dec
+then:
+  required:
+    - mediatek,vdecsys
+else:
+  properties:
+    mediatek,vdecsys: false
 
 additionalProperties: false
 ...
