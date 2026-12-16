@@ -53,6 +53,8 @@ struct mtk_crtc {
 	/* Failed native DMA drain: retain old framebuffer backing until reboot. */
 	struct drm_atomic_commit	*failed_commit;
 
+	bool				sync_cmdq_vblank;
+	u64				cmdq_submit_seq;
 	bool				pending_needs_vblank;
 	struct drm_pending_vblank_event	*event;
 
@@ -107,15 +109,26 @@ static inline struct mtk_crtc_state *to_mtk_crtc_state(struct drm_crtc_state *s)
 	return container_of(s, struct mtk_crtc_state, base);
 }
 
-static void mtk_crtc_finish_page_flip(struct mtk_crtc *mtk_crtc)
+static void mtk_crtc_finish_page_flip(struct mtk_crtc *mtk_crtc, bool cmdq)
 {
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	unsigned long flags;
 
 	if (mtk_crtc->event) {
 		spin_lock_irqsave(&crtc->dev->event_lock, flags);
-		drm_crtc_send_vblank_event(crtc, mtk_crtc->event);
-		drm_crtc_vblank_put(crtc);
+		/*
+		 * MT6768 CMDQ waits for frame completion. Its IRQ can beat
+		 * OVL to event_lock. If the count hasn't advanced since
+		 * submission, hand the event and its reference to DRM for
+		 * that pending vblank. Otherwise report it immediately.
+		 */
+		if (cmdq && mtk_crtc->sync_cmdq_vblank &&
+		    drm_crtc_vblank_count(crtc) == READ_ONCE(mtk_crtc->cmdq_submit_seq)) {
+			drm_crtc_arm_vblank_event(crtc, mtk_crtc->event);
+		} else {
+			drm_crtc_send_vblank_event(crtc, mtk_crtc->event);
+			drm_crtc_vblank_put(crtc);
+		}
 		mtk_crtc->event = NULL;
 		spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
 	}
@@ -134,7 +147,7 @@ static void mtk_drm_finish_page_flip(struct mtk_crtc *mtk_crtc)
 
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 	if (!mtk_crtc->config_updating && mtk_crtc->pending_needs_vblank) {
-		mtk_crtc_finish_page_flip(mtk_crtc);
+		mtk_crtc_finish_page_flip(mtk_crtc, false);
 		mtk_crtc->pending_needs_vblank = false;
 	}
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
@@ -343,7 +356,7 @@ static void ddp_cmdq_cb(struct mbox_client *cl, void *mssg)
 ddp_cmdq_cb_out:
 
 	if (mtk_crtc->pending_needs_vblank) {
-		mtk_crtc_finish_page_flip(mtk_crtc);
+		mtk_crtc_finish_page_flip(mtk_crtc, true);
 		mtk_crtc->pending_needs_vblank = false;
 	}
 
@@ -695,6 +708,8 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 		if (pm_runtime_resume_and_get(mtk_crtc->cmdq_client.chan->mbox->dev) < 0)
 			goto update_config_out;
 
+		if (mtk_crtc->sync_cmdq_vblank)
+			WRITE_ONCE(mtk_crtc->cmdq_submit_seq, drm_crtc_vblank_count(crtc));
 		mbox_send_message(mtk_crtc->cmdq_client.chan, cmdq_handle);
 		mbox_client_txdone(mtk_crtc->cmdq_client.chan, 0);
 		goto update_config_out;
@@ -940,7 +955,7 @@ static void mtk_crtc_native_finish_events(struct mtk_crtc *mtk_crtc,
 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
 	unsigned long flags;
 
-	mtk_crtc_finish_page_flip(mtk_crtc);
+	mtk_crtc_finish_page_flip(mtk_crtc, false);
 	spin_lock_irqsave(&crtc->dev->event_lock, flags);
 	if (crtc_state->event) {
 		drm_crtc_send_vblank_event(crtc, crtc_state->event);
@@ -1474,6 +1489,8 @@ int mtk_crtc_create(struct drm_device *drm_dev, const unsigned int *path,
 	mtk_crtc->ddp_comp_nr = path_len;
 	mtk_crtc->mmsys_dev = priv->mmsys_dev;
 	mtk_crtc->mmsys_priv = priv;
+	mtk_crtc->sync_cmdq_vblank = path[0] == DDP_COMPONENT_OVL0 &&
+		of_device_is_compatible(priv->mmsys_dev->of_node, "mediatek,mt6768-mmsys");
 
 	mtk_crtc->icc_paths = devm_kcalloc(dev, path_len,
 					   sizeof(*mtk_crtc->icc_paths),
