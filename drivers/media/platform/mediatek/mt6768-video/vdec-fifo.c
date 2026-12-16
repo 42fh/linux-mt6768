@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#include <dt-bindings/clock/mediatek,mt6768-vdecsys.h>
 #include <media/v4l2-event.h>
 /* MT6768 Rephone: one guarded H.264 picture per request.
  * See codec-fifo.md for local driver evidence and guard conditions.
@@ -2080,6 +2081,46 @@ static int verify_stop(struct device *larb, struct iommu_domain *dom,
  * Never issue another job on either engine after an uncertain drain.
  */
 
+/*
+ * The power domain keeps its votes throughout a frame. Completion
+ * clears ACTIVE and EN_ENG in hardware without consuming a CCF vote.
+ * Use the same provider as the LARB, including on earlier Rephone DTs
+ * which predate the explicit decoder reference.
+ */
+static struct regmap *decoder_syscon(struct device_node *decoder,
+				     struct device_node *larb)
+{
+	struct of_phandle_args clock;
+	struct regmap *map;
+	int idx, ret;
+
+	idx = of_property_match_string(larb, "clock-names", "smi");
+	if (idx < 0)
+		return ERR_PTR(idx);
+	ret = of_parse_phandle_with_args(larb, "clocks", "#clock-cells",
+					  idx, &clock);
+	if (ret)
+		return ERR_PTR(ret);
+	if (clock.args_count != 1 || clock.args[0] != CLK_VDEC_LARB1 ||
+	    !of_device_is_compatible(clock.np, "mediatek,mt6768-vdecsys")) {
+		of_node_put(clock.np);
+		return ERR_PTR(-EINVAL);
+	}
+	if (of_property_present(decoder, "mediatek,vdecsys")) {
+		struct device_node *sys = of_parse_phandle(decoder, "mediatek,vdecsys", 0);
+
+		ret = sys == clock.np ? 0 : -EINVAL;
+		of_node_put(sys);
+		if (ret) {
+			of_node_put(clock.np);
+			return ERR_PTR(ret);
+		}
+	}
+	map = syscon_node_to_regmap(clock.np);
+	of_node_put(clock.np);
+	return map;
+}
+
 static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev);
 static int guarded_probe(struct decoder_client *dc);
 static int isolated_probe(struct decoder_client *dc)
@@ -2194,7 +2235,7 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 	base = engine_base;
 	if (IS_ERR(base))
 		return PTR_ERR(base);
-	gates = syscon_regmap_lookup_by_compatible("mediatek,mt6768-vdecsys");
+	gates = decoder_syscon(dev->of_node, np);
 	if (IS_ERR(gates))
 		return PTR_ERR(gates);
 	larb = of_find_device_by_node(np);
