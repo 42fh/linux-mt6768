@@ -21,3 +21,18 @@ config VIDEO_MEDIATEK_MT6768_CAMERA
 	  The driver exposes one video queue and mutually exclusive
 	  sensor links in the Media Controller graph. It supports the
 	  front, main and macro cameras of the Gigaset Rephone.
+
+config VIDEO_MEDIATEK_MT6768_H264
+	tristate "MediaTek MT6768 H.264 (Rephone development only)"
+	depends on m && ARM64 && ARM64_4K_PAGES && ARCH_MEDIATEK
+	depends on VIDEO_DEV && V4L_MEM2MEM_DRIVERS && OF && PM
+	depends on MTK_IOMMU && MTK_SMI
+	select VIDEOBUF2_DMA_CONTIG
+	select V4L2_MEM2MEM_DEV
+	select MEDIA_CONTROLLER
+	select CRC32
+	help
+	  Build the local Rephone H.264 encoder and stateless decoder.
+	  Both engines share a hardware exclusion lock. Load venc-m2m
+	  before vdec-fifo. This development pair is restricted to the
+	  UART test device. Leave disabled on other systems.
