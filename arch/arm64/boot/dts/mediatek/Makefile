@@ -8,6 +8,7 @@ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-gnss.dtbo
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-md1.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-tap-wake.dtbo
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-venc.dtb
+dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-gigaset-rephone-video.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6768-realme-monet.dtb
 mt6768-xiaomi-merlin-nt36672a-ktd3137-dtbs := mt6768-xiaomi-merlin.dtb \
 	mt6768-xiaomi-merlin-nt36672a.dtbo \
