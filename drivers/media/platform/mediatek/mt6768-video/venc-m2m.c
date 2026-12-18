@@ -550,14 +550,50 @@ REPORT(first_interrupts);
 REPORT(between_power);
 static u32 next_crc;
 
+/* Queue independent CPU reads on a peer core. The job worker keeps
+ * the codec lock and joins the peer before changing buffer ownership.
+ */
+static void queue_peer(struct work_struct *work)
+{
+	int cpu, target = WORK_CPU_UNBOUND;
+	unsigned long best = 0;
+
+	for_each_online_cpu(cpu) {
+		unsigned long cap = arch_scale_cpu_capacity(cpu);
+
+		if (cpu != raw_smp_processor_id() && cap > best) {
+			target = cpu;
+			best = cap;
+		}
+	}
+	schedule_work_on(target, work);
+}
+
+struct check_pair {
+	struct work_struct work;
+	const u8 *input, *output;
+	u32 in, out;
+};
+
+static void check_pair_work(struct work_struct *work)
+{
+	struct check_pair *p = container_of(work, struct check_pair, work);
+
+	p->in = crc32_le(~0U, p->input, sizes[IN]);
+	p->out = crc32_le(~0U, p->output, sizes[OUT]);
+}
+
 static int inspect_slots(bool first, u8 *cpu, const u32 *addr, u32 dma,
 			 u32 size, const u32 *crc)
 {
 	u32 end = 0, bytes = first ? first_bytes : produced;
 	u32 changes = 0, after = 0, checksum;
 	u8 *out = cpu + (addr[OUT] - dma);
+	struct check_pair pair = { .input = cpu + (addr[IN] - dma), .output = out };
 	int i;
 
+	INIT_WORK_ONSTACK(&pair.work, check_pair_work);
+	queue_peer(&pair.work);
 	for (i = 0; i <= SLOTS; i++) {
 		u32 off = i == SLOTS ? size : addr[i] - dma;
 
@@ -566,13 +602,18 @@ static int inspect_slots(bool first, u8 *cpu, const u32 *addr, u32 dma,
 			guard_errors |= BIT(i);
 		if (i == SLOTS)
 			break;
-		checksum = crc32_le(~0U, cpu + off, sizes[i]);
-		if (i == IN)
-			after = checksum ^ ~0U;
-		if (crc[i] != checksum)
+		if (i != IN && i != OUT &&
+		    crc[i] != crc32_le(~0U, cpu + off, sizes[i]))
 			changes |= BIT(i);
 		end = off + sizes[i];
 	}
+	flush_work(&pair.work);
+	destroy_work_on_stack(&pair.work);
+	if (crc[IN] != pair.in)
+		changes |= BIT(IN);
+	if (crc[OUT] != pair.out)
+		changes |= BIT(OUT);
+	after = pair.in ^ ~0U;
 	if (direct_input) {
 		if (dma_buf_begin_cpu_access(direct_buf, DMA_FROM_DEVICE))
 			return -EIO;
@@ -1775,6 +1816,12 @@ failed:
 	return ret;
 }
 
+static void source_work(struct work_struct *work)
+{
+	job_crc = stage_i420(NULL, job_input, geometry->width,
+			     job_visible, geometry->height);
+}
+
 static int stage_probe(struct platform_device *pdev)
 {
 	static const u32 ids[] = { 0x80, 0x81, 0x82, 0x83, 0x84,
@@ -1787,6 +1834,7 @@ static int stage_probe(struct platform_device *pdev)
 	void __iomem *base;
 	dma_addr_t dma = 0;
 	struct sg_table *arena;
+	struct work_struct source;
 	struct scatterlist *sg;
 	unsigned int span = 0;
 	u8 *cpu;
@@ -1840,7 +1888,16 @@ static int stage_probe(struct platform_device *pdev)
 	cpu = (*job_storage)->cpu;
 	arena = &(*job_storage)->table;
 	LAP(allocate);
-	memset(cpu, 0xa5, size);
+	if (!direct_input) {
+		INIT_WORK_ONSTACK(&source, source_work);
+		queue_peer(&source);
+		/* The complete IN slot is overwritten by stage_i420(). */
+		memset(cpu, 0xa5, addr[IN]);
+		memset(cpu + addr[IN] + sizes[IN], 0xa5,
+		       size - addr[IN] - sizes[IN]);
+	} else {
+		memset(cpu, 0xa5, size);
+	}
 	for (n = 0; n < frames; n++) {
 		u8 *buf = cpu + n * stride;
 
@@ -1862,6 +1919,12 @@ static int stage_probe(struct platform_device *pdev)
 			crc[C1] = crc32_le(~0U, buf + addr[C1], sizes[C1]);
 		}
 		crc[IN] = crc32_le(~0U, buf + addr[IN], sizes[IN]);
+	}
+	if (!direct_input) {
+		flush_work(&source);
+		destroy_work_on_stack(&source);
+		if (job_crc != (crc[IN] ^ ~0U))
+			return -EIO;
 	}
 	input_crc = direct_input ? job_crc : crc[IN] ^ ~0U;
 	LAP(hash_before);
@@ -2711,9 +2774,6 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 	reinit_completion(&idle_irq);
 	job_input = input;
 	job_output = output + ec->mode->header_size;
-	if (!direct_input)
-		job_crc = stage_i420(NULL, input, geometry->width,
-				     job_visible, geometry->height);
 	job_storage = &ec->storage;
 	ret = isolated_probe(stage_probe);
 	if (retained)
