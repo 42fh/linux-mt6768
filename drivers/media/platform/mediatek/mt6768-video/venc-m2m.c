@@ -70,7 +70,19 @@ struct picture_storage {
 	struct sg_table table;
 };
 
+/* Only the first two cached Full HD MMAP sources get private staging.
+ * No DMA mapping exists until the serialized job consumes this buffer.
+ */
+struct staged_input {
+	struct work_struct work;
+	struct picture_storage *storage;
+	u8 *input;
+	u32 crc;
+	int error;
+};
+
 struct encoder_client {
+	struct staged_input ahead[2], *active;
 	struct picture_storage *storage;
 	struct v4l2_fh fh;
 	struct v4l2_ctrl_handler controls;
@@ -1771,6 +1783,7 @@ static unsigned int job_visible;
  * On uncertain stop the allocation stays owned by the pinned module.
  */
 static struct picture_storage **job_storage;
+static struct staged_input *job_ahead;
 
 static void free_storage(struct picture_storage *p)
 {
@@ -1781,9 +1794,9 @@ static void free_storage(struct picture_storage *p)
 	kfree(p);
 }
 
-static int prepare_storage(u32 size)
+static int prepare_storage(struct picture_storage **slot, u32 size)
 {
-	struct picture_storage *p = *job_storage;
+	struct picture_storage *p = *slot;
 	struct page **pages;
 	unsigned int i, nr = size / PAGE_SIZE;
 	int ret = -ENOMEM;
@@ -1791,7 +1804,7 @@ static int prepare_storage(u32 size)
 	if (p && p->size == size)
 		return 0;
 	free_storage(p);
-	*job_storage = NULL;
+	*slot = NULL;
 	p = kzalloc(sizeof(*p), GFP_KERNEL);
 	if (!p)
 		return -ENOMEM;
@@ -1808,7 +1821,7 @@ static int prepare_storage(u32 size)
 	if (ret)
 		goto failed;
 	p->size = size;
-	*job_storage = p;
+	*slot = p;
 	return 0;
 failed:
 	vfree(p->cpu);
@@ -1882,13 +1895,18 @@ static int stage_probe(struct platform_device *pdev)
 	stride = size;
 	size *= frames;
 	LAP(setup);
-	ret = prepare_storage(size);
+	if (job_ahead && (direct_input || frames != 1 ||
+			  !*job_storage || (*job_storage)->size != size))
+		return -EINVAL;
+	ret = prepare_storage(job_storage, size);
 	if (ret)
 		return ret;
 	cpu = (*job_storage)->cpu;
 	arena = &(*job_storage)->table;
 	LAP(allocate);
-	if (!direct_input) {
+	if (job_ahead) {
+		job_crc = job_ahead->crc;
+	} else if (!direct_input) {
 		INIT_WORK_ONSTACK(&source, source_work);
 		queue_peer(&source);
 		/* The complete IN slot is overwritten by stage_i420(). */
@@ -1901,7 +1919,7 @@ static int stage_probe(struct platform_device *pdev)
 	for (n = 0; n < frames; n++) {
 		u8 *buf = cpu + n * stride;
 
-		if (!direct_input)
+		if (!direct_input && !job_ahead)
 			stage_i420(buf + addr[IN], job_input, geometry->width,
 				   job_visible, geometry->height);
 		memset(buf + addr[RC_INFO], 0, sizes[RC_INFO]);
@@ -1918,9 +1936,10 @@ static int stage_probe(struct platform_device *pdev)
 			crc[Y1] = crc32_le(~0U, buf + addr[Y1], sizes[Y1]);
 			crc[C1] = crc32_le(~0U, buf + addr[C1], sizes[C1]);
 		}
-		crc[IN] = crc32_le(~0U, buf + addr[IN], sizes[IN]);
+		crc[IN] = job_ahead ? job_crc ^ ~0U :
+				crc32_le(~0U, buf + addr[IN], sizes[IN]);
 	}
-	if (!direct_input) {
+	if (!direct_input && !job_ahead) {
 		flush_work(&source);
 		destroy_work_on_stack(&source);
 		if (job_crc != (crc[IN] ^ ~0U))
@@ -2536,11 +2555,59 @@ static int prepare(struct vb2_buffer *b)
 	return 0;
 }
 
+/* Do not use the running job's geometry, phase timers or DMA state. */
+static void stage_ahead(struct work_struct *work)
+{
+	struct staged_input *p = container_of(work, struct staged_input, work);
+	const struct venc_geometry *g = &full_picture;
+	u32 size = g->pages * PAGE_SIZE;
+	u8 *cpu;
+
+	p->error = prepare_storage(&p->storage, size);
+	if (p->error)
+		return;
+	cpu = p->storage->cpu;
+	memset(cpu, 0xa5, PAGE_SIZE);
+	memset(cpu + PAGE_SIZE + g->slot[IN], 0xa5,
+	       size - PAGE_SIZE - g->slot[IN]);
+	stage_i420(cpu + PAGE_SIZE, p->input, g->width, 1080, g->height);
+	p->crc = stage_i420(NULL, p->input, g->width, 1080, g->height);
+	if (p->crc != (crc32_le(~0U, cpu + PAGE_SIZE, g->slot[IN]) ^ ~0U))
+		p->error = -EIO;
+}
+
+static struct staged_input *ahead_slot(struct encoder_client *ec,
+				       struct vb2_buffer *b)
+{
+	if (b->index >= ARRAY_SIZE(ec->ahead) || b->memory != VB2_MEMORY_MMAP ||
+	    !b->vb2_queue->non_coherent_mem || ec->mode->g != &full_picture ||
+	    ec->mode->visible != 1080)
+		return NULL;
+	return &ec->ahead[b->index];
+}
+
+static void drain_ahead(struct encoder_client *ec)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(ec->ahead); i++) {
+		cancel_work_sync(&ec->ahead[i].work);
+		ec->ahead[i].input = NULL;
+	}
+}
+
 static void enqueue(struct vb2_buffer *b)
 {
 	struct encoder_client *ec = vb2_get_drv_priv(b->vb2_queue);
 
 	if (V4L2_TYPE_IS_OUTPUT(b->type)) {
+		struct staged_input *p = ahead_slot(ec, b);
+
+		if (p) {
+			p->error = -EINPROGRESS;
+			p->input = vb2_plane_vaddr(b, 0);
+			queue_peer(&p->work);
+		}
 		source_queued++;
 	} else {
 		capture_queued++;
@@ -2569,6 +2636,11 @@ static void stop(struct vb2_queue *q)
 	struct encoder_client *ec = vb2_get_drv_priv(q);
 	struct vb2_v4l2_buffer *b;
 
+	/* The scheduler already waited for job_finish(). Source queue
+	 * teardown must also join buffers that never reached process().
+	 */
+	if (V4L2_TYPE_IS_OUTPUT(q->type))
+		drain_ahead(ec);
 	v4l2_m2m_update_stop_streaming_state(ec->fh.m2m_ctx, q);
 	for (;;) {
 		b = V4L2_TYPE_IS_OUTPUT(q->type) ?
@@ -2774,10 +2846,12 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 	reinit_completion(&idle_irq);
 	job_input = input;
 	job_output = output + ec->mode->header_size;
-	job_storage = &ec->storage;
+	job_ahead = ec->active;
+	job_storage = job_ahead ? &job_ahead->storage : &ec->storage;
 	ret = isolated_probe(stage_probe);
 	if (retained)
-		ec->storage = NULL;
+		*job_storage = NULL;
+	job_ahead = NULL;
 	job_storage = NULL;
 	job_input = job_output = NULL;
 	if (ret || failure || retained || !isolated || guard_checks != 17 ||
@@ -2973,8 +3047,17 @@ static void process(struct work_struct *work)
 	if (geometry != ec->mode->g)
 		select_geometry(ec->mode->g);
 	worker_cpu = raw_smp_processor_id();
-	ret = src && dst ? encode_buffer(ec, &src->vb2_buf, &dst->vb2_buf) :
-			   -EIO;
+	ec->active = src ? ahead_slot(ec, &src->vb2_buf) : NULL;
+	if (ec->active)
+		flush_work(&ec->active->work);
+	if (!src || !dst || (ec->active &&
+	    (ec->active->error || ec->active->input != vb2_plane_vaddr(&src->vb2_buf, 0))))
+		ret = -EIO;
+	else
+		ret = encode_buffer(ec, &src->vb2_buf, &dst->vb2_buf);
+	if (ec->active)
+		ec->active->input = NULL;
+	ec->active = NULL;
 	reference = NULL;
 
 	if (!ret || ret == -ECANCELED) {
@@ -3075,6 +3158,8 @@ static int acquire(struct file *file)
 	if (!ec)
 		return -ENOMEM;
 	INIT_WORK(&ec->job, process);
+	for (unsigned int i = 0; i < ARRAY_SIZE(ec->ahead); i++)
+		INIT_WORK(&ec->ahead[i].work, stage_ahead);
 	ec->color.colorspace = V4L2_COLORSPACE_SMPTE170M;
 	ec->mode = modes;
 	ec->period = 1;
@@ -3112,6 +3197,9 @@ static int release_client(struct file *file)
 	v4l2_fh_del(&ec->fh, file);
 	v4l2_m2m_ctx_release(ec->fh.m2m_ctx);
 	flush_work(&ec->job);
+	drain_ahead(ec);
+	for (unsigned int i = 0; i < ARRAY_SIZE(ec->ahead); i++)
+		free_storage(ec->ahead[i].storage);
 	free_storage(ec->storage);
 	kvfree(ec->history);
 	if (ec->allocated)
