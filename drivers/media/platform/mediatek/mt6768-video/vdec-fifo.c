@@ -55,7 +55,6 @@ REPORT(padded_units);
 REPORT(cancelled);
 REPORT(layout);
 REPORT(staged);
-REPORT(survey);
 REPORT(configure);
 REPORT(refs);
 REPORT(ref_writes);
@@ -84,16 +83,6 @@ REPORT(avc_d4);
 REPORT(avc_d0_first);
 REPORT(avc_b4);
 REPORT(avc_b8);
-REPORT(scans);
-REPORT(baseline_changes);
-REPORT(pp_changes);
-REPORT(pp_restore);
-REPORT(pp_exact);
-REPORT(vld_changes);
-REPORT(vld_restore);
-REPORT(vld_first);
-REPORT(vld_exact);
-REPORT(scan_status);
 REPORT(reset_nonzero);
 REPORT(reset_same);
 REPORT(reset_other);
@@ -246,7 +235,7 @@ struct decoder_client {
 #define LARGE_WORK (MOTION + 20 * MV_PITCH + SZ_4K)
 #define SMALL_WORK (LARGE_WORK + 31 * SZ_4K)
 #define ALTERNATE (SMALL_WORK + 32 * SZ_4K)
-#define TOTAL (survey ? ALTERNATE + 31 * SZ_4K : (layout ? ALTERNATE : SURFACE))
+#define TOTAL (layout ? ALTERNATE : SURFACE)
 
 REPORT(index_gop);
 REPORT(wraps);
@@ -271,8 +260,6 @@ REPORT(ref_unchanged);
 #define PRIOR (INPUT + 2 * FIFO_BYTES)
 #define VW (dc->coded.w)
 #define VH (dc->coded.h)
-REPORT(audit_coded);
-REPORT(coded_crc);
 REPORT(size_changes);
 REPORT(coded_w);
 REPORT(coded_h);
@@ -306,7 +293,6 @@ REPORT(to_device_us);
 REPORT(to_cpu_us);
 REPORT(handovers);
 REPORT(returns);
-static unsigned int baseline;
 REPORT(map_us);
 REPORT(ref_us);
 REPORT(clear_us);
@@ -713,61 +699,6 @@ static void fields(struct decoder_client *dc, void __iomem *b)
 	payload = readl(shift);
 }
 
-/* H264_HAL_ReadCheckSum 885a6..885ba scans MC words [0, 0x1000).
- * Keep values private. Report only differential counts and an offset.
- */
-static u32 mc_before[SZ_4K / sizeof(u32)];
-
-static unsigned int compare_mc(void __iomem *b, bool baseline, bool vld)
-{
-	unsigned int i, diff = 0;
-
-	for (i = 0; i < ARRAY_SIZE(mc_before); i++) {
-		u32 val = readl(b + MC + 4 * i);
-
-		if (baseline)
-			mc_before[i] = val;
-		else if (val != mc_before[i]) {
-			if (vld && !diff)
-				vld_first = 4 * i;
-			diff++;
-		}
-	}
-	scans++;
-	scan_status |= picture_status(b);
-	return diff;
-}
-
-static int survey_mc(struct decoder_client *dc, void __iomem *b, u32 base)
-{
-	u32 pp = base + LARGE_WORK, alt = base + ALTERNATE;
-	u32 vld = ALIGN(base + SMALL_WORK, SZ_64K);
-
-	writel(pp, b + MC + 0xa24);
-	if (survey == 2)
-		writel(vld, b + MC + 0xa20);
-	compare_mc(b, true, false);
-	baseline_changes = compare_mc(b, false, false);
-	writel(alt, b + MC + 0xa24);
-	pp_changes = compare_mc(b, false, false);
-	pp_exact = mc_before[0xa24 / 4] == pp && readl(b + MC + 0xa24) == alt;
-	writel(pp, b + MC + 0xa24);
-	pp_restore = compare_mc(b, false, false);
-	if (survey == 2) {
-		writel(alt, b + MC + 0xa20);
-		vld_changes = compare_mc(b, false, true);
-		vld_exact = mc_before[0xa20 / 4] == vld &&
-			    readl(b + MC + 0xa20) == alt;
-		writel(vld, b + MC + 0xa20);
-		vld_restore = compare_mc(b, false, false);
-	}
-	return scan_status || baseline_changes || pp_changes != 1 ||
-			       pp_restore || !pp_exact ||
-			       (survey == 2 && (!vld_exact || vld_restore)) ?
-		       -EIO :
-		       0;
-}
-
 /* Same order as the staged fields, then the five FIFO registers. */
 static const u32 reset_regs[] = {
 	MC + 0x208,  MC + 0x20c,  MC + 0x224,	 MC + 0x228,  MC + 0x260,
@@ -877,7 +808,7 @@ static int tail_config(struct decoder_client *dc, void __iomem *b, u32 base)
 		tail_avc = readl(b + AVC + 0x84);
 		if (refs != 10)
 			tail_sample(dc, b, base);
-		usleep_range(baseline ? 1000 : 25, baseline ? 1200 : 50);
+		usleep_range(25, 50);
 		tail_late = readl(b + AVC + 0x84);
 		if (refs != 10)
 			tail_sample(dc, b, base);
@@ -944,10 +875,8 @@ static int stage_picture(struct decoder_client *dc, void __iomem *b, u32 base)
 		{ MISC + 0x58, mv + 19 * MV_PITCH + MV_BYTES },
 	};
 	unsigned int i;
-	int scan_ret = 0;
+	int tail_ret = 0;
 
-	if (survey == 1)
-		return survey_mc(dc, b, base);
 	BUILD_BUG_ON(ARRAY_SIZE(fields) > 32);
 	/* DecStart 8ab82..8abc8. CRC and MISC both use bank +0x10. */
 	if (refs == 12) {
@@ -1081,14 +1010,12 @@ static int stage_picture(struct decoder_client *dc, void __iomem *b, u32 base)
 		staged++;
 	}
 	if (refs >= 11)
-		scan_ret = tail_config(dc, b, base);
-	else if (survey == 2)
-		scan_ret = survey_mc(dc, b, base);
-	usleep_range(baseline ? 1000 : 25, baseline ? 1200 : 50);
+		tail_ret = tail_config(dc, b, base);
+	usleep_range(25, 50);
 	for (i = 0; i < ARRAY_SIZE(fields); i++)
 		if (readl(b + fields[i].reg) != fields[i].value)
 			field_post |= BIT(i);
-	if (refs == 12 && !scan_ret) {
+	if (refs == 12 && !tail_ret) {
 		tail_payload = readl(b + AVC);
 		after_vld = readl(b + MC + 0xa20) == small;
 		after_pp = readl(b + MC + 0xa24) == base + LARGE_WORK;
@@ -1096,7 +1023,7 @@ static int stage_picture(struct decoder_client *dc, void __iomem *b, u32 base)
 			    (misc28 & 1) && !picture_status(b) &&
 			    !outstanding() && !readl(larb_regs);
 	}
-	return scan_ret || field_errors || field_post ? -EIO : 0;
+	return tail_ret || field_errors || field_post ? -EIO : 0;
 }
 
 /* Baseline 8-bit 4:2:0, no scaling lists, frame IDR only.
@@ -1146,7 +1073,7 @@ static int stage_syntax(struct decoder_client *dc, void __iomem *b)
 	last = (qp_delta & 127) | (deblock << 7) | (((idr >> 29) & 3) << 17) |
 	       (!index_gop << 19) | (cabac_init << 20);
 	writel(last, b + AVC + 0x9c);
-	usleep_range(baseline ? 1000 : 25, baseline ? 1200 : 50);
+	usleep_range(25, 50);
 	sps_reg = readl(b + AVC + 0x88);
 	top_size = readl(b + TOP + 0x68);
 	top_depth = readl(b + TOP + 0x100);
@@ -1236,7 +1163,7 @@ static int init_lists(struct decoder_client *dc, void __iomem *b)
 	if (readl_poll_timeout(b + AVC + 0x228, val, !(val & BIT(0)), 2, 20000))
 		return -ETIMEDOUT;
 	list_done = 1;
-	usleep_range(baseline ? 1000 : 25, baseline ? 1200 : 50);
+	usleep_range(25, 50);
 	list_late = readl(b + AVC + 0x228);
 	list_busy = picture_status(b) | outstanding() | readl(larb_regs);
 	list_fetch_late = readl(b + 0xe8);
@@ -1590,7 +1517,7 @@ static int stage_refs(struct decoder_client *dc, void __iomem *b, u32 base)
 		}
 	}
 	ref_errors = check_refs(dc, b, y);
-	usleep_range(baseline ? 1000 : 25, baseline ? 1200 : 50);
+	usleep_range(25, 50);
 	ref_late = check_refs(dc, b, y);
 	if (refs >= 6)
 		check_lists(dc, b);
@@ -1712,7 +1639,7 @@ static int verify_refs(struct decoder_client *dc, void __iomem *b)
 	ref_after_84 = check_refs(dc, b, 0);
 	writel(top | 1, b + TOP + 0x54);
 	ref_after_top = check_refs(dc, b, 0);
-	usleep_range(baseline ? 1000 : 25, baseline ? 1200 : 50);
+	usleep_range(25, 50);
 	ref_final = check_refs(dc, b, 0);
 	ref_idle = !picture_status(b) && !outstanding() && !readl(larb_regs);
 	writel(top, b + TOP + 0x54);
@@ -1844,8 +1771,7 @@ static int fifo(struct decoder_client *dc, void __iomem *b, u32 start, u32 aux)
 		else if (layout)
 			ret = stage_picture(dc, b, start - INPUT);
 		else
-			usleep_range(baseline ? 1000 : 25,
-				     baseline ? 1200 : 50);
+			usleep_range(25, 50);
 		fetch_after = readl(b + 0xe8);
 	}
 	elapsed_us = ktime_us_delta(ktime_get(), begin);
@@ -1959,8 +1885,7 @@ stop:
 		for (i = 0; i < ARRAY_SIZE(reset_regs); i++) {
 			bool picture = i < staged && (BIT(i) & PICTURE_ADDR);
 
-			if (i == TOP_WORK || picture ||
-			    (survey == 1 && scans && i == 14)) {
+			if (i == TOP_WORK || picture) {
 				writel(defaults[i], b + reset_regs[i]);
 				clean_count++;
 				if (readl(b + reset_regs[i]) != defaults[i])
@@ -2050,8 +1975,6 @@ static int verify_stop(struct device *larb, struct iommu_domain *dom,
 
 	if (power_sample(&power_stop) || power_stop != 0xc1112)
 		return -EIO;
-	if (baseline)
-		usleep_range(5000, 6000);
 	if (power_sample(&power_late) || power_late != power_stop ||
 	    !pm_runtime_suspended(larb) ||
 	    atomic_read(&larb->power.usage_count))
@@ -2065,10 +1988,9 @@ static int verify_stop(struct device *larb, struct iommu_domain *dom,
 			return -EFAULT;
 		live_pages++;
 	}
-	if (!baseline &&
-	    (power_sample(&power_late) || power_late != power_stop ||
-	     !pm_runtime_suspended(larb) ||
-	     atomic_read(&larb->power.usage_count)))
+	if (power_sample(&power_late) || power_late != power_stop ||
+	    !pm_runtime_suspended(larb) ||
+	    atomic_read(&larb->power.usage_count))
 		return -EBUSY;
 	cycles++;
 	isolated = 1;
@@ -2204,10 +2126,10 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 	void __iomem *base;
 	dma_addr_t dma;
 	u8 *cpu;
-	u32 before, skip = action >= 3 && action <= 5 ? 4 : 0;
+	u32 skip = action >= 3 && action <= 5 ? 4 : 0;
 	int i, irq, ret = -EIO;
 
-	if (index_gop > 1023 || refs != 12 || !isolate || survey ||
+	if (index_gop > 1023 || refs != 12 || !isolate ||
 	    layout != 3 || syntax != 1 || configure != 1 || setup != 1 ||
 	    action != 5 || !codec_board_allowed() || !res ||
 	    res->start != 0x16020000 || resource_size(res) != SZ_64K || !dom ||
@@ -2321,8 +2243,6 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 		memset(cpu + MOTION - PAGE_SIZE, 0xa5, PAGE_SIZE);
 		memset(cpu + LARGE_WORK - PAGE_SIZE, 0xa5, PAGE_SIZE);
 		memset(cpu + SMALL_WORK - PAGE_SIZE, 0xa5, PAGE_SIZE);
-		if (survey)
-			memset(cpu + ALTERNATE - PAGE_SIZE, 0xa5, PAGE_SIZE);
 		memset(cpu + TOTAL - PAGE_SIZE, 0xa5, PAGE_SIZE);
 	}
 	timed(&clear_us);
@@ -2331,10 +2251,9 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 	/* The destination was just zeroed. Compute its zero CRC once
 	 * per pool geometry and reuse the known pattern.
 	 */
-	if (baseline || !dc->zero_valid)
+	if (!dc->zero_valid)
 		dc->zero_crc = crc32_le(~0U, cpu + DEST_OFFSET, PICTURE);
 	dc->zero_valid = true;
-	before = dc->zero_crc;
 	timed(&prepare_us);
 	frame_irq = irq;
 	frame_base = base;
@@ -2419,9 +2338,7 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 	invalidate_kernel_vmap_range(cpu, TOTAL);
 	returns++;
 	timed(&to_cpu_us);
-	changed = !baseline ||
-		  before != crc32_le(~0U, cpu + DEST_OFFSET, PICTURE);
-	if (!ret && command && !frame_bad && isolated && changed)
+	if (!ret && command && !frame_bad && isolated)
 		ret = export_surface(dc, cpu, dma);
 free:
 	free_irq(irq, dev);
@@ -2464,7 +2381,6 @@ static void reset_picture(void)
 	cancelled = 0;
 	layout = 0;
 	staged = 0;
-	survey = 0;
 	configure = 0;
 	refs = 0;
 	ref_writes = 0;
@@ -2492,16 +2408,6 @@ static void reset_picture(void)
 	avc_d0_first = 0;
 	avc_b4 = 0;
 	avc_b8 = 0;
-	scans = 0;
-	baseline_changes = 0;
-	pp_changes = 0;
-	pp_restore = 0;
-	pp_exact = 0;
-	vld_changes = 0;
-	vld_restore = 0;
-	vld_first = 0;
-	vld_exact = 0;
-	scan_status = 0;
 	reset_nonzero = 0;
 	reset_same = 0;
 	reset_other = 0;
@@ -3610,9 +3516,6 @@ static int session_job(struct decoder_client *dc, struct vb2_buffer *src,
 	else
 		copy_i420(dc, vb2_plane_vaddr(dst, 0), dc->pool + DEST_OFFSET);
 	frame_exported = CAPTURE_BYTES;
-	if (audit_coded && !dc->tiled)
-		coded_crc = crc32_le(coded_crc, vb2_plane_vaddr(dst, 0),
-				     CAPTURE_BYTES);
 	coded_w = VW;
 	coded_h = VH;
 	coded_bytes += CAPTURE_BYTES;
@@ -4319,7 +4222,7 @@ static int __init register_decoder(struct platform_device *pdev)
 	if (!np || !of_device_is_compatible(np, "mediatek,mt6768-vcodec-dec") ||
 	    !codec_board_allowed())
 		return -ENODEV;
-	if (desktop && (baseline || audit_coded || action || survey || isolate))
+	if (desktop && (action || isolate))
 		return -EINVAL;
 	ret = codec_bind(pdev);
 	if (ret)
