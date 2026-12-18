@@ -1651,6 +1651,37 @@ static int verify_refs(struct decoder_client *dc, void __iomem *b)
 	return !ref_closed || !ref_idle || ref_final ? -EIO : 0;
 }
 
+#include "codec-owner.h"
+
+/* The domain keeps its CCF votes across frame completion, but VDEC
+ * clears ACTIVE and CKEN_ENG itself. Restore only those two SET bits
+ * after the IRQ and drain, while the submitter still holds runtime PM.
+ * Never drop or reacquire the domain's clock references here.
+ */
+static int rearm_frame_clocks(void)
+{
+	unsigned int i;
+
+	if (!pm_runtime_active(&engine->dev) ||
+	    !atomic_read(&engine->dev.power.usage_count) || gate != 0x111 ||
+	    frame_bad || frame_gate != 1 || frame_irqs != 1 ||
+	    regmap_read(frame_clocks, 0, &frame_prebreak) || frame_prebreak != 1)
+		return -EBUSY;
+
+	for (i = 0; i < 32; i++) {
+		if (outstanding() || readl(larb_regs))
+			return -EBUSY;
+		frame_still++;
+		udelay(2);
+	}
+	if (regmap_write(frame_clocks, 0, BIT(8) | BIT(4)) ||
+	    regmap_read(frame_clocks, 0, &frame_rearmed) ||
+	    frame_rearmed != gate)
+		return -EIO;
+
+	return 0;
+}
+
 static int fifo(struct decoder_client *dc, void __iomem *b, u32 start, u32 aux)
 {
 	u32 span = FIFO_BYTES;
@@ -1813,26 +1844,10 @@ stop:
 	else if (!frame_acked || frame_quiet != 8)
 		frame_bad = 1;
 	if (armed) {
-		unsigned int i;
+		int err = rearm_frame_clocks();
 
-		/* The hardware clears ACTIVE and CKEN_ENG at frame done.
-		 * Both belong to the still powered domain. Restore only
-		 * their enable votes through the existing SET register.
-		 */
-		if (frame_bad || frame_gate != 1 || frame_irqs != 1 ||
-		    regmap_read(frame_clocks, 0, &frame_prebreak) ||
-		    frame_prebreak != 1)
-			return -EBUSY;
-		for (i = 0; i < 32; i++) {
-			if (outstanding() || readl(larb_regs))
-				return -EBUSY;
-			frame_still++;
-			udelay(2);
-		}
-		if (regmap_write(frame_clocks, 0, BIT(8) | BIT(4)) ||
-		    regmap_read(frame_clocks, 0, &frame_rearmed) ||
-		    frame_rearmed != gate)
-			return -EIO;
+		if (err)
+			return err;
 	}
 	/* Fresh MISC break acknowledgment before the vendor PM reset.
 	 * Keep all mappings until a verified drain, including on timeout.
@@ -1996,8 +2011,6 @@ static int verify_stop(struct device *larb, struct iommu_domain *dom,
 	isolated = 1;
 	return 0;
 }
-
-#include "codec-owner.h"
 
 /* VENC owns the lock. The VDEC symbol dependency pins its lifetime.
  * Never issue another job on either engine after an uncertain drain.
