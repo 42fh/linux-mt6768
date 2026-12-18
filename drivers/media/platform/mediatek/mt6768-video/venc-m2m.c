@@ -1582,7 +1582,6 @@ static int stage_probe(struct platform_device *pdev)
 	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	struct irq_data *irqdata;
 	void __iomem *base;
-	const char *serial;
 	dma_addr_t dma = 0;
 	struct sg_table *arena;
 	u8 *cpu;
@@ -1590,9 +1589,7 @@ static int stage_probe(struct platform_device *pdev)
 	int n, frames = guarded == 18 ? 2 : 1;
 	int i, irq, ret = -EIO;
 
-	if (!of_machine_is_compatible("gigaset,rephone") ||
-	    of_property_read_string(of_root, "serial-number", &serial) ||
-	    strcmp(serial, "REPHONE_UART") || !res ||
+	if (!codec_board_allowed() || !res ||
 	    res->start != 0x17020000 || resource_size(res) != SZ_64K || !dom ||
 	    dom->type != IOMMU_DOMAIN_DMA || !spec ||
 	    spec->num_ids != ARRAY_SIZE(ids) || PAGE_SIZE != SZ_4K ||
@@ -2815,14 +2812,6 @@ static const struct v4l2_m2m_ops scheduling = {
 	.job_abort = cancel_job,
 };
 
-/* Diagnostic loads stay privileged. The UART handset generation may grant its
- * local desktop user access through the normal video device ACL as well.
- * No test or fault injection parameters are allowed in that configuration.
- */
-static bool desktop;
-/* Keep the existing desktop access restriction in local testing. */
-module_param(desktop, bool, 0);
-
 static int init_controls(struct encoder_client *ec);
 
 static int acquire(struct file *file)
@@ -2830,8 +2819,7 @@ static int acquire(struct file *file)
 	struct encoder_client *ec;
 	int ret;
 
-	if (!(desktop && uid_eq(current_euid(), KUIDT_INIT(1000))) &&
-	    !capable(CAP_SYS_ADMIN))
+	if (!codec_open_allowed())
 		return -EACCES;
 	ec = kzalloc_obj(*ec);
 	if (!ec)
@@ -2999,12 +2987,10 @@ static int init_controls(struct encoder_client *ec)
 static int __init register_encoder(struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node;
-	const char *serial;
 	int ret;
 
 	if (!np || !of_device_is_compatible(np, "mediatek,mt6768-vcodec-enc") ||
-	    of_property_read_string(of_root, "serial-number", &serial) ||
-	    strcmp(serial, "REPHONE_UART"))
+	    !codec_board_allowed())
 		return -EINVAL;
 	picture_word = 0x0310b406;
 	job_qp = 22;

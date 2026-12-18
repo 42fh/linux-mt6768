@@ -2201,7 +2201,6 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 	struct platform_device *larb;
 	struct irq_data *data;
 	struct regmap *gates;
-	const char *serial;
 	void __iomem *base;
 	dma_addr_t dma;
 	u8 *cpu;
@@ -2210,9 +2209,7 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 
 	if (index_gop > 1023 || refs != 12 || !isolate || survey ||
 	    layout != 3 || syntax != 1 || configure != 1 || setup != 1 ||
-	    action != 5 || !of_machine_is_compatible("gigaset,rephone") ||
-	    of_property_read_string(of_root, "serial-number", &serial) ||
-	    strcmp(serial, "REPHONE_UART") || !res ||
+	    action != 5 || !codec_board_allowed() || !res ||
 	    res->start != 0x16020000 || resource_size(res) != SZ_64K || !dom ||
 	    dom->type != IOMMU_DOMAIN_DMA || !spec || spec->num_ids != 9 ||
 	    !np || PAGE_SIZE != SZ_4K || !dev->coherent_dma_mask ||
@@ -4194,17 +4191,12 @@ static void run_job(void *priv)
 }
 static const struct v4l2_m2m_ops scheduling = { .device_run = run_job };
 
-static bool desktop;
-/* Keep the existing desktop access restriction in local testing. */
-module_param(desktop, bool, 0);
-
 static int acquire(struct file *file)
 {
 	struct decoder_client *c;
 	int ret = -EBUSY;
 
-	if (!(desktop && uid_eq(current_euid(), KUIDT_INIT(1000))) &&
-	    !capable(CAP_SYS_ADMIN))
+	if (!codec_open_allowed())
 		return -EACCES;
 	mutex_lock(&client_lock);
 	if (sleeping || poisoned || retained)
@@ -4322,12 +4314,10 @@ static struct notifier_block sleep_notifier = { .notifier_call = pm_event };
 static int __init register_decoder(struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node;
-	const char *serial;
 	int ret;
 
 	if (!np || !of_device_is_compatible(np, "mediatek,mt6768-vcodec-dec") ||
-	    of_property_read_string(of_root, "serial-number", &serial) ||
-	    strcmp(serial, "REPHONE_UART"))
+	    !codec_board_allowed())
 		return -ENODEV;
 	if (desktop && (baseline || audit_coded || action || survey || isolate))
 		return -EINVAL;

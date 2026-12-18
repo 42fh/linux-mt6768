@@ -2,11 +2,37 @@
 #ifndef REPHONE_CODEC_OWNER_H
 #define REPHONE_CODEC_OWNER_H
 
+#include <linux/capability.h>
+#include <linux/cred.h>
+#include <linux/moduleparam.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 
 int rephone_codec_enter(void);
 void rephone_codec_leave(bool unsafe);
+
+/* Local qualification policy for both engines. Keep device ACLs in
+ * addition to these checks. No writable parameter or namespace-relative UID.
+ */
+static bool desktop;
+module_param(desktop, bool, 0);
+MODULE_PARM_DESC(desktop, "Allow the enrolled local desktop user");
+
+static bool codec_board_allowed(void)
+{
+	const char *serial;
+
+	return of_machine_is_compatible("gigaset,rephone") &&
+	       !of_property_read_string(of_root, "serial-number", &serial) &&
+	       !strcmp(serial, "REPHONE_UART");
+}
+
+static bool codec_open_allowed(void)
+{
+	return (desktop && uid_eq(current_euid(), KUIDT_INIT(1000))) ||
+	       capable(CAP_SYS_ADMIN);
+}
 
 /* One DT instance per module. Never publish the node until probe has
  * acquired its register window and enabled the runtime PM link to SMI.
