@@ -1682,6 +1682,42 @@ static int check_mask(int irq)
 	return 0;
 }
 
+/* Hash the virtual coded I420 picture before mapping, then construct it
+ * directly in the guarded input slot. Keep the independent slot CRC.
+ */
+static u32 stage_i420(u8 *dst, const u8 *src, unsigned int width,
+		      unsigned int visible, unsigned int coded)
+{
+	u32 crc = ~0U;
+	unsigned int i;
+
+	for (i = 0; i < 3; i++) {
+		unsigned int div = i ? 2 : 1;
+		unsigned int pitch = width / div;
+		unsigned int bytes = pitch * (visible / div);
+		unsigned int tail = (coded - visible) / div;
+
+		if (dst) {
+			memcpy(dst, src, bytes);
+			dst += bytes;
+		} else {
+			crc = crc32_le(crc, src, bytes);
+		}
+		src += bytes;
+		while (tail--) {
+			if (dst) {
+				memcpy(dst, src - pitch, pitch);
+				dst += pitch;
+			} else {
+				crc = crc32_le(crc, src - pitch, pitch);
+			}
+		}
+	}
+	return crc ^ ~0U;
+}
+
+static unsigned int job_visible;
+
 static int stage_probe(struct platform_device *pdev)
 {
 	static const u32 ids[] = { 0x80, 0x81, 0x82, 0x83, 0x84,
@@ -1777,7 +1813,8 @@ static int stage_probe(struct platform_device *pdev)
 		u8 *buf = cpu + n * stride;
 
 		if (!direct_input)
-			memcpy(buf + addr[IN], job_input, sizes[IN]);
+			stage_i420(buf + addr[IN], job_input, geometry->width,
+				   job_visible, geometry->height);
 		memset(buf + addr[RC_INFO], 0, sizes[RC_INFO]);
 		memset(buf + addr[FR_INFO], 0, sizes[FR_INFO]);
 		LAP(fill);
@@ -2443,6 +2480,7 @@ static int init_queue(void *priv, struct vb2_queue *q, enum v4l2_buf_type type)
 	q->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
 	q->ops = &ops;
 	q->mem_ops = &vb2_dma_contig_memops;
+	q->allow_cache_hints = V4L2_TYPE_IS_OUTPUT(type);
 	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
 	q->lock = &queue_lock;
 	return vb2_queue_init(q);
@@ -2613,7 +2651,8 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 	job_input = input;
 	job_output = output + ec->mode->header_size;
 	if (!direct_input)
-		job_crc = crc32_le(~0U, input, sizes[IN]) ^ ~0U;
+		job_crc = stage_i420(NULL, input, geometry->width,
+				     job_visible, geometry->height);
 	ret = isolated_probe(stage_probe);
 	job_input = job_output = NULL;
 	if (ret || failure || retained || !isolated || guard_checks != 17 ||
@@ -2665,13 +2704,8 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 	return aborted ? -ECANCELED : 0;
 }
 
-/* Copy the last visible row into the coded tail separately for each I420 plane. */
 static int encode(struct encoder_client *ec, u8 *input, u8 *output)
 {
-	u8 *padded, *dst;
-	unsigned int i;
-	int ret;
-
 	unsigned int gop = READ_ONCE(ec->period);
 	u32 target = READ_ONCE(ec->rate_active) ? READ_ONCE(ec->bitrate) : 0;
 
@@ -2695,27 +2729,8 @@ static int encode(struct encoder_client *ec, u8 *input, u8 *output)
 	}
 	if (ec->last_target)
 		job_qp = ec->rate_qp;
-	if (ec->mode->visible == geometry->height)
-		return encode_padded(ec, input, output);
-	padded = kvmalloc(sizes[IN], GFP_KERNEL);
-	if (!padded)
-		return -ENOMEM;
-	dst = padded;
-	for (i = 0; i < 3; i++) {
-		unsigned int div = i ? 2 : 1, w = geometry->width / div;
-		unsigned int rows = ec->mode->visible / div;
-
-		memcpy(dst, input, w * rows);
-		input += w * rows;
-		dst += w * rows;
-		while (rows++ < geometry->height / div) {
-			memcpy(dst, input - w, w);
-			dst += w;
-		}
-	}
-	ret = encode_padded(ec, padded, output);
-	kvfree(padded);
-	return ret;
+	job_visible = ec->mode->visible;
+	return encode_padded(ec, input, output);
 }
 
 /* Keep a distinct attachment until hardware quiesces, independent of
