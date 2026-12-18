@@ -64,7 +64,14 @@ static bool wait_frame_irq(struct completion *event)
 	return true;
 }
 
+struct picture_storage {
+	u8 *cpu;
+	u32 size;
+	struct sg_table table;
+};
+
 struct encoder_client {
+	struct picture_storage *storage;
 	struct v4l2_fh fh;
 	struct v4l2_ctrl_handler controls;
 	struct v4l2_ctrl *level_control;
@@ -133,6 +140,7 @@ static void account_frame(struct encoder_client *ec, unsigned int bytes)
 #include <linux/crc32.h>
 #include <linux/dma-mapping.h>
 #include <linux/highmem.h>
+#include <linux/vmalloc.h>
 #include <asm/cacheflush.h>
 #include <linux/iommu.h>
 #include <linux/interrupt.h>
@@ -1718,6 +1726,55 @@ static u32 stage_i420(u8 *dst, const u8 *src, unsigned int width,
 
 static unsigned int job_visible;
 
+/* Serialized by the shared codec lock. Drop this pointer on return.
+ * On uncertain stop the allocation stays owned by the pinned module.
+ */
+static struct picture_storage **job_storage;
+
+static void free_storage(struct picture_storage *p)
+{
+	if (!p)
+		return;
+	sg_free_table(&p->table);
+	vfree(p->cpu);
+	kfree(p);
+}
+
+static int prepare_storage(u32 size)
+{
+	struct picture_storage *p = *job_storage;
+	struct page **pages;
+	unsigned int i, nr = size / PAGE_SIZE;
+	int ret = -ENOMEM;
+
+	if (p && p->size == size)
+		return 0;
+	free_storage(p);
+	*job_storage = NULL;
+	p = kzalloc(sizeof(*p), GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+	p->cpu = vmalloc(size);
+	if (!p->cpu)
+		goto failed;
+	pages = kvmalloc_array(nr, sizeof(*pages), GFP_KERNEL);
+	if (!pages)
+		goto failed;
+	for (i = 0; i < nr; i++)
+		pages[i] = vmalloc_to_page(p->cpu + i * PAGE_SIZE);
+	ret = sg_alloc_table_from_pages(&p->table, pages, nr, 0, size, GFP_KERNEL);
+	kvfree(pages);
+	if (ret)
+		goto failed;
+	p->size = size;
+	*job_storage = p;
+	return 0;
+failed:
+	vfree(p->cpu);
+	kfree(p);
+	return ret;
+}
+
 static int stage_probe(struct platform_device *pdev)
 {
 	static const u32 ids[] = { 0x80, 0x81, 0x82, 0x83, 0x84,
@@ -1730,6 +1787,8 @@ static int stage_probe(struct platform_device *pdev)
 	void __iomem *base;
 	dma_addr_t dma = 0;
 	struct sg_table *arena;
+	struct scatterlist *sg;
+	unsigned int span = 0;
 	u8 *cpu;
 	u32 addr[2 * SLOTS], crc[2 * SLOTS], size = PAGE_SIZE, stride;
 	int n, frames = guarded == 18 ? 2 : 1;
@@ -1775,38 +1834,11 @@ static int stage_probe(struct platform_device *pdev)
 	stride = size;
 	size *= frames;
 	LAP(setup);
-	/* Keep one contiguous device segment and a cacheable CPU mapping.
-	 * Each picture still has its own arena and complete guard audit.
-	 */
-	arena = dma_alloc_noncontiguous(dev, size, DMA_BIDIRECTIONAL,
-					GFP_KERNEL, 0);
-	if (!arena)
-		return -ENOMEM;
-	dma = sg_dma_address(arena->sgl);
-	cpu = arena->nents == 1 && sg_dma_len(arena->sgl) >= size ?
-		      dma_vmap_noncontiguous(dev, size, arena) :
-		      NULL;
-	if (!cpu) {
-		dma_free_noncontiguous(dev, size, arena, DMA_BIDIRECTIONAL);
-		return -ENOMEM;
-	}
-	dma_sync_sgtable_for_cpu(dev, arena, DMA_BIDIRECTIONAL);
-	invalidate_kernel_vmap_range(cpu, size);
-	if (!IS_ALIGNED(dma, PAGE_SIZE) || dma > DMA_BIT_MASK(32) - (size - 1))
-		goto release;
-	for (i = 0; i < size; i += PAGE_SIZE) {
-		phys_addr_t phys = iommu_iova_to_phys(dom, dma + i);
-
-		if (!phys || !IS_ALIGNED(phys, PAGE_SIZE) ||
-		    iommu_iova_to_phys(dom, dma + i + PAGE_SIZE - 1) !=
-			    phys + PAGE_SIZE - 1)
-			goto release;
-		mapped++;
-	}
-	for (i = 0; i < SZ_64K; i += PAGE_SIZE)
-		if (iommu_iova_to_phys(dom, i) ||
-		    iommu_iova_to_phys(dom, i + PAGE_SIZE - 1))
-			goto release;
+	ret = prepare_storage(size);
+	if (ret)
+		return ret;
+	cpu = (*job_storage)->cpu;
+	arena = &(*job_storage)->table;
 	LAP(allocate);
 	memset(cpu, 0xa5, size);
 	for (n = 0; n < frames; n++) {
@@ -1832,10 +1864,40 @@ static int stage_probe(struct platform_device *pdev)
 		crc[IN] = crc32_le(~0U, buf + addr[IN], sizes[IN]);
 	}
 	input_crc = direct_input ? job_crc : crc[IN] ^ ~0U;
+	LAP(hash_before);
+	flush_kernel_vmap_range(cpu, size);
+	ret = dma_map_sgtable(dev, arena, DMA_BIDIRECTIONAL, 0);
+	if (ret)
+		return ret;
+	ret = -EIO;
+	dma = sg_dma_address(arena->sgl);
+	for_each_sgtable_dma_sg(arena, sg, i) {
+		if (sg_dma_address(sg) != dma + span ||
+		    sg_dma_len(sg) > size - span)
+			goto release;
+		span += sg_dma_len(sg);
+	}
+	if (span != size)
+		goto release;
+	if (!IS_ALIGNED(dma, PAGE_SIZE) || dma > DMA_BIT_MASK(32) - (size - 1))
+		goto release;
+	for (i = 0; i < size; i += PAGE_SIZE) {
+		phys_addr_t phys = iommu_iova_to_phys(dom, dma + i);
+
+		if (!phys || !IS_ALIGNED(phys, PAGE_SIZE) ||
+		    iommu_iova_to_phys(dom, dma + i + PAGE_SIZE - 1) !=
+			    phys + PAGE_SIZE - 1)
+			goto release;
+		mapped++;
+	}
+	for (i = 0; i < SZ_64K; i += PAGE_SIZE)
+		if (iommu_iova_to_phys(dom, i) ||
+		    iommu_iova_to_phys(dom, i + PAGE_SIZE - 1))
+			goto release;
+	LAP(to_device);
 	for (i = 0; i < frames * SLOTS; i++)
 		addr[i] += dma;
 masked:
-	LAP(hash_before);
 	ret = request_irq(irq,
 			  guarded >= 16 ? frame_event :
 			  guarded >= 9	? idle_event :
@@ -1851,20 +1913,13 @@ masked:
 		if (!ret) {
 			LAP(request);
 
-			flush_kernel_vmap_range(cpu, size);
-			dma_sync_sgtable_for_device(dev, arena,
-						    DMA_BIDIRECTIONAL);
 			dma_wmb();
-			LAP(to_device);
 			ret = with_power(base, addr, irq, dom, dma, size);
 			if (retained) {
 				failure = EIO;
 				return 0;
 			}
 			LAP(suspend);
-			dma_sync_sgtable_for_cpu(dev, arena, DMA_BIDIRECTIONAL);
-			invalidate_kernel_vmap_range(cpu, size);
-			LAP(to_cpu);
 			if (check_mask(irq))
 				ret = -EIO;
 		}
@@ -1876,22 +1931,28 @@ masked:
 	if (control >= 2 && control != 10)
 		goto report;
 	LAP(free_irq);
+release:
+	dma_unmap_sgtable(dev, arena, DMA_BIDIRECTIONAL, 0);
+	invalidate_kernel_vmap_range(cpu, size);
+	LAP(to_cpu);
+	for (i = 0; i < size; i += PAGE_SIZE)
+		if (!iommu_iova_to_phys(dom, dma + i))
+			unmapped++;
+	if (unmapped != size / PAGE_SIZE) {
+		retained = 1;
+		__module_get(THIS_MODULE);
+		failure = EIO;
+		return 0;
+	}
+	LAP(unmap);
 	for (n = 0; !ret && guarded >= 15 && n < frames; n++)
 		ret = inspect_slots(n + 1 < frames, cpu + n * stride,
 				    addr + n * SLOTS, dma + n * stride, stride,
 				    crc + n * SLOTS);
 	/* Every byte is covered by a slot CRC or a gap sentinel check. */
 	changed = slot_changes || guard_errors;
-release:
 	LAP(inspect);
-
-	dma_vunmap_noncontiguous(dev, cpu);
-	dma_free_noncontiguous(dev, size, arena, DMA_BIDIRECTIONAL);
-	for (i = 0; i < size; i += PAGE_SIZE)
-		if (!iommu_iova_to_phys(dom, dma + i))
-			unmapped++;
 report:
-	LAP(unmap);
 	failure = -ret;
 	aborted = !ret && guarded == 21 && launched && isolated &&
 		  mapped == unmapped;
@@ -2653,7 +2714,11 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 	if (!direct_input)
 		job_crc = stage_i420(NULL, input, geometry->width,
 				     job_visible, geometry->height);
+	job_storage = &ec->storage;
 	ret = isolated_probe(stage_probe);
+	if (retained)
+		ec->storage = NULL;
+	job_storage = NULL;
 	job_input = job_output = NULL;
 	if (ret || failure || retained || !isolated || guard_checks != 17 ||
 	    guard_errors || mapped != geometry->pages || live_pages != mapped ||
@@ -2987,6 +3052,7 @@ static int release_client(struct file *file)
 	v4l2_fh_del(&ec->fh, file);
 	v4l2_m2m_ctx_release(ec->fh.m2m_ctx);
 	flush_work(&ec->job);
+	free_storage(ec->storage);
 	kvfree(ec->history);
 	if (ec->allocated)
 		atomic_dec(&allocated);
