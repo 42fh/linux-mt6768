@@ -475,7 +475,8 @@ int hevc_decode(struct vdec_ctx *ctx, const struct hevc_layout *layout,
 	job.qp = 26 + slice->slice_qp_delta;
 	job.nal = slice->nal_unit_type;
 	job.offset = slice->data_byte_offset;
-	job.across = !!(slice->flags & V4L2_HEVC_SLICE_PARAMS_FLAG_SLICE_LOOP_FILTER_ACROSS_SLICES_ENABLED);
+	job.across = !!(slice->flags &
+			V4L2_HEVC_SLICE_PARAMS_FLAG_SLICE_LOOP_FILTER_ACROSS_SLICES_ENABLED);
 	ret = vdec_execute(ctx, layout->bytes, &hevc_ops);
 	if (ret)
 		return ret;

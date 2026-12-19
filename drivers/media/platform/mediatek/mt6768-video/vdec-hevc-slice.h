@@ -55,11 +55,13 @@ static inline bool hevc_parameters(const struct v4l2_ctrl_hevc_sps *s,
 	       !s->num_short_term_ref_pic_sets && !s->num_long_term_ref_pics_sps &&
 	       !s->sps_max_sub_layers_minus1 && (p->flags & ~unused) == pps &&
 	       !p->pic_parameter_set_id && !p->num_extra_slice_header_bits &&
-	       !p->num_ref_idx_l0_default_active_minus1 && !p->num_ref_idx_l1_default_active_minus1 &&
+	       !p->num_ref_idx_l0_default_active_minus1 &&
+	       !p->num_ref_idx_l1_default_active_minus1 &&
 	       !p->init_qp_minus26 && p->diff_cu_qp_delta_depth == 1 &&
 	       !p->pps_cb_qp_offset && !p->pps_cr_qp_offset &&
 	       !p->num_tile_columns_minus1 && !p->num_tile_rows_minus1 &&
-	       !p->pps_beta_offset_div2 && !p->pps_tc_offset_div2 && !p->log2_parallel_merge_level_minus2;
+	       !p->pps_beta_offset_div2 && !p->pps_tc_offset_div2 &&
+	       !p->log2_parallel_merge_level_minus2;
 }
 
 static inline int hevc_slice(const u8 *nal, u32 len,
