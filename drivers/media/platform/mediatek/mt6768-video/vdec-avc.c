@@ -24,18 +24,9 @@ static const struct kernel_param_ops read_count = {
 	.get = param_get_uint,
 };
 #define REPORT(name) static unsigned int name
-REPORT(hwirq);
-REPORT(gic);
-REPORT(gate);
-REPORT(gate_post);
-REPORT(mapped);
-REPORT(unmapped);
 REPORT(input_crc);
 REPORT(changed);
-REPORT(mask_checks);
 REPORT(interrupts);
-REPORT(failure);
-REPORT(supplier_users);
 REPORT(ready);
 REPORT(mismatch);
 REPORT(pre_reset);
@@ -174,8 +165,6 @@ REPORT(ack);
 REPORT(ack_post);
 REPORT(status);
 REPORT(issued);
-REPORT(retained);
-module_param_cb(retained, &read_count, &retained, 0400);
 
 static unsigned int action;
 
@@ -188,29 +177,16 @@ static unsigned int action;
 #include <media/videobuf2-dma-contig.h>
 #include <media/media-device.h>
 
-struct geometry {
-	u32 w, h;
-};
+#include "vdec-core.h"
+
 struct anchor {
 	bool long_term;
 	u64 stamp;
 	u32 slot, capture, number, poc, crc, mv_crc;
 };
 struct decoder_client {
-	bool allocated;
-	u32 colorspace, xfer_func, quantization, ycbcr_enc;
-	struct v4l2_fh handle;
-	struct v4l2_ctrl_handler controls;
+	struct vdec_ctx ctx;
 	struct v4l2_ctrl *sps_ctrl, *pps_ctrl, *decode_ctrl;
-	struct work_struct job;
-	unsigned int sequence_id;
-	u32 serial;
-	struct geometry coded;
-	u32 coded_height;
-	bool tiled, nv12;
-	u8 *pool, *packet;
-	struct sg_table *arena;
-	dma_addr_t pool_dma;
 	u32 zero_crc;
 	bool zero_valid;
 	u32 previous_num, previous_profile;
@@ -258,13 +234,12 @@ REPORT(ref_unchanged);
 		       SZ_128K)
 #define FIFO_BYTES FIFO_FOR(VW)
 #define PRIOR (INPUT + 2 * FIFO_BYTES)
-#define VW (dc->coded.w)
-#define VH (dc->coded.h)
+#define VW (dc->ctx.coded.w)
+#define VH (dc->ctx.coded.h)
 REPORT(size_changes);
 REPORT(coded_w);
 REPORT(coded_h);
 static unsigned long long coded_bytes;
-REPORT(released_pages);
 REPORT(sps_flags);
 REPORT(pps_flags);
 REPORT(pps_offsets);
@@ -277,7 +252,7 @@ static int chroma_qp, second_qp;
 #define LUMA (VW * ALIGN(VH, 32))
 #define DISPLAY_H VH
 #define VISIBLE (VW * DISPLAY_H)
-#define LINE_BYTES (dc->nv12 ? ALIGN(VW, 64) : VW)
+#define LINE_BYTES (dc->ctx.nv12 ? ALIGN(VW, 64) : VW)
 #define CAPTURE_BYTES (LINE_BYTES * DISPLAY_H * 3 / 2)
 #define PICTURE (LUMA * 3 / 2)
 #define MV_BYTES (LUMA / 4 + 512)
@@ -289,20 +264,11 @@ static int chroma_qp, second_qp;
 #include <linux/vmalloc.h>
 #include <linux/highmem.h>
 #include <asm/cacheflush.h>
-REPORT(to_device_us);
-REPORT(to_cpu_us);
-REPORT(handovers);
-REPORT(returns);
-REPORT(map_us);
 REPORT(ref_us);
 REPORT(clear_us);
 REPORT(prepare_us);
-REPORT(wake_us);
-REPORT(run_us);
-REPORT(stop_us);
 REPORT(check_us);
 REPORT(read_us);
-REPORT(cycles);
 static u64 phase;
 static void timed(unsigned int *total)
 {
@@ -496,32 +462,10 @@ static u32 plane_addr(struct decoder_client *dc, u32 y, unsigned int i)
 {
 	struct anchor *a = anchor_at(dc, (i / 32) % 3, i % 32);
 
-	if (a && !dc->tiled)
+	if (a && !dc->ctx.tiled)
 		y = y - REF_OFFSET + SLOT_OFFSET(a->slot);
 	return y + (i < 96 ? 0 : LUMA);
 }
-REPORT(masked_at_stop);
-REPORT(pending_at_stop);
-REPORT(active_at_stop);
-static int check_mask(int irq)
-{
-	bool masked, pending, active;
-
-	if (irq_get_irqchip_state(irq, IRQCHIP_STATE_MASKED, &masked) ||
-	    irq_get_irqchip_state(irq, IRQCHIP_STATE_PENDING, &pending) ||
-	    irq_get_irqchip_state(irq, IRQCHIP_STATE_ACTIVE, &active))
-		return -EIO;
-	if (mask_checks) {
-		masked_at_stop = masked;
-		pending_at_stop = pending;
-		active_at_stop = active;
-	}
-	if (!masked || pending || active)
-		return -EBUSY;
-	mask_checks++;
-	return 0;
-}
-
 REPORT(ack_latch);
 static u32 picture_status(void __iomem *b)
 {
@@ -833,9 +777,6 @@ static int tail_config(struct decoder_client *dc, void __iomem *b, u32 base)
  * Layout 3 checks the first slot after parsing the fixture.
  */
 static unsigned int outstanding(void);
-static void __iomem *larb_regs;
-REPORT(port_mmu);
-REPORT(low_live);
 REPORT(ready_poll);
 REPORT(misc28);
 REPORT(misc4);
@@ -846,7 +787,7 @@ REPORT(after_pp);
 REPORT(preflight);
 static int stage_picture(struct decoder_client *dc, void __iomem *b, u32 base)
 {
-	u32 y = dc->tiled ? live_dst.dma : base + DEST_OFFSET,
+	u32 y = dc->ctx.tiled ? live_dst.dma : base + DEST_OFFSET,
 	    mv = base + MOTION;
 	u32 small = ALIGN(base + SMALL_WORK, SZ_64K);
 	u32 first = 0;
@@ -1021,7 +962,7 @@ static int stage_picture(struct decoder_client *dc, void __iomem *b, u32 base)
 		after_pp = readl(b + MC + 0xa24) == base + LARGE_WORK;
 		preflight = tail_payload == payload && after_pp &&
 			    (misc28 & 1) && !picture_status(b) &&
-			    !outstanding() && !readl(larb_regs);
+			    !outstanding() && !readl(vdec.larb);
 	}
 	return tail_ret || field_errors || field_post ? -EIO : 0;
 }
@@ -1090,7 +1031,6 @@ static int stage_syntax(struct decoder_client *dc, void __iomem *b)
 	return syntax_errors ? -EIO : 0;
 }
 
-static void __iomem *larb_regs;
 
 /* Address portion of InitPRefList 89000..89030 and InitBRefList
  * 8b898..8b8ee. Both take byte addresses from the current DPB record.
@@ -1146,10 +1086,10 @@ static int init_lists(struct decoder_client *dc, void __iomem *b)
 	u32 val;
 
 	list_fetch = readl(b + 0xe8);
-	if (gate != 0x111 || mc_config != 6 || avc_config != 0x4600c007 ||
+	if (vdec.gate != 0x111 || mc_config != 6 || avc_config != 0x4600c007 ||
 	    (action ? !(list_fetch & 1) || !fixture_ready(b) :
 		      list_fetch != 0x411) ||
-	    picture_status(b) || outstanding() || readl(larb_regs))
+	    picture_status(b) || outstanding() || readl(vdec.larb))
 		return -EBUSY;
 	list_before = readl(b + AVC + 0x228);
 	if (list_before || refs == 4)
@@ -1165,7 +1105,7 @@ static int init_lists(struct decoder_client *dc, void __iomem *b)
 	list_done = 1;
 	usleep_range(25, 50);
 	list_late = readl(b + AVC + 0x228);
-	list_busy = picture_status(b) | outstanding() | readl(larb_regs);
+	list_busy = picture_status(b) | outstanding() | readl(vdec.larb);
 	list_fetch_late = readl(b + 0xe8);
 	if (list_first & ~1U || val || list_late || list_busy ||
 	    list_fetch_late != list_fetch)
@@ -1204,7 +1144,7 @@ static u32 col_word(struct decoder_client *dc, unsigned int i)
 {
 	struct anchor *a = anchor_at(dc, 2, i / 2);
 
-	return ((dc->pool_dma + MV_OFFSET(a->slot)) >> 4) + (i & 1) * 4;
+	return ((dc->ctx.pool.dma + MV_OFFSET(a->slot)) >> 4) + (i & 1) * 4;
 }
 
 static u32 col_saved[8];
@@ -1279,14 +1219,8 @@ static void sample_bus(void);
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/completion.h>
-static DECLARE_COMPLETION(frame_event);
-static struct iommu_domain *picture_domain;
-static struct regmap *frame_clocks;
-static void __iomem *frame_base;
-static int frame_irq;
 REPORT(armed);
 REPORT(command);
-REPORT(frame_irqs);
 REPORT(frame_gate);
 REPORT(frame_misc);
 REPORT(frame_pic);
@@ -1312,20 +1246,14 @@ REPORT(frame_mv);
 REPORT(frame_aux);
 REPORT(frame_bad);
 
-static irqreturn_t picture_irq(int irq, void *data)
+static void avc_snapshot(void __iomem *b)
 {
-	void __iomem *b = frame_base;
-
-	disable_irq_nosync(irq);
-	frame_irqs++;
 	frame_misc = readl(b + MISC + 0xa4);
 	frame_pic = readl(b + AVC + 0x278);
 	frame_mask = readl(b + AVC + 0x280);
 	frame_errors = readl(b + AVC + 0x284);
 	frame_x = readl(b + MC + 0x28);
 	frame_y = readl(b + MC + 0x2c);
-	complete(&frame_event);
-	return IRQ_HANDLED;
 }
 
 static int single_picture(struct decoder_client *dc, void __iomem *b, u32 base)
@@ -1348,30 +1276,30 @@ static int single_picture(struct decoder_client *dc, void __iomem *b, u32 base)
 	    list_done != 1 || mask_word != 0x7fffbcb7 ||
 	    mask_copy != mask_word || error_word || avc_c8 != 0xf900a03b ||
 	    avc_d0 != 0x08001201 || avc_d4 != 0x00204008 ||
-	    input_crc != expected_input || mapped != TOTAL / PAGE_SIZE ||
+	    input_crc != expected_input ||
 	    base < SZ_64K ||
 	    ALIGN(base + SMALL_WORK, SZ_64K) - base + 0xf000 >
 		    TOTAL - PAGE_SIZE ||
-	    port_mmu != 511 || low_live || frame_irqs || armed || command ||
-	    check_refs(dc, b, (dc->tiled ? live_ref.dma : base + REF_OFFSET)) ||
+	    vdec.irqs || armed || command ||
+	    check_refs(dc, b, (dc->ctx.tiled ? live_ref.dma : base + REF_OFFSET)) ||
 	    readl(b + MC + 0xa20) || readl(b + MC + 0xa24) != base + LARGE_WORK)
 		return -EINVAL;
 	for (i = 0; i < 9; i++)
-		if (readl(larb_regs + 0x380 + i * 4) != 1)
+		if (readl(vdec.larb + 0x380 + i * 4) != 1)
 			return -EIO;
 	for (i = 0; i < SZ_64K; i += PAGE_SIZE)
-		if (iommu_iova_to_phys(picture_domain, i + PAGE_SIZE - 1))
+		if (iommu_iova_to_phys(vdec.domain, i + PAGE_SIZE - 1))
 			return -EFAULT;
 	for (i = 0; i < TOTAL; i += PAGE_SIZE)
-		if (!iommu_iova_to_phys(picture_domain, base + i))
+		if (!iommu_iova_to_phys(vdec.domain, base + i))
 			return -EFAULT;
 	writel(tail_top, b + TOP + 0x9c);
 	writel(0x6680e007, b + AVC + 0x84);
 	if (readl(b + AVC + 0x84) != tail_avc ||
 	    readl(b + TOP + 0x9c) != tail_top || readl(b + AVC) != payload ||
 	    readl(b + AVC + 0x284) || picture_status(b) || outstanding() ||
-	    readl(larb_regs) ||
-	    irq_get_irqchip_state(frame_irq, IRQCHIP_STATE_PENDING, &pending) ||
+	    readl(vdec.larb) ||
+	    irq_get_irqchip_state(vdec.irq, IRQCHIP_STATE_PENDING, &pending) ||
 	    pending)
 		return -EBUSY;
 	/* UART handset DecStart 8b076..8b09c. Delay the shifter change until
@@ -1387,9 +1315,9 @@ static int single_picture(struct decoder_client *dc, void __iomem *b, u32 base)
 		}
 	}
 	armed = 1;
-	enable_irq(frame_irq);
-	if (READ_ONCE(frame_irqs) || picture_status(b)) {
-		disable_irq(frame_irq);
+	enable_irq(vdec.irq);
+	if (READ_ONCE(vdec.irqs) || picture_status(b)) {
+		disable_irq(vdec.irq);
 		frame_bad = 1;
 		return -EIO;
 	}
@@ -1397,29 +1325,29 @@ static int single_picture(struct decoder_client *dc, void __iomem *b, u32 base)
 	command = 1;
 	writel(1, b + AVC + 0x238);
 	start = ktime_get();
-	while (!completion_done(&frame_event) &&
+	while (!completion_done(&vdec.done) &&
 	       ktime_us_delta(ktime_get(), start) < 1000)
 		sample_bus();
-	frame_timeout = !wait_for_completion_timeout(&frame_event,
+	frame_timeout = !wait_for_completion_timeout(&vdec.done,
 						     msecs_to_jiffies(100));
 	if (frame_timeout)
-		disable_irq(frame_irq);
-	synchronize_irq(frame_irq);
-	if (regmap_read(frame_clocks, 0, &frame_gate))
+		disable_irq(vdec.irq);
+	synchronize_irq(vdec.irq);
+	if (regmap_read(vdec.clocks, 0, &frame_gate))
 		frame_bad = 1;
 	/* mt6768/mtk_vcodec_intr.c. Require a completed picture before ack. */
-	if (!frame_bad && frame_irqs == 1 && !frame_timeout &&
+	if (!frame_bad && vdec.irqs == 1 && !frame_timeout &&
 	    (frame_misc & BIT(16)) && !(frame_gate & BIT(4))) {
 		word = readl(b + MISC + 0xa4);
 		writel(word | 0x11, b + MISC + 0xa4);
 		writel(readl(b + MISC + 0xa4) & ~0x10U, b + MISC + 0xa4);
 		frame_acked = !(readl(b + MISC + 0xa4) & BIT(16));
 	}
-	if (irq_get_irqchip_state(frame_irq, IRQCHIP_STATE_PENDING, &pending) ||
+	if (irq_get_irqchip_state(vdec.irq, IRQCHIP_STATE_PENDING, &pending) ||
 	    pending)
 		frame_pending = 1;
 	for (i = 0; i < 2000 && frame_quiet < 8; i++) {
-		if (readl(larb_regs) || outstanding())
+		if (readl(vdec.larb) || outstanding())
 			frame_quiet = 0;
 		else
 			frame_quiet++;
@@ -1460,12 +1388,12 @@ static int export_surface(struct decoder_client *dc, u8 *cpu, dma_addr_t dma)
 			intact(dc, cpu) :
 			!index_gop ||
 				ref_crc ==
-					(dc->tiled ?
+					(dc->ctx.tiled ?
 						 tiled_crc(dc, &live_ref) :
 						 picture_crc(dc,
 							     cpu + REF_OFFSET));
 	if (!ref_unchanged || frame_guard != ARRAY_SIZE(guards) ||
-	    memcmp(cpu + INPUT, dc->packet + 4, FIFO_BYTES - 4) ||
+	    memcmp(cpu + INPUT, dc->ctx.packet + 4, FIFO_BYTES - 4) ||
 	    memchr_inv(cpu + INPUT + FIFO_BYTES - 4, 0,
 		       PRIOR - INPUT - FIFO_BYTES + 4) ||
 	    memchr_inv(cpu + PRIOR + PICTURE, 0,
@@ -1480,10 +1408,10 @@ static int export_surface(struct decoder_client *dc, u8 *cpu, dma_addr_t dma)
 	frame_mv = !!memchr_inv(cpu + MOTION, 0, 20 * MV_PITCH);
 	frame_aux = !!memchr_inv(cpu + AUX, 0, SZ_32K);
 	timed(&check_us);
-	if (dc->tiled && (memchr_inv(live_dst.uv + LUMA / 2, 0xa5, PAGE_SIZE) ||
+	if (dc->ctx.tiled && (memchr_inv(live_dst.uv + LUMA / 2, 0xa5, PAGE_SIZE) ||
 			  memchr_inv(live_ref.uv + LUMA / 2, 0xa5, PAGE_SIZE)))
 		return -EIO;
-	frame_crc = (dc->tiled ? tiled_crc(dc, &live_dst) :
+	frame_crc = (dc->ctx.tiled ? tiled_crc(dc, &live_dst) :
 				 picture_crc(dc, cpu + DEST_OFFSET));
 	changed = frame_crc != (dc->zero_crc ^ ~0U);
 	timed(&read_us);
@@ -1492,7 +1420,7 @@ static int export_surface(struct decoder_client *dc, u8 *cpu, dma_addr_t dma)
 
 static int stage_refs(struct decoder_client *dc, void __iomem *b, u32 base)
 {
-	u32 y = (dc->tiled ? live_ref.dma : base + REF_OFFSET);
+	u32 y = (dc->ctx.tiled ? live_ref.dma : base + REF_OFFSET);
 	unsigned int i;
 	int ret = 0;
 
@@ -1557,7 +1485,7 @@ static unsigned int outstanding(void)
 	unsigned int i, bits = 0;
 
 	for (i = 0; i < 9; i++) {
-		u32 val = readl(larb_regs + 0x280 + i * 4);
+		u32 val = readl(vdec.larb + 0x280 + i * 4);
 
 		if (val) {
 			bits |= BIT(i);
@@ -1569,7 +1497,7 @@ static unsigned int outstanding(void)
 
 static void sample_bus(void)
 {
-	larb_busy += !!readl(larb_regs);
+	larb_busy += !!readl(vdec.larb);
 	larb_samples++;
 	port_hits |= outstanding();
 	port_samples++;
@@ -1641,7 +1569,7 @@ static int verify_refs(struct decoder_client *dc, void __iomem *b)
 	ref_after_top = check_refs(dc, b, 0);
 	usleep_range(25, 50);
 	ref_final = check_refs(dc, b, 0);
-	ref_idle = !picture_status(b) && !outstanding() && !readl(larb_regs);
+	ref_idle = !picture_status(b) && !outstanding() && !readl(vdec.larb);
 	writel(top, b + TOP + 0x54);
 	writel(avc, b + AVC + 0x84);
 	writel(c0, b + 0xc0);
@@ -1650,8 +1578,6 @@ static int verify_refs(struct decoder_client *dc, void __iomem *b)
 		     readl(b + 0xe8) == 0x411 && !readl(b + MISC + 0x104);
 	return !ref_closed || !ref_idle || ref_final ? -EIO : 0;
 }
-
-#include "codec-owner.h"
 
 /* The domain keeps its CCF votes across frame completion, but VDEC
  * clears ACTIVE and CKEN_ENG itself. Restore only those two SET bits
@@ -1662,21 +1588,21 @@ static int rearm_frame_clocks(void)
 {
 	unsigned int i;
 
-	if (!pm_runtime_active(&engine->dev) ||
-	    !atomic_read(&engine->dev.power.usage_count) || gate != 0x111 ||
-	    frame_bad || frame_gate != 1 || frame_irqs != 1 ||
-	    regmap_read(frame_clocks, 0, &frame_prebreak) || frame_prebreak != 1)
+	if (!pm_runtime_active(&vdec.pdev->dev) ||
+	    !atomic_read(&vdec.pdev->dev.power.usage_count) || vdec.gate != 0x111 ||
+	    frame_bad || frame_gate != 1 || vdec.irqs != 1 ||
+	    regmap_read(vdec.clocks, 0, &frame_prebreak) || frame_prebreak != 1)
 		return -EBUSY;
 
 	for (i = 0; i < 32; i++) {
-		if (outstanding() || readl(larb_regs))
+		if (outstanding() || readl(vdec.larb))
 			return -EBUSY;
 		frame_still++;
 		udelay(2);
 	}
-	if (regmap_write(frame_clocks, 0, BIT(8) | BIT(4)) ||
-	    regmap_read(frame_clocks, 0, &frame_rearmed) ||
-	    frame_rearmed != gate)
+	if (regmap_write(vdec.clocks, 0, BIT(8) | BIT(4)) ||
+	    regmap_read(vdec.clocks, 0, &frame_rearmed) ||
+	    frame_rearmed != vdec.gate)
 		return -EIO;
 
 	return 0;
@@ -1771,8 +1697,8 @@ static int fifo(struct decoder_client *dc, void __iomem *b, u32 start, u32 aux)
 		ret = -EIO;
 		goto stop;
 	}
-	if (larb_regs) {
-		larb_before = readl(larb_regs);
+	if (vdec.larb) {
+		larb_before = readl(vdec.larb);
 		port_before = outstanding();
 		if (larb_before || port_before) {
 			ret = -EBUSY;
@@ -1784,14 +1710,14 @@ static int fifo(struct decoder_client *dc, void __iomem *b, u32 start, u32 aux)
 		issued = 1;
 		writel(BIT(20), b + 0x8c);
 		fetch_first = readl(b + 0xe8);
-		if (larb_regs)
+		if (vdec.larb)
 			sample_bus();
 		ret = readl_poll_timeout(b + 0xe8, fetch_after,
 					 (fetch_after & 1) &&
 						 fetch_after != fetch_before,
 					 2, 20000);
 	} else {
-		if (larb_regs) {
+		if (vdec.larb) {
 			unsigned int sample;
 
 			for (sample = 0; sample < 2001; sample++)
@@ -1856,9 +1782,9 @@ stop:
 	if (readl_poll_timeout(b + MISC + 0x104, ack, (ack & 0x11) == 0x11, 5,
 			       20000))
 		return -ETIMEDOUT;
-	if (larb_regs) {
+	if (vdec.larb) {
 		port_at_ack = outstanding();
-		larb_at_ack = readl(larb_regs);
+		larb_at_ack = readl(vdec.larb);
 	}
 	if (armed && (frame_bad || port_at_ack || larb_at_ack))
 		return -EBUSY;
@@ -1882,8 +1808,8 @@ stop:
 		ack_latch = 1;
 	ack_post = readl(b + MISC + 0x104);
 	fetch_reset = readl(b + 0xe8);
-	if (larb_regs) {
-		larb_after = readl(larb_regs);
+	if (vdec.larb) {
+		larb_after = readl(vdec.larb);
 		port_after = outstanding();
 		if (larb_after || port_after)
 			ret = -EBUSY;
@@ -1911,12 +1837,12 @@ stop:
 			if (readl(b + reset_regs[i]) != defaults[i])
 				clean_delta |= BIT(i);
 		status |= picture_status(b);
-		clean_bus = outstanding() | readl(larb_regs);
+		clean_bus = outstanding() | readl(vdec.larb);
 		if (refs >= 4)
 			list_reset = readl(b + AVC + 0x228);
 		if (refs &&
 		    (ref_writes || refs == 3 || refs == 4 || refs == 5)) {
-			u32 y = (dc->tiled ? live_ref.dma :
+			u32 y = (dc->ctx.tiled ? live_ref.dma :
 					     start - INPUT + REF_OFFSET);
 			u32 first = readl(ref_reg(b, 0));
 
@@ -1939,7 +1865,7 @@ stop:
 			for (i = 0; i < ARRAY_SIZE(reset_regs); i++)
 				if (readl(b + reset_regs[i]) != defaults[i])
 					clean_delta |= BIT(i);
-			clean_bus |= outstanding() | readl(larb_regs);
+			clean_bus |= outstanding() | readl(vdec.larb);
 			status |= picture_status(b);
 		}
 		if (ref_final || clean_errors || clean_bus || clean_delta ||
@@ -1951,297 +1877,22 @@ stop:
 	return ret;
 }
 
-static const bool encoder;
-/* Shared by the two single-engine temporary diagnostics. */
-/* Direct LARB PM mode. Keep common powered to read its clamp while
- * the codec is off. No protection or power register writes in this monitor.
- */
-static bool isolate;
-REPORT(power_initial);
-REPORT(power_active);
-REPORT(power_stop);
-REPORT(power_late);
-REPORT(live_pages);
-REPORT(isolated);
-static struct regmap *spm_map, *infra_map, *smi_map;
-
-static int power_sample(u32 *out)
+static int avc_prepare(struct vdec_ctx *ctx)
 {
-	u32 ctl, sta, sta2, ack, clamp;
+	struct decoder_client *dc = container_of(ctx, struct decoder_client, ctx);
+	u8 *cpu = ctx->pool.cpu;
 
-	if (regmap_read(spm_map, encoder ? 0x304 : 0x370, &ctl) ||
-	    regmap_read(spm_map, 0x180, &sta) ||
-	    regmap_read(spm_map, 0x184, &sta2) ||
-	    regmap_read(infra_map, 0x258, &ack) ||
-	    regmap_read(smi_map, 0x3c0, &clamp))
-		return -EIO;
-	*out = (ctl & 0x111f) |
-	       ((sta & (encoder ? BIT(9) : BIT(8))) ? BIT(16) : 0) |
-	       ((sta2 & (encoder ? BIT(9) : BIT(8))) ? BIT(17) : 0) |
-	       ((ack & (encoder ? BIT(31) : BIT(30))) ? BIT(18) : 0) |
-	       ((clamp & (encoder ? BIT(4) : BIT(1))) ? BIT(19) : 0);
-	return 0;
-}
-
-static int verify_stop(struct device *larb, struct iommu_domain *dom,
-		       dma_addr_t dma, size_t size)
-{
-	unsigned int i;
-
-	if (power_sample(&power_stop) || power_stop != 0xc1112)
-		return -EIO;
-	if (power_sample(&power_late) || power_late != power_stop ||
-	    !pm_runtime_suspended(larb) ||
-	    atomic_read(&larb->power.usage_count))
-		return -EBUSY;
-	for (i = 0; i < size; i += PAGE_SIZE) {
-		phys_addr_t phys = iommu_iova_to_phys(dom, dma + i);
-
-		if (!phys || !IS_ALIGNED(phys, PAGE_SIZE) ||
-		    iommu_iova_to_phys(dom, dma + i + PAGE_SIZE - 1) !=
-			    phys + PAGE_SIZE - 1)
-			return -EFAULT;
-		live_pages++;
-	}
-	if (power_sample(&power_late) || power_late != power_stop ||
-	    !pm_runtime_suspended(larb) ||
-	    atomic_read(&larb->power.usage_count))
-		return -EBUSY;
-	cycles++;
-	isolated = 1;
-	return 0;
-}
-
-/* VENC owns the lock. The VDEC symbol dependency pins its lifetime.
- * Never issue another job on either engine after an uncertain drain.
- */
-
-/*
- * The power domain keeps its votes throughout a frame. Completion
- * clears ACTIVE and EN_ENG in hardware without consuming a CCF vote.
- * Use the same provider as the LARB, including on earlier Rephone DTs
- * which predate the explicit decoder reference.
- */
-static struct regmap *decoder_syscon(struct device_node *decoder,
-				     struct device_node *larb)
-{
-	struct of_phandle_args clock;
-	struct regmap *map;
-	int idx, ret;
-
-	idx = of_property_match_string(larb, "clock-names", "smi");
-	if (idx < 0)
-		return ERR_PTR(idx);
-	ret = of_parse_phandle_with_args(larb, "clocks", "#clock-cells",
-					  idx, &clock);
-	if (ret)
-		return ERR_PTR(ret);
-	if (clock.args_count != 1 || clock.args[0] != CLK_VDEC_LARB1 ||
-	    !of_device_is_compatible(clock.np, "mediatek,mt6768-vdecsys")) {
-		of_node_put(clock.np);
-		return ERR_PTR(-EINVAL);
-	}
-	if (of_property_present(decoder, "mediatek,vdecsys")) {
-		struct device_node *sys = of_parse_phandle(decoder, "mediatek,vdecsys", 0);
-
-		ret = sys == clock.np ? 0 : -EINVAL;
-		of_node_put(sys);
-		if (ret) {
-			of_node_put(clock.np);
-			return ERR_PTR(ret);
-		}
-	}
-	map = syscon_node_to_regmap(clock.np);
-	of_node_put(clock.np);
-	return map;
-}
-
-static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev);
-static int guarded_probe(struct decoder_client *dc);
-static int isolated_probe(struct decoder_client *dc)
-{
-	int ret = rephone_codec_enter();
-
-	if (ret)
-		return ret;
-	ret = guarded_probe(dc);
-	rephone_codec_leave(retained);
-	return ret;
-}
-
-static int guarded_probe(struct decoder_client *dc)
-{
-	struct device_node *np __free(device_node) =
-		of_find_node_by_path(encoder ? "/soc/video-codec@17020000" :
-					       "/soc/video-codec@16020000");
-	struct device_node *sp __free(device_node) =
-		of_find_node_by_path("/soc/smi@14002000");
-	struct platform_device *pdev, *common;
-	void *group;
-	int ret = -ENODEV;
-
-	if (!np || !sp ||
-	    !of_device_is_compatible(np,
-				     encoder ? "mediatek,mt6768-vcodec-enc" :
-					       "mediatek,mt6768-vcodec-dec") ||
-	    !of_device_is_compatible(sp, "mediatek,mt6768-smi-common"))
-		return -EINVAL;
-	pdev = of_find_device_by_node(np);
-	common = of_find_device_by_node(sp);
-	if (!pdev || !common || !common->dev.driver ||
-	    strcmp(common->dev.driver->name, "mtk-smi-common"))
-		goto out;
-	spm_map = syscon_regmap_lookup_by_compatible("mediatek,mt6768-scpsys");
-	infra_map = syscon_regmap_lookup_by_compatible(
-		"mediatek,mt6768-infracfg-ao");
-	smi_map = device_node_to_regmap(sp);
-	if (IS_ERR(spm_map) || IS_ERR(infra_map) || IS_ERR(smi_map))
-		goto out;
-	device_lock(&pdev->dev);
-	if (pdev != engine || !pdev->dev.driver)
-		goto unlock;
-	group = devres_open_group(&pdev->dev, NULL, GFP_KERNEL);
-	if (!group)
-		goto unlock;
-	ret = pm_runtime_resume_and_get(&common->dev);
-	if (ret >= 0) {
-		ret = fifo_probe(dc, pdev);
-		if (retained) {
-			device_unlock(&pdev->dev);
-			return 0;
-		}
-		if (pm_runtime_put_sync(&common->dev) < 0)
-			failure = EIO;
-	}
-	devres_release_group(&pdev->dev, group);
-unlock:
-	device_unlock(&pdev->dev);
-out:
-	if (common)
-		platform_device_put(common);
-	if (pdev)
-		platform_device_put(pdev);
-	return ret;
-}
-
-static unsigned int allocations;
-static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
-{
-	struct device *dev = &pdev->dev;
-	struct iommu_fwspec *spec = dev_iommu_fwspec_get(dev);
-	struct iommu_domain *dom = iommu_get_domain_for_dev(dev);
-	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	struct device_node *np __free(device_node) =
-		of_find_node_by_path("/soc/memory-controller@16010000");
-	struct platform_device *larb;
-	struct irq_data *data;
-	struct regmap *gates;
-	void __iomem *base;
-	dma_addr_t dma;
-	u8 *cpu;
-	u32 skip = action >= 3 && action <= 5 ? 4 : 0;
-	int i, irq, ret = -EIO;
-
-	if (index_gop > 1023 || refs != 12 || !isolate ||
-	    layout != 3 || syntax != 1 || configure != 1 || setup != 1 ||
-	    action != 5 || !codec_board_allowed() || !res ||
-	    res->start != 0x16020000 || resource_size(res) != SZ_64K || !dom ||
-	    dom->type != IOMMU_DOMAIN_DMA || !spec || spec->num_ids != 9 ||
-	    !np || PAGE_SIZE != SZ_4K || !dev->coherent_dma_mask ||
-	    dev->coherent_dma_mask > DMA_BIT_MASK(32))
-		return -ENODEV;
-	for (i = 0; i < 9; i++)
-		if (spec->ids[i] != 0x20 + i)
-			return -EINVAL;
-	irq = platform_get_irq(pdev, 0);
-	if (irq < 0)
-		return irq;
-	data = irq_get_irq_data(irq);
-	if (!data || !data->parent_data ||
-	    irq_get_trigger_type(irq) != IRQ_TYPE_LEVEL_LOW)
-		return -EINVAL;
-	hwirq = irqd_to_hwirq(data);
-	gic = irqd_to_hwirq(data->parent_data);
-	if (hwirq != 246 || gic != 278)
-		return -EINVAL;
-	base = engine_base;
-	if (IS_ERR(base))
-		return PTR_ERR(base);
-	gates = decoder_syscon(dev->of_node, np);
-	if (IS_ERR(gates))
-		return PTR_ERR(gates);
-	larb = of_find_device_by_node(np);
-	if (!larb)
-		return -ENODEV;
-	supplier_users = atomic_read(&larb->dev.power.usage_count);
-	if (!larb->dev.driver ||
-	    strcmp(larb->dev.driver->name, "mtk-smi-larb") ||
-	    (isolate ?
-		     (supplier_users || !pm_runtime_suspended(&larb->dev)) :
-		     (supplier_users != 1 || !pm_runtime_active(&larb->dev)))) {
-		ret = -EBUSY;
-		goto out;
-	}
-	{
-		struct resource *lr =
-			platform_get_resource(larb, IORESOURCE_MEM, 0);
-
-		if (!lr || lr->start != 0x16010000 || resource_size(lr) < SZ_4K)
-			goto out;
-		larb_regs = devm_ioremap(dev, lr->start, SZ_4K);
-		if (!larb_regs)
-			goto out;
-	}
 	phase = ktime_get_ns();
-	if (!dc->pool) {
-		dc->arena = dma_alloc_noncontiguous(
-			dev, TOTAL, DMA_BIDIRECTIONAL, GFP_KERNEL, 0);
-		if (dc->arena) {
-			dc->pool_dma = sg_dma_address(dc->arena->sgl);
-			if (dc->arena->nents == 1 &&
-			    sg_dma_len(dc->arena->sgl) >= TOTAL)
-				dc->pool = dma_vmap_noncontiguous(dev, TOTAL,
-								  dc->arena);
-			if (!dc->pool) {
-				dma_free_noncontiguous(dev, TOTAL, dc->arena,
-						       DMA_BIDIRECTIONAL);
-				dc->arena = NULL;
-			} else {
-				dma_sync_sgtable_for_cpu(dev, dc->arena,
-							 DMA_BIDIRECTIONAL);
-				invalidate_kernel_vmap_range(dc->pool, TOTAL);
-				allocations++;
-			}
-		}
-	}
-	cpu = dc->pool;
-	dma = dc->pool_dma;
-	if (!cpu) {
-		ret = -ENOMEM;
-		goto out;
-	}
-	if (!IS_ALIGNED(dma, PAGE_SIZE) || dma > DMA_BIT_MASK(32) - (TOTAL - 1))
-		goto release;
-	for (i = 0; i < TOTAL; i += PAGE_SIZE) {
-		phys_addr_t phys = iommu_iova_to_phys(dom, dma + i);
-
-		if (!phys || !IS_ALIGNED(phys, PAGE_SIZE) ||
-		    iommu_iova_to_phys(dom, dma + i + PAGE_SIZE - 1) !=
-			    phys + PAGE_SIZE - 1)
-			goto release;
-		mapped++;
-	}
-	timed(&map_us);
 	if (dc->ref_count > 1) {
 		if (!intact(dc, cpu))
-			goto release;
+			return -EIO;
 		timed(&ref_us);
 		clear_work(dc, cpu);
 	} else if (index_gop) {
-		ref_crc = dc->tiled ? tiled_crc(dc, &live_ref) :
+		ref_crc = dc->ctx.tiled ? tiled_crc(dc, &live_ref) :
 				      picture_crc(dc, cpu + REF_OFFSET);
 		if (ref_crc != dc->last_crc)
-			goto release;
+			return -EIO;
 		timed(&ref_us);
 		memset(cpu, 0, REF_OFFSET);
 		memset(cpu + REF_OFFSET + PICTURE, 0,
@@ -2259,7 +1910,7 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 		memset(cpu + TOTAL - PAGE_SIZE, 0xa5, PAGE_SIZE);
 	}
 	timed(&clear_us);
-	memcpy(cpu + INPUT, dc->packet + skip, FIFO_BYTES - skip);
+	memcpy(cpu + INPUT, dc->ctx.packet + 4, FIFO_BYTES - 4);
 	input_crc = crc32_le(~0U, cpu + INPUT, FIFO_BYTES) ^ ~0U;
 	/* The destination was just zeroed. Compute its zero CRC once
 	 * per pool geometry and reuse the known pattern.
@@ -2268,113 +1919,61 @@ static int fifo_probe(struct decoder_client *dc, struct platform_device *pdev)
 		dc->zero_crc = crc32_le(~0U, cpu + DEST_OFFSET, PICTURE);
 	dc->zero_valid = true;
 	timed(&prepare_us);
-	frame_irq = irq;
-	frame_base = base;
-	frame_clocks = gates;
-	picture_domain = dom;
-	ret = request_irq(irq, picture_irq, IRQF_NO_AUTOEN, "rephone-vdec-fifo",
-			  dev);
-	if (ret)
-		goto release;
-	/* Exclusive IRQ. The last free_irq clears this descriptor flag. */
-	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
-	ret = check_mask(irq);
-	if (ret)
-		goto free;
-	if (isolate &&
-	    (power_sample(&power_initial) || power_initial != 0xc1112)) {
-		ret = -EBUSY;
-		goto free;
-	}
-	ret = codec_resume(&larb->dev);
-	if (ret < 0)
-		goto free;
-	ret = regmap_read(gates, 0, &gate);
-	if (isolate && (power_sample(&power_active) || power_active != 0x3000d))
-		ret = -EIO;
-	if (!ret && refs == 12) {
-		/* Gen2 SMI translation and bank, independent of MC readback.
-		 * Check all pages covering a zero-based wrapper, without
-		 * installing, changing or removing any low mapping.
-		 */
-		for (i = 0; i < 9; i++)
-			if (readl(larb_regs + 0x380 + i * 4) == 1)
-				port_mmu |= BIT(i);
-		for (i = 0; i < SZ_64K; i += PAGE_SIZE)
-			if (iommu_iova_to_phys(dom, i) ||
-			    iommu_iova_to_phys(dom, i + PAGE_SIZE - 1))
-				low_live |= BIT(i / PAGE_SIZE);
-		if (port_mmu != 0x1ff || low_live)
-			ret = -EIO;
-	}
-	timed(&wake_us);
-	flush_kernel_vmap_range(cpu, TOTAL);
-	dma_sync_sgtable_for_device(dev, dc->arena, DMA_BIDIRECTIONAL);
-	dma_wmb();
-	handovers++;
-	timed(&to_device_us);
-	if (!ret && (gate & 0x111) == 0x111)
-		ret = fifo(dc, base, dma + INPUT, dma + AUX);
-	else
-		ret = -EIO;
-	timed(&run_us);
-	if (regmap_read(gates, 0, &gate_post) || check_mask(irq))
-		ret = -EIO;
-	if ((issued || list_commands || ref_writes || ref_opened) &&
-	    ((list_commands &&
-	      (!list_done || list_late || list_busy || list_reset)) ||
-	     frame_bad || tail_fault || ref_restore || ref_final ||
-	     (ack & 0x11) != 0x11 || ack_post || fetch_reset != 0x411 ||
-	     port_at_ack || larb_at_ack || larb_after || port_after ||
-	     clean_errors || clean_bus || clean_delta || status || interrupts ||
-	     mask_checks != 2)) {
-		/* No reuse after uncertain drain. Only reboot the temporary system. */
-		__module_get(THIS_MODULE);
-		retained = 1;
-		failure = ret ? -ret : EIO;
-		return 0;
-	}
-	if (codec_suspend(&larb->dev) < 0 ||
-	    (isolate && verify_stop(&larb->dev, dom, dma, TOTAL))) {
-		ret = -EIO;
-		if (isolate &&
-		    (issued || list_commands || ref_writes || ref_opened)) {
-			__module_get(THIS_MODULE);
-			retained = 1;
-			failure = EIO;
-			return 0;
-		}
-	}
-	dma_rmb();
-	timed(&stop_us);
-	dma_sync_sgtable_for_cpu(dev, dc->arena, DMA_BIDIRECTIONAL);
-	invalidate_kernel_vmap_range(cpu, TOTAL);
-	returns++;
-	timed(&to_cpu_us);
-	if (!ret && command && !frame_bad && isolated)
-		ret = export_surface(dc, cpu, dma);
-free:
-	free_irq(irq, dev);
-release:
-out:
-	platform_device_put(larb);
-	failure = -ret;
 	return 0;
+}
+
+static int avc_run(struct vdec_ctx *ctx)
+{
+	struct decoder_client *dc = container_of(ctx, struct decoder_client, ctx);
+
+	return fifo(dc, vdec.base, ctx->pool.dma + INPUT, ctx->pool.dma + AUX);
+}
+
+static bool avc_issued(void)
+{
+	return issued || list_commands || ref_writes || ref_opened;
+}
+
+static bool avc_drained(void)
+{
+	return !(list_commands && (!list_done || list_late || list_busy || list_reset)) &&
+	       !frame_bad && !tail_fault && !ref_restore && !ref_final &&
+	       (ack & 0x11) == 0x11 && !ack_post && fetch_reset == 0x411 &&
+	       !port_at_ack && !larb_at_ack && !larb_after && !port_after &&
+	       !clean_errors && !clean_bus && !clean_delta && !status && !interrupts;
+}
+
+static int avc_finish(struct vdec_ctx *ctx)
+{
+	struct decoder_client *dc = container_of(ctx, struct decoder_client, ctx);
+
+	if (!command || frame_bad)
+		return -EIO;
+	return export_surface(dc, ctx->pool.cpu, ctx->pool.dma);
+}
+
+static const struct vdec_ops avc_ops = {
+	.prepare = avc_prepare,
+	.snapshot = avc_snapshot,
+	.run = avc_run,
+	.issued = avc_issued,
+	.drained = avc_drained,
+	.finish = avc_finish,
+};
+
+static int decode_avc(struct decoder_client *dc)
+{
+	if (index_gop > 1023 || refs != 12 || layout != 3 || syntax != 1 ||
+	    configure != 1 || setup != 1 || action != 5)
+		return -EINVAL;
+	return vdec_execute(&dc->ctx, TOTAL, &avc_ops);
 }
 
 static void reset_picture(void)
 {
-	hwirq = 0;
-	gic = 0;
-	gate = 0;
-	gate_post = 0;
-	mapped = 0;
 	input_crc = 0;
 	changed = 0;
-	mask_checks = 0;
 	interrupts = 0;
-	failure = 0;
-	supplier_users = 0;
 	ready = 0;
 	mismatch = 0;
 	pre_reset = 0;
@@ -2515,9 +2114,6 @@ static void reset_picture(void)
 	index_gop = 0;
 	ref_crc = 0;
 	ref_unchanged = 0;
-	masked_at_stop = 0;
-	pending_at_stop = 0;
-	active_at_stop = 0;
 	ack_latch = 0;
 	tail_fetch = 0;
 	tail_parsed = 0;
@@ -2535,8 +2131,6 @@ static void reset_picture(void)
 	tail_zero = 0;
 	tail_pp = 0;
 	tail_fault = 0;
-	port_mmu = 0;
-	low_live = 0;
 	ready_poll = 0;
 	misc28 = 0;
 	misc4 = 0;
@@ -2561,7 +2155,6 @@ static void reset_picture(void)
 	list_reset = 0;
 	armed = 0;
 	command = 0;
-	frame_irqs = 0;
 	frame_gate = 0;
 	frame_misc = 0;
 	frame_pic = 0;
@@ -2604,18 +2197,10 @@ static void reset_picture(void)
 	ref_aligned = 0;
 	ref_break = 0;
 	ref_pre_stop = 0;
-	power_initial = 0;
-	power_active = 0;
-	power_stop = 0;
-	power_late = 0;
-	live_pages = 0;
-	isolated = 0;
 	action = 5;
 	layout = 3;
 	setup = syntax = configure = 1;
 	refs = 12;
-	isolate = true;
-	reinit_completion(&frame_event);
 }
 
 /* One scheduled engine with per-file reference and mapping ownership.
@@ -2629,7 +2214,6 @@ COUNT(predicted);
 COUNT(slot0);
 COUNT(slot1);
 COUNT(releases);
-COUNT(freed);
 COUNT(rejected);
 COUNT(hw_errors);
 COUNT(masked_raw);
@@ -2640,28 +2224,13 @@ COUNT(missing_controls);
 
 static void free_pool(struct decoder_client *dc)
 {
-	struct device *dev = &engine->dev;
-	struct iommu_domain *dom = iommu_get_domain_for_dev(dev);
-	unsigned int i;
-
 	dc->have_reference = false;
 	dc->zero_valid = false;
-
-	if (!dc->pool || retained)
-		return;
-	dma_vunmap_noncontiguous(dev, dc->pool);
-	dma_free_noncontiguous(dev, TOTAL, dc->arena, DMA_BIDIRECTIONAL);
-	dc->arena = NULL;
-	dc->pool = NULL;
-	freed++;
-	unmapped = 0;
-	for (i = 0; dom && i < TOTAL; i += PAGE_SIZE)
-		if (!iommu_iova_to_phys(dom, dc->pool_dma + i))
-			unmapped++;
-	if (unmapped != TOTAL / PAGE_SIZE)
+	dc->depth = dc->saved_depth = 0;
+	if (vdec_pool_release(&dc->ctx)) {
 		hw_errors++;
-	else
-		released_pages += unmapped;
+		poisoned = true;
+	}
 }
 
 /* MM21 luma tiles are 16x32, interleaved chroma tiles 16x16. */
@@ -2682,7 +2251,7 @@ static void copy_i420(struct decoder_client *dc, u8 *dst, const u8 *src)
 		for (x = 0; x < VW; x += 16) {
 			const u8 *uv = src + LUMA + (y / 16) * (VW * 16) +
 				       x * 16 + (y % 16) * 16;
-			if (dc->nv12) {
+			if (dc->ctx.nv12) {
 				memcpy(dst + (DISPLAY_H + y) * stride + x, uv,
 				       16);
 				continue;
@@ -3082,7 +2651,7 @@ static int parse_job(struct decoder_client *dc, struct vb2_buffer *src,
 				 0 :
 				 dc->previous_num + 1;
 	unsigned int size = vb2_get_plane_payload(src, 0);
-	u8 *nal = dc->packet + sizeof(prefix);
+	u8 *nal = dc->ctx.packet + sizeof(prefix);
 	const u8 *input = vb2_plane_vaddr(src, 0);
 	u32 skip = 0;
 
@@ -3164,7 +2733,7 @@ static int parse_job(struct decoder_client *dc, struct vb2_buffer *src,
 		}
 	}
 	/* Keep the allocated DMA layout invariant until free. */
-	if (dc->pool &&
+	if (dc->ctx.pool.cpu &&
 	    (dc->ref_count != sequence.max_num_ref_frames ||
 	     dc->poc_bits !=
 		     (sequence.pic_order_cnt_type ?
@@ -3193,7 +2762,7 @@ static int parse_job(struct decoder_client *dc, struct vb2_buffer *src,
 	reject_size = size;
 	reject_step = 1;
 	if ((n && dc->previous_profile != profile_idc) ||
-	    dc->coded_height != VH || memcmp(s, &sequence, sizeof(*s)))
+	    dc->ctx.coded_height != VH || memcmp(s, &sequence, sizeof(*s)))
 		return -EINVAL;
 	reject_step++;
 	if (initial_qp < -26 || initial_qp > 25 ||
@@ -3220,7 +2789,7 @@ static int parse_job(struct decoder_client *dc, struct vb2_buffer *src,
 	    d->delta_pic_order_cnt_bottom || d->delta_pic_order_cnt0 ||
 	    d->delta_pic_order_cnt1 || size < 12 ||
 	    size > vb2_plane_size(src, 0) ||
-	    (!dc->tiled && vb2_plane_size(dst, 0) < CAPTURE_BYTES) ||
+	    (!dc->ctx.tiled && vb2_plane_size(dst, 0) < CAPTURE_BYTES) ||
 	    size > FIFO_BYTES - sizeof(prefix) - 384)
 		return -EINVAL;
 	reject_step = 30;
@@ -3291,8 +2860,8 @@ static int parse_job(struct decoder_client *dc, struct vb2_buffer *src,
 	reject_step++;
 	if (active != BIT(dc->depth) - 1)
 		return -EINVAL;
-	memset(dc->packet, 0, FIFO_BYTES);
-	memcpy(dc->packet, prefix, sizeof(prefix));
+	memset(dc->ctx.packet, 0, FIFO_BYTES);
+	memcpy(dc->ctx.packet, prefix, sizeof(prefix));
 	/* Keep legacy prefix-free single-NAL requests working. */
 	if (!input[0] && !input[1]) {
 		skip = input[2] == 1 ? 3 : 4;
@@ -3306,7 +2875,7 @@ static int parse_job(struct decoder_client *dc, struct vb2_buffer *src,
 	    (nal_priority &&
 	     dc->depth - hweight32(remove_mask) >= dc->ref_count))
 		return -EINVAL;
-	expected_input = crc32_le(~0U, dc->packet + 4, FIFO_BYTES - 4);
+	expected_input = crc32_le(~0U, dc->ctx.packet + 4, FIFO_BYTES - 4);
 	expected_input = crc32_le(expected_input, (const u8[4]) { 0 }, 4) ^ ~0U;
 	index_gop = n;
 	for (dc->slot = 0; dc->slot <= dc->ref_count; dc->slot++) {
@@ -3325,7 +2894,7 @@ static void unpin_surface(struct direct_surface *v)
 	unsigned int i;
 
 	if (v->mapped)
-		dma_unmap_sgtable(&engine->dev, &v->alias, DMA_BIDIRECTIONAL,
+		dma_unmap_sgtable(&vdec.pdev->dev, &v->alias, DMA_BIDIRECTIONAL,
 				  DMA_ATTR_SKIP_CPU_SYNC);
 	if (v->allocated)
 		sg_free_table(&v->alias);
@@ -3345,7 +2914,7 @@ static void unpin_surface(struct direct_surface *v)
 static int pin_surface(struct decoder_client *dc, struct vb2_buffer *vb,
 		       struct direct_surface *v)
 {
-	struct device *dev = &engine->dev;
+	struct device *dev = &vdec.pdev->dev;
 	struct iommu_domain *dom = iommu_get_domain_for_dev(dev);
 	u32 sizes[] = { PAGE_ALIGN(LUMA), PAGE_ALIGN(LUMA / 2 + PAGE_SIZE) };
 	u32 span = sizes[0] + sizes[1], offset = sizes[0] - LUMA;
@@ -3459,9 +3028,9 @@ static int direct_job(struct decoder_client *dc, struct vb2_buffer *dst,
 	}
 	dma_wmb();
 	*submitted = true;
-	ret = isolated_probe(dc);
+	ret = decode_avc(dc);
 	dma_rmb();
-	if (retained)
+	if (vdec_retained)
 		return -EIO;
 out:
 	if (live_ref.pin[0])
@@ -3478,10 +3047,10 @@ static int session_job(struct decoder_client *dc, struct vb2_buffer *src,
 		       const struct v4l2_ctrl_h264_pps *p,
 		       const struct v4l2_ctrl_h264_decode_params *d)
 {
-	bool submitted = !dc->tiled;
+	bool submitted = !dc->ctx.tiled;
 	int ret;
 
-	if (poisoned || retained)
+	if (poisoned || vdec_retained)
 		return -EIO;
 	reset_picture();
 	ret = parse_job(dc, src, dst, s, p, d);
@@ -3491,7 +3060,7 @@ static int session_job(struct decoder_client *dc, struct vb2_buffer *src,
 	}
 	u64 start = ktime_get_ns();
 
-	ret = dc->tiled ? direct_job(dc, dst, &submitted) : isolated_probe(dc);
+	ret = dc->ctx.tiled ? direct_job(dc, dst, &submitted) : decode_avc(dc);
 	if (!submitted) {
 		dc->have_reference = false;
 		rejected++;
@@ -3499,14 +3068,12 @@ static int session_job(struct decoder_client *dc, struct vb2_buffer *src,
 	}
 	engine_us += (ktime_get_ns() - start) / 1000;
 	start = ktime_get_ns();
-	if (ret || failure || retained || !isolated ||
-	    live_pages != TOTAL / PAGE_SIZE || !command || frame_bad ||
-	    frame_irqs != 1 || frame_timeout || frame_guard != 7 ||
+	if (ret || vdec_retained || !command || frame_bad ||
+	    vdec.irqs != 1 || frame_timeout || frame_guard != 7 ||
 	    !ref_unchanged || !changed ||
-	    frame_errors & ~(entropy ? 0x4008U : 8U) || !masked_at_stop ||
-	    active_at_stop || pending_at_stop || frame_misc != BIT(16) ||
+	    frame_errors & ~(entropy ? 0x4008U : 8U) || frame_misc != BIT(16) ||
 	    frame_pic != 0x80000001 || !ack_latch || !ref_closed || !ref_idle ||
-	    frame_gate != 1 || gate_post != 0x111 || frame_rearmed != 0x111 ||
+	    frame_gate != 1 || frame_rearmed != 0x111 ||
 	    frame_reset_pic != 1 || frame_reset_misc != 1) {
 		hw_errors++;
 		poisoned = true;
@@ -3524,10 +3091,10 @@ static int session_job(struct decoder_client *dc, struct vb2_buffer *src,
 		slot1++;
 	else
 		slot0++;
-	if (dc->tiled)
+	if (dc->ctx.tiled)
 		tiled_jobs++;
 	else
-		copy_i420(dc, vb2_plane_vaddr(dst, 0), dc->pool + DEST_OFFSET);
+		copy_i420(dc, vb2_plane_vaddr(dst, 0), dc->ctx.pool.cpu + DEST_OFFSET);
 	frame_exported = CAPTURE_BYTES;
 	coded_w = VW;
 	coded_h = VH;
@@ -3589,7 +3156,7 @@ static int session_job(struct decoder_client *dc, struct vb2_buffer *src,
 					  dc->ref_count > 1 ?
 						  crc32_le(
 							  ~0U,
-							  dc->pool +
+							  dc->ctx.pool.cpu +
 								  MV_OFFSET(
 									  dc->slot),
 							  MV_PITCH) :
@@ -3678,7 +3245,7 @@ static int validate_request(struct media_request *req)
 	}
 	if (!c)
 		return -EINVAL;
-	hdl = v4l2_ctrl_request_hdl_find(req, &c->controls);
+	hdl = v4l2_ctrl_request_hdl_find(req, &c->ctx.controls);
 	if (!hdl)
 		goto missing;
 	for (i = 1; i < ARRAY_SIZE(required_ids); i++)
@@ -3738,12 +3305,12 @@ static int sizes(struct file *file, void *priv, struct v4l2_frmsizeenum *f)
 static int format(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
-						struct decoder_client, handle);
+						struct decoder_client, ctx.handle);
 	bool out = V4L2_TYPE_IS_OUTPUT(f->type);
 	u32 w = out ? ALIGN(clamp_t(u32, f->fmt.pix_mp.width, 160, 1920), 16) :
-		      c->coded.w;
+		      c->ctx.coded.w;
 	u32 h = out ? ALIGN(clamp_t(u32, f->fmt.pix_mp.height, 128, 1088), 16) :
-		      c->coded.h;
+		      c->ctx.coded.h;
 	bool direct = !out && f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_MM21;
 	u32 pitch = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_YUV420 ?
 			    w :
@@ -3769,67 +3336,67 @@ static int format(struct file *file, void *priv, struct v4l2_format *f)
 		},
 		.colorspace = out && f->fmt.pix_mp.colorspace &&
 			f->fmt.pix_mp.colorspace <= V4L2_COLORSPACE_DCI_P3 ?
-			f->fmt.pix_mp.colorspace : c->colorspace,
-		.ycbcr_enc = out ? f->fmt.pix_mp.ycbcr_enc : c->ycbcr_enc,
-		.quantization = out ? f->fmt.pix_mp.quantization : c->quantization,
-		.xfer_func = out ? f->fmt.pix_mp.xfer_func : c->xfer_func,
+			f->fmt.pix_mp.colorspace : c->ctx.colorspace,
+		.ycbcr_enc = out ? f->fmt.pix_mp.ycbcr_enc : c->ctx.ycbcr_enc,
+		.quantization = out ? f->fmt.pix_mp.quantization : c->ctx.quantization,
+		.xfer_func = out ? f->fmt.pix_mp.xfer_func : c->ctx.xfer_func,
 	};
 	return 0;
 }
 static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
-						struct decoder_client, handle);
-	struct vb2_queue *q = v4l2_m2m_get_vq(c->handle.m2m_ctx, f->type);
+						struct decoder_client, ctx.handle);
+	struct vb2_queue *q = v4l2_m2m_get_vq(c->ctx.handle.m2m_ctx, f->type);
 
 	if (vb2_is_busy(q))
 		return -EBUSY;
 	format(file, priv, f);
 	if (!V4L2_TYPE_IS_OUTPUT(f->type)) {
-		c->tiled = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_MM21;
-		c->nv12 = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_NV12;
+		c->ctx.tiled = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_MM21;
+		c->ctx.nv12 = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_NV12;
 		return 0;
 	}
-	if (vb2_is_busy(v4l2_m2m_get_dst_vq(c->handle.m2m_ctx)) || poisoned ||
-	    retained)
+	if (vb2_is_busy(v4l2_m2m_get_dst_vq(c->ctx.handle.m2m_ctx)) || poisoned ||
+	    vdec_retained)
 		return -EBUSY;
-	if (c->pool) {
+	if (c->ctx.pool.cpu) {
 		mutex_lock(&engine_lock);
 		free_pool(c);
 		mutex_unlock(&engine_lock);
-		if (c->pool || hw_errors)
+		if (c->ctx.pool.cpu || hw_errors)
 			return -EIO;
 		size_changes++;
 	}
 	c->saved_depth = c->depth = 0;
-	c->xfer_func = f->fmt.pix_mp.xfer_func;
-	c->quantization = f->fmt.pix_mp.quantization;
-	c->ycbcr_enc = f->fmt.pix_mp.ycbcr_enc;
-	c->colorspace = f->fmt.pix_mp.colorspace;
-	c->coded.w = f->fmt.pix_mp.width;
-	c->coded_height = c->coded.h = f->fmt.pix_mp.height;
+	c->ctx.xfer_func = f->fmt.pix_mp.xfer_func;
+	c->ctx.quantization = f->fmt.pix_mp.quantization;
+	c->ctx.ycbcr_enc = f->fmt.pix_mp.ycbcr_enc;
+	c->ctx.colorspace = f->fmt.pix_mp.colorspace;
+	c->ctx.coded.w = f->fmt.pix_mp.width;
+	c->ctx.coded_height = c->ctx.coded.h = f->fmt.pix_mp.height;
 	return 0;
 }
 static int get_output(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
-						struct decoder_client, handle);
+						struct decoder_client, ctx.handle);
 
-	f->fmt.pix_mp.xfer_func = c->xfer_func;
-	f->fmt.pix_mp.quantization = c->quantization;
-	f->fmt.pix_mp.ycbcr_enc = c->ycbcr_enc;
-	f->fmt.pix_mp.colorspace = c->colorspace;
-	f->fmt.pix_mp.width = c->coded.w;
-	f->fmt.pix_mp.height = c->coded_height;
+	f->fmt.pix_mp.xfer_func = c->ctx.xfer_func;
+	f->fmt.pix_mp.quantization = c->ctx.quantization;
+	f->fmt.pix_mp.ycbcr_enc = c->ctx.ycbcr_enc;
+	f->fmt.pix_mp.colorspace = c->ctx.colorspace;
+	f->fmt.pix_mp.width = c->ctx.coded.w;
+	f->fmt.pix_mp.height = c->ctx.coded_height;
 	return format(file, priv, f);
 }
 static int get_capture(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
-						struct decoder_client, handle);
+						struct decoder_client, ctx.handle);
 
-	f->fmt.pix_mp.pixelformat = c->tiled ? V4L2_PIX_FMT_MM21 :
-				    c->nv12  ? V4L2_PIX_FMT_NV12 :
+	f->fmt.pix_mp.pixelformat = c->ctx.tiled ? V4L2_PIX_FMT_MM21 :
+				    c->ctx.nv12  ? V4L2_PIX_FMT_NV12 :
 					       V4L2_PIX_FMT_YUV420;
 	return format(file, priv, f);
 }
@@ -3871,11 +3438,11 @@ static const struct v4l2_ioctl_ops ioctls = {
 
 static u32 capture_size(const struct decoder_client *c)
 {
-	u32 pitch = c->nv12 ? ALIGN(c->coded.w, 64) : c->coded.w;
+	u32 pitch = c->ctx.nv12 ? ALIGN(c->ctx.coded.w, 64) : c->ctx.coded.w;
 
-	if (c->tiled)
-		return PAGE_ALIGN(pitch * ALIGN(c->coded.h, 32));
-	return pitch * c->coded.h * 3 / 2;
+	if (c->ctx.tiled)
+		return PAGE_ALIGN(pitch * ALIGN(c->ctx.coded.h, 32));
+	return pitch * c->ctx.coded.h * 3 / 2;
 }
 
 static int alloc_queue(struct vb2_queue *q, unsigned int *count,
@@ -3885,10 +3452,10 @@ static int alloc_queue(struct vb2_queue *q, unsigned int *count,
 	struct decoder_client *c = vb2_get_drv_priv(q);
 	bool out = V4L2_TYPE_IS_OUTPUT(q->type);
 	unsigned int used = vb2_get_num_buffers(q);
-	unsigned int num = !out && c->tiled ? 2 : 1;
-	unsigned int first = out ? FIFO_FOR(c->coded.w) : capture_size(c);
+	unsigned int num = !out && c->ctx.tiled ? 2 : 1;
+	unsigned int first = out ? FIFO_FOR(c->ctx.coded.w) : capture_size(c);
 	unsigned int second =
-		num == 2 ? c->coded.w * ALIGN(c->coded.h, 32) / 2 + PAGE_SIZE :
+		num == 2 ? c->ctx.coded.w * ALIGN(c->ctx.coded.h, 32) / 2 + PAGE_SIZE :
 			   0;
 	unsigned int budget =
 		out ? SZ_256K * 8 :
@@ -3925,15 +3492,15 @@ static int alloc_queue(struct vb2_queue *q, unsigned int *count,
 	/* The queue lock serializes setup on a handle. Keep the reservation
 	 * until close because a client may retain a reference pool.
 	 */
-	if (!c->allocated) {
+	if (!c->ctx.allocated) {
 		if (!atomic_add_unless(&allocated_clients, 1, 8))
 			return -EBUSY;
-		c->packet = kvzalloc(SZ_256K, GFP_KERNEL);
-		if (!c->packet) {
+		c->ctx.packet = kvzalloc(SZ_256K, GFP_KERNEL);
+		if (!c->ctx.packet) {
 			atomic_dec(&allocated_clients);
 			return -ENOMEM;
 		}
-		c->allocated = true;
+		c->ctx.allocated = true;
 	}
 	*planes = num;
 	return 0;
@@ -3950,13 +3517,13 @@ static int prepare(struct vb2_buffer *b)
 
 		if (b->planes[0].data_offset || n < 12 ||
 		    n > vb2_plane_size(b, 0) ||
-		    n > FIFO_FOR(c->coded.w) - sizeof(prefix) - 384)
+		    n > FIFO_FOR(c->ctx.coded.w) - sizeof(prefix) - 384)
 			return -EINVAL;
 	} else {
 		vb2_set_plane_payload(b, 0, 0);
 		b->planes[0].data_offset = 0;
-		if (c->tiled) {
-			u32 y = c->coded.w * ALIGN(c->coded.h, 32);
+		if (c->ctx.tiled) {
+			u32 y = c->ctx.coded.w * ALIGN(c->ctx.coded.h, 32);
 
 			if (b->num_planes != 2 || !vb2_plane_vaddr(b, 1) ||
 			    vb2_plane_size(b, 1) < y / 2 + PAGE_SIZE)
@@ -3972,14 +3539,14 @@ static void enqueue(struct vb2_buffer *b)
 {
 	struct decoder_client *c = vb2_get_drv_priv(b->vb2_queue);
 
-	v4l2_m2m_buf_queue(c->handle.m2m_ctx, to_vb2_v4l2_buffer(b));
+	v4l2_m2m_buf_queue(c->ctx.handle.m2m_ctx, to_vb2_v4l2_buffer(b));
 }
 static void complete_buffer(struct vb2_buffer *b)
 {
 	struct decoder_client *c = vb2_get_drv_priv(b->vb2_queue);
 
 	if (b->req_obj.req && V4L2_TYPE_IS_OUTPUT(b->type))
-		v4l2_ctrl_request_complete(b->req_obj.req, &c->controls);
+		v4l2_ctrl_request_complete(b->req_obj.req, &c->ctx.controls);
 }
 static void stop(struct vb2_queue *q)
 {
@@ -3988,15 +3555,17 @@ static void stop(struct vb2_queue *q)
 
 	for (;;) {
 		b = V4L2_TYPE_IS_OUTPUT(q->type) ?
-			    v4l2_m2m_src_buf_remove(c->handle.m2m_ctx) :
-			    v4l2_m2m_dst_buf_remove(c->handle.m2m_ctx);
+			    v4l2_m2m_src_buf_remove(c->ctx.handle.m2m_ctx) :
+			    v4l2_m2m_dst_buf_remove(c->ctx.handle.m2m_ctx);
 		if (!b)
 			break;
 		complete_buffer(&b->vb2_buf);
 		v4l2_m2m_buf_done(b, VB2_BUF_STATE_ERROR);
 	}
-	c->have_reference = false;
-	c->sequence_id = 0;
+	mutex_lock(&engine_lock);
+	free_pool(c);
+	mutex_unlock(&engine_lock);
+	c->ctx.sequence_id = 0;
 }
 /* Progressive only, like hantro_buf_out_validate in rc5. */
 static int validate_field(struct vb2_buffer *b)
@@ -4021,7 +3590,7 @@ static int init_queue(struct decoder_client *c, struct vb2_queue *q,
 {
 	q->type = type;
 	q->io_modes = VB2_MMAP;
-	q->dev = &engine->dev;
+	q->dev = &vdec.pdev->dev;
 	q->drv_priv = c;
 	q->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
 	q->ops = &ops;
@@ -4043,8 +3612,8 @@ REPORT(big_jobs);
 static void process(struct work_struct *work)
 {
 	struct decoder_client *c =
-		container_of(work, struct decoder_client, job);
-	struct v4l2_m2m_ctx *ctx = c->handle.m2m_ctx;
+		container_of(work, struct decoder_client, ctx.job);
+	struct v4l2_m2m_ctx *ctx = c->ctx.handle.m2m_ctx;
 	struct vb2_v4l2_buffer *src = v4l2_m2m_src_buf_remove(ctx);
 	struct vb2_v4l2_buffer *dst = v4l2_m2m_dst_buf_remove(ctx);
 	enum vb2_buffer_state state = VB2_BUF_STATE_ERROR;
@@ -4053,32 +3622,34 @@ static void process(struct work_struct *work)
 	if (raw_smp_processor_id() == 7)
 		big_jobs++;
 	if (src && dst && src->vb2_buf.req_obj.req) {
-		src->sequence = dst->sequence = c->sequence_id++;
+		src->sequence = dst->sequence = c->ctx.sequence_id++;
 		dst->field = V4L2_FIELD_NONE;
 		dst->vb2_buf.timestamp = src->vb2_buf.timestamp;
 		ret = v4l2_ctrl_request_setup(src->vb2_buf.req_obj.req,
-					      &c->controls);
+					      &c->ctx.controls);
 		if (!ret) {
-			mutex_lock(c->controls.lock);
+			mutex_lock(c->ctx.controls.lock);
 			mutex_lock(&engine_lock);
-			if (last_serial && last_serial != c->serial)
+			if (last_serial && last_serial != c->ctx.serial)
 				switches++;
-			last_serial = c->serial;
+			last_serial = c->ctx.serial;
 			ret = session_job(c, &src->vb2_buf, &dst->vb2_buf,
 					  c->sps_ctrl->p_cur.p,
 					  c->pps_ctrl->p_cur.p,
 					  c->decode_ctrl->p_cur.p);
-			memzero_explicit(c->packet, FIFO_FOR(c->coded.w));
+			if (ret)
+				free_pool(c);
+			memzero_explicit(c->ctx.packet, FIFO_FOR(c->ctx.coded.w));
 			mutex_unlock(&engine_lock);
-			mutex_unlock(c->controls.lock);
+			mutex_unlock(c->ctx.controls.lock);
 		}
 		if (!ret) {
 			vb2_set_plane_payload(&dst->vb2_buf, 0,
 					      capture_size(c));
-			if (c->tiled)
+			if (c->ctx.tiled)
 				vb2_set_plane_payload(
 					&dst->vb2_buf, 1,
-					c->coded.w * ALIGN(c->coded.h, 32) / 2);
+					c->ctx.coded.w * ALIGN(c->ctx.coded.h, 32) / 2);
 			state = VB2_BUF_STATE_DONE;
 		}
 	}
@@ -4099,11 +3670,11 @@ static void run_job(void *priv)
 	/* On UART handset CPUs 6 and 7 report capacity 1024, others 445.
 	 * Keep the same bound workqueue and leave CPU 6 for userspace.
 	 */
-	if (c->coded.w * c->coded.h > 320 * 192 && nr_cpu_ids > 7 &&
+	if (c->ctx.coded.w * c->ctx.coded.h > 320 * 192 && nr_cpu_ids > 7 &&
 	    cpu_online(7))
-		schedule_work_on(7, &c->job);
+		schedule_work_on(7, &c->ctx.job);
 	else
-		schedule_work(&c->job);
+		schedule_work(&c->ctx.job);
 }
 static const struct v4l2_m2m_ops scheduling = { .device_run = run_job };
 
@@ -4112,55 +3683,55 @@ static int acquire(struct file *file)
 	struct decoder_client *c;
 	int ret = -EBUSY;
 
-	if (!codec_open_allowed())
+	if (!vdec_open_allowed())
 		return -EACCES;
 	mutex_lock(&client_lock);
-	if (sleeping || poisoned || retained)
+	if (sleeping || poisoned || vdec_retained)
 		goto out;
 	c = kzalloc_obj(*c, GFP_KERNEL);
 	if (!c) {
 		ret = -ENOMEM;
 		goto out;
 	}
-	INIT_WORK(&c->job, process);
-	c->colorspace = V4L2_COLORSPACE_SMPTE170M;
+	INIT_WORK(&c->ctx.job, process);
+	c->ctx.colorspace = V4L2_COLORSPACE_SMPTE170M;
 	c->frame_width = 4;
 	c->direct_8x8 = true;
-	c->nv12 = true;
-	c->coded = (struct geometry){ 320, 192 };
-	c->coded_height = c->coded.h;
-	v4l2_fh_init(&c->handle, video_devdata(file));
-	v4l2_ctrl_handler_init(&c->controls, 5);
+	c->ctx.nv12 = true;
+	c->ctx.coded = (struct geometry){ 320, 192 };
+	c->ctx.coded_height = c->ctx.coded.h;
+	v4l2_fh_init(&c->ctx.handle, video_devdata(file));
+	v4l2_ctrl_handler_init(&c->ctx.controls, 5);
 	c->sps_ctrl = v4l2_ctrl_new_std_compound(
-		&c->controls, NULL, required_ids[0], v4l2_ctrl_ptr_create(NULL),
+		&c->ctx.controls, NULL, required_ids[0], v4l2_ctrl_ptr_create(NULL),
 		v4l2_ctrl_ptr_create(NULL), v4l2_ctrl_ptr_create(NULL));
 	c->pps_ctrl = v4l2_ctrl_new_std_compound(
-		&c->controls, NULL, required_ids[1], v4l2_ctrl_ptr_create(NULL),
+		&c->ctx.controls, NULL, required_ids[1], v4l2_ctrl_ptr_create(NULL),
 		v4l2_ctrl_ptr_create(NULL), v4l2_ctrl_ptr_create(NULL));
 	c->decode_ctrl = v4l2_ctrl_new_std_compound(
-		&c->controls, NULL, required_ids[2], v4l2_ctrl_ptr_create(NULL),
+		&c->ctx.controls, NULL, required_ids[2], v4l2_ctrl_ptr_create(NULL),
 		v4l2_ctrl_ptr_create(NULL), v4l2_ctrl_ptr_create(NULL));
-	v4l2_ctrl_new_std_menu(&c->controls, NULL,
+	v4l2_ctrl_new_std_menu(&c->ctx.controls, NULL,
 			       V4L2_CID_STATELESS_H264_DECODE_MODE, 1, 1, 1);
-	v4l2_ctrl_new_std_menu(&c->controls, NULL,
+	v4l2_ctrl_new_std_menu(&c->ctx.controls, NULL,
 			       V4L2_CID_STATELESS_H264_START_CODE, 1, 1, 1);
-	ret = c->controls.error;
+	ret = c->ctx.controls.error;
 	if (ret)
 		goto fail;
-	c->handle.ctrl_handler = &c->controls;
-	c->handle.m2m_ctx = v4l2_m2m_ctx_init(scheduler, c, queues);
-	if (IS_ERR(c->handle.m2m_ctx)) {
-		ret = PTR_ERR(c->handle.m2m_ctx);
+	c->ctx.handle.ctrl_handler = &c->ctx.controls;
+	c->ctx.handle.m2m_ctx = v4l2_m2m_ctx_init(scheduler, c, queues);
+	if (IS_ERR(c->ctx.handle.m2m_ctx)) {
+		ret = PTR_ERR(c->ctx.handle.m2m_ctx);
 		goto fail;
 	}
-	c->serial = ++opens;
+	c->ctx.serial = ++opens;
 	opened++;
 	peak_clients = max(peak_clients, opened);
-	v4l2_fh_add(&c->handle, file);
+	v4l2_fh_add(&c->ctx.handle, file);
 	goto out;
 fail:
-	v4l2_ctrl_handler_free(&c->controls);
-	v4l2_fh_exit(&c->handle);
+	v4l2_ctrl_handler_free(&c->ctx.controls);
+	v4l2_fh_exit(&c->ctx.handle);
 	kfree(c);
 out:
 	mutex_unlock(&client_lock);
@@ -4169,19 +3740,19 @@ out:
 static int release_client(struct file *file)
 {
 	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
-						struct decoder_client, handle);
+						struct decoder_client, ctx.handle);
 	mutex_lock(&client_lock);
-	v4l2_fh_del(&c->handle, file);
-	v4l2_m2m_ctx_release(c->handle.m2m_ctx);
-	flush_work(&c->job);
+	v4l2_fh_del(&c->ctx.handle, file);
+	v4l2_m2m_ctx_release(c->ctx.handle.m2m_ctx);
+	flush_work(&c->ctx.job);
 
 	mutex_lock(&engine_lock);
 	free_pool(c);
 	mutex_unlock(&engine_lock);
-	v4l2_ctrl_handler_free(&c->controls);
-	v4l2_fh_exit(&c->handle);
-	if (c->allocated) {
-		kvfree_sensitive(c->packet, SZ_256K);
+	v4l2_ctrl_handler_free(&c->ctx.controls);
+	v4l2_fh_exit(&c->ctx.handle);
+	if (c->ctx.allocated) {
+		kvfree_sensitive(c->ctx.packet, SZ_256K);
 		atomic_dec(&allocated_clients);
 	}
 	kfree(c);
@@ -4215,7 +3786,7 @@ static int pm_event(struct notifier_block *nb, unsigned long event,
 
 	mutex_lock(&client_lock);
 	if (event == PM_SUSPEND_PREPARE || event == PM_HIBERNATION_PREPARE) {
-		if (opened || retained)
+		if (opened || vdec_retained)
 			ret = NOTIFY_BAD;
 		else
 			sleeping = true;
@@ -4232,22 +3803,19 @@ static int __init register_decoder(struct platform_device *pdev)
 	struct device_node *np = pdev->dev.of_node;
 	int ret;
 
-	if (!np || !of_device_is_compatible(np, "mediatek,mt6768-vcodec-dec") ||
-	    !codec_board_allowed())
+	if (!np || !of_device_is_compatible(np, "mediatek,mt6768-vcodec-dec"))
 		return -ENODEV;
-	if (desktop && (action || isolate))
-		return -EINVAL;
-	ret = codec_bind(pdev);
+	ret = vdec_bind(pdev);
 	if (ret)
 		return ret;
-	media.dev = &engine->dev;
+	media.dev = &vdec.pdev->dev;
 	strscpy(media.driver_name, "rephone-vdec");
 	strscpy(media.model, "Rephone stateless H264");
 	strscpy(media.bus_info, "platform:16020000.video-codec");
 	media_device_init(&media);
 	media.ops = &media_ops;
 	video.mdev = &media;
-	ret = v4l2_device_register(&engine->dev, &video);
+	ret = v4l2_device_register(&vdec.pdev->dev, &video);
 	if (ret)
 		goto cleanup;
 	scheduler = v4l2_m2m_init(&scheduling);
@@ -4308,4 +3876,4 @@ static struct platform_driver codec_driver = {
 };
 module_platform_driver_probe(codec_driver, register_decoder);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Rephone rc5 RAM-only stateless H264 session");
+MODULE_DESCRIPTION("MT6768 stateless H.264 decoder");
