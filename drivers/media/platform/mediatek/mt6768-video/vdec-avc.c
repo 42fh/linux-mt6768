@@ -178,6 +178,23 @@ static unsigned int action;
 #include <media/media-device.h>
 
 #include "vdec-core.h"
+#include "vdec-hevc-slice.h"
+#include "vdec-hevc-hw.h"
+
+static bool hevc;
+module_param(hevc, bool, 0400);
+MODULE_PARM_DESC(hevc, "Enable experimental single-slice HEVC Main requests");
+
+static const struct v4l2_frmsize_discrete hevc_sizes[] = {
+	{ 1280, 720 }, { 1920, 1080 }, { 2560, 1440 },
+};
+
+static const u32 hevc_ids[] = {
+	V4L2_CID_STATELESS_HEVC_SPS,
+	V4L2_CID_STATELESS_HEVC_PPS,
+	V4L2_CID_STATELESS_HEVC_DECODE_PARAMS,
+	V4L2_CID_STATELESS_HEVC_SLICE_PARAMS,
+};
 
 struct anchor {
 	bool long_term;
@@ -186,6 +203,10 @@ struct anchor {
 };
 struct decoder_client {
 	struct vdec_ctx ctx;
+	bool use_hevc;
+	struct v4l2_ctrl *hevc_ctrl[ARRAY_SIZE(hevc_ids)];
+	struct hevc_reference hevc_refs[3];
+	u32 hevc_index;
 	struct v4l2_ctrl *sps_ctrl, *pps_ctrl, *decode_ctrl;
 	u32 zero_crc;
 	bool zero_valid;
@@ -2224,6 +2245,8 @@ COUNT(missing_controls);
 
 static void free_pool(struct decoder_client *dc)
 {
+	memset(dc->hevc_refs, 0, sizeof(dc->hevc_refs));
+	dc->hevc_index = 0;
 	dc->have_reference = false;
 	dc->zero_valid = false;
 	dc->depth = dc->saved_depth = 0;
@@ -3231,7 +3254,8 @@ static int validate_request(struct media_request *req)
 	struct v4l2_ctrl_handler *hdl;
 	struct media_request_object *obj;
 	struct decoder_client *c = NULL;
-	int i;
+	const u32 *ids;
+	unsigned int i, count;
 
 	list_for_each_entry(obj, &req->objects, list) {
 		struct vb2_buffer *vb;
@@ -3248,11 +3272,14 @@ static int validate_request(struct media_request *req)
 	hdl = v4l2_ctrl_request_hdl_find(req, &c->ctx.controls);
 	if (!hdl)
 		goto missing;
-	for (i = 1; i < ARRAY_SIZE(required_ids); i++)
-		if (!v4l2_ctrl_request_hdl_ctrl_find(hdl, required_ids[i]))
+	/* SPS persists across pictures. All other controls belong to this request. */
+	ids = c->use_hevc ? hevc_ids : required_ids;
+	count = c->use_hevc ? ARRAY_SIZE(hevc_ids) : ARRAY_SIZE(required_ids);
+	for (i = 1; i < count; i++)
+		if (!v4l2_ctrl_request_hdl_ctrl_find(hdl, ids[i]))
 			break;
 	v4l2_ctrl_request_hdl_put(hdl);
-	if (i == ARRAY_SIZE(required_ids))
+	if (i == count)
 		return vb2_request_validate(req);
 missing:
 	missing_controls++;
@@ -3272,12 +3299,17 @@ static int query(struct file *file, void *priv, struct v4l2_capability *cap)
 }
 static int enumerate(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 {
-	if (f->index > 2 * !V4L2_TYPE_IS_OUTPUT(f->type))
-		return -EINVAL;
+	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
+						struct decoder_client, ctx.handle);
+
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
-		f->pixelformat = V4L2_PIX_FMT_H264_SLICE;
+		if (f->index > hevc)
+			return -EINVAL;
+		f->pixelformat = f->index ? V4L2_PIX_FMT_HEVC_SLICE : V4L2_PIX_FMT_H264_SLICE;
 		f->flags = V4L2_FMT_FLAG_COMPRESSED;
 	} else {
+		if (f->index > (c->use_hevc ? 0 : 2))
+			return -EINVAL;
 		f->pixelformat = f->index == 2 ? V4L2_PIX_FMT_MM21 :
 				 f->index      ? V4L2_PIX_FMT_YUV420 :
 						 V4L2_PIX_FMT_NV12;
@@ -3286,6 +3318,13 @@ static int enumerate(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 }
 static int sizes(struct file *file, void *priv, struct v4l2_frmsizeenum *f)
 {
+	if (hevc && f->pixel_format == V4L2_PIX_FMT_HEVC_SLICE) {
+		if (f->index >= ARRAY_SIZE(hevc_sizes))
+			return -EINVAL;
+		f->type = V4L2_FRMSIZE_TYPE_DISCRETE;
+		f->discrete = hevc_sizes[f->index];
+		return 0;
+	}
 	if (f->index || (f->pixel_format != V4L2_PIX_FMT_H264_SLICE &&
 			 f->pixel_format != V4L2_PIX_FMT_MM21 &&
 			 f->pixel_format != V4L2_PIX_FMT_NV12 &&
@@ -3318,16 +3357,31 @@ static int format(struct file *file, void *priv, struct v4l2_format *f)
 
 	struct v4l2_pix_format_mplane *mp = &f->fmt.pix_mp;
 	u32 y = w * ALIGN(h, 32);
+	bool h265 = out ? hevc && mp->pixelformat == V4L2_PIX_FMT_HEVC_SLICE : c->use_hevc;
 
+	if (h265) {
+		if (out) {
+			const struct v4l2_frmsize_discrete *size;
+
+			size = v4l2_find_nearest_size(hevc_sizes, ARRAY_SIZE(hevc_sizes),
+						      width, height, mp->width, mp->height);
+			w = size->width;
+			h = size->height;
+		}
+		direct = false;
+		pitch = w;
+		mp->pixelformat = V4L2_PIX_FMT_NV12;
+	}
 	*mp = (struct v4l2_pix_format_mplane){
 		.width = w, .height = direct ? ALIGN(h, 32) : h, .field = V4L2_FIELD_NONE,
-		.pixelformat = out ? V4L2_PIX_FMT_H264_SLICE : direct ? V4L2_PIX_FMT_MM21 :
+		.pixelformat = out ? (h265 ? V4L2_PIX_FMT_HEVC_SLICE : V4L2_PIX_FMT_H264_SLICE) :
+			direct ? V4L2_PIX_FMT_MM21 :
 			(mp->pixelformat == V4L2_PIX_FMT_YUV420 ?
 			 V4L2_PIX_FMT_YUV420 : V4L2_PIX_FMT_NV12),
 		.num_planes = direct ? 2 : 1,
 		.plane_fmt[0] = {
 			.bytesperline = out ? 0 : direct ? w : pitch,
-			.sizeimage = out ? FIFO_FOR(w) :
+			.sizeimage = out ? (h265 ? SZ_128K : FIFO_FOR(w)) :
 				direct ? PAGE_ALIGN(y) : pitch * h * 3 / 2,
 		},
 		.plane_fmt[1] = {
@@ -3369,6 +3423,11 @@ static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 		size_changes++;
 	}
 	c->saved_depth = c->depth = 0;
+	c->use_hevc = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_HEVC_SLICE;
+	if (c->use_hevc) {
+		c->ctx.tiled = false;
+		c->ctx.nv12 = true;
+	}
 	c->ctx.xfer_func = f->fmt.pix_mp.xfer_func;
 	c->ctx.quantization = f->fmt.pix_mp.quantization;
 	c->ctx.ycbcr_enc = f->fmt.pix_mp.ycbcr_enc;
@@ -3382,6 +3441,8 @@ static int get_output(struct file *file, void *priv, struct v4l2_format *f)
 	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
 						struct decoder_client, ctx.handle);
 
+	f->fmt.pix_mp.pixelformat = c->use_hevc ? V4L2_PIX_FMT_HEVC_SLICE :
+						 V4L2_PIX_FMT_H264_SLICE;
 	f->fmt.pix_mp.xfer_func = c->ctx.xfer_func;
 	f->fmt.pix_mp.quantization = c->ctx.quantization;
 	f->fmt.pix_mp.ycbcr_enc = c->ctx.ycbcr_enc;
@@ -3445,6 +3506,11 @@ static u32 capture_size(const struct decoder_client *c)
 	return pitch * c->ctx.coded.h * 3 / 2;
 }
 
+static u32 packet_size(const struct decoder_client *c)
+{
+	return c->use_hevc ? SZ_128K : FIFO_FOR(c->ctx.coded.w);
+}
+
 static int alloc_queue(struct vb2_queue *q, unsigned int *count,
 		       unsigned int *planes, unsigned int size[],
 		       struct device *devs[])
@@ -3453,7 +3519,7 @@ static int alloc_queue(struct vb2_queue *q, unsigned int *count,
 	bool out = V4L2_TYPE_IS_OUTPUT(q->type);
 	unsigned int used = vb2_get_num_buffers(q);
 	unsigned int num = !out && c->ctx.tiled ? 2 : 1;
-	unsigned int first = out ? FIFO_FOR(c->ctx.coded.w) : capture_size(c);
+	unsigned int first = out ? packet_size(c) : capture_size(c);
 	unsigned int second =
 		num == 2 ? c->ctx.coded.w * ALIGN(c->ctx.coded.h, 32) / 2 + PAGE_SIZE :
 			   0;
@@ -3517,7 +3583,7 @@ static int prepare(struct vb2_buffer *b)
 
 		if (b->planes[0].data_offset || n < 12 ||
 		    n > vb2_plane_size(b, 0) ||
-		    n > FIFO_FOR(c->ctx.coded.w) - sizeof(prefix) - 384)
+		    n > packet_size(c) - sizeof(prefix) - 384)
 			return -EINVAL;
 	} else {
 		vb2_set_plane_payload(b, 0, 0);
@@ -3609,6 +3675,73 @@ static int queues(void *priv, struct vb2_queue *src, struct vb2_queue *dst)
 }
 
 REPORT(big_jobs);
+static int hevc_job(struct decoder_client *c, struct vb2_buffer *src,
+		    struct vb2_buffer *dst)
+{
+	const struct v4l2_ctrl_hevc_sps *sps = c->hevc_ctrl[0]->p_cur.p;
+	const struct v4l2_ctrl_hevc_pps *pps = c->hevc_ctrl[1]->p_cur.p;
+	const struct v4l2_ctrl_hevc_decode_params *dec = c->hevc_ctrl[2]->p_cur.p;
+	const struct v4l2_ctrl_hevc_slice_params *slice = c->hevc_ctrl[3]->p_cur.p;
+	struct hevc_layout layout;
+	struct hevc_lists lists = {};
+	u32 len = vb2_get_plane_payload(src, 0);
+	int ret;
+
+	if (poisoned || vdec_retained)
+		return -EIO;
+	if (!c->ctx.nv12 || c->ctx.tiled || len > SZ_128K - 512 ||
+	    vb2_plane_size(dst, 0) < capture_size(c))
+		return -EINVAL;
+	ret = hevc_layout_init(&layout, sps, c->ctx.coded.w, c->ctx.coded.h);
+	if (ret)
+		return ret;
+	if (!hevc_parameters(sps, pps))
+		return -EOPNOTSUPP;
+	memcpy(c->ctx.packet, vb2_plane_vaddr(src, 0), len);
+	ret = hevc_slice(c->ctx.packet, len, slice, dec, c->hevc_refs, &lists);
+	if (ret)
+		return ret;
+	if (slice->nal_unit_type == 20) {
+		memset(c->hevc_refs, 0, sizeof(c->hevc_refs));
+		c->hevc_index = 0;
+	} else {
+		u32 idx = c->hevc_index;
+		bool bi = !(idx & 1);
+		int i;
+
+		if (!idx || idx > 254 || !c->ctx.pool.cpu ||
+		    slice->nal_unit_type != !bi ||
+		    dec->pic_order_cnt_val != (bi ? idx - 1 : idx + 1) ||
+		    dec->num_active_dpb_entries != min_t(u32, 3, (idx + 2) / 2))
+			return -EINVAL;
+		for (i = 0; i < 3; i++)
+			if (c->hevc_refs[i].valid && c->hevc_refs[i].timestamp == src->timestamp)
+				return -EINVAL;
+	}
+
+	ret = hevc_decode(&c->ctx, &layout, slice, &lists, dec->num_active_dpb_entries,
+			  vb2_plane_vaddr(dst, 0));
+	if (ret) {
+		if (vdec_retained) {
+			hw_errors++;
+			poisoned = true;
+		}
+		return ret;
+	}
+	if (slice->nal_unit_type) {
+		u32 slot = (dec->pic_order_cnt_val / 2) % 3;
+
+		c->hevc_refs[slot] = (struct hevc_reference) {
+			.timestamp = src->timestamp,
+			.poc = dec->pic_order_cnt_val,
+			.valid = true,
+		};
+	}
+	c->hevc_index++;
+	jobs++;
+	return 0;
+}
+
 static void process(struct work_struct *work)
 {
 	struct decoder_client *c =
@@ -3633,13 +3766,16 @@ static void process(struct work_struct *work)
 			if (last_serial && last_serial != c->ctx.serial)
 				switches++;
 			last_serial = c->ctx.serial;
-			ret = session_job(c, &src->vb2_buf, &dst->vb2_buf,
-					  c->sps_ctrl->p_cur.p,
-					  c->pps_ctrl->p_cur.p,
-					  c->decode_ctrl->p_cur.p);
+			if (c->use_hevc)
+				ret = hevc_job(c, &src->vb2_buf, &dst->vb2_buf);
+			else
+				ret = session_job(c, &src->vb2_buf, &dst->vb2_buf,
+						  c->sps_ctrl->p_cur.p,
+						  c->pps_ctrl->p_cur.p,
+						  c->decode_ctrl->p_cur.p);
 			if (ret)
 				free_pool(c);
-			memzero_explicit(c->ctx.packet, FIFO_FOR(c->ctx.coded.w));
+			memzero_explicit(c->ctx.packet, packet_size(c));
 			mutex_unlock(&engine_lock);
 			mutex_unlock(c->ctx.controls.lock);
 		}
@@ -3701,7 +3837,22 @@ static int acquire(struct file *file)
 	c->ctx.coded = (struct geometry){ 320, 192 };
 	c->ctx.coded_height = c->ctx.coded.h;
 	v4l2_fh_init(&c->ctx.handle, video_devdata(file));
-	v4l2_ctrl_handler_init(&c->ctx.controls, 5);
+	v4l2_ctrl_handler_init(&c->ctx.controls, hevc ? 11 : 5);
+	if (hevc) {
+		unsigned int i;
+
+		for (i = 0; i < ARRAY_SIZE(hevc_ids); i++) {
+			struct v4l2_ctrl_config cfg = { .id = hevc_ids[i] };
+
+			if (cfg.id == V4L2_CID_STATELESS_HEVC_SLICE_PARAMS)
+				cfg.dims[0] = 1;
+			c->hevc_ctrl[i] = v4l2_ctrl_new_custom(&c->ctx.controls, &cfg, NULL);
+		}
+		v4l2_ctrl_new_std_menu(&c->ctx.controls, NULL,
+				       V4L2_CID_STATELESS_HEVC_DECODE_MODE, 1, 1, 1);
+		v4l2_ctrl_new_std_menu(&c->ctx.controls, NULL,
+				       V4L2_CID_STATELESS_HEVC_START_CODE, 0, 0, 0);
+	}
 	c->sps_ctrl = v4l2_ctrl_new_std_compound(
 		&c->ctx.controls, NULL, required_ids[0], v4l2_ctrl_ptr_create(NULL),
 		v4l2_ctrl_ptr_create(NULL), v4l2_ctrl_ptr_create(NULL));
