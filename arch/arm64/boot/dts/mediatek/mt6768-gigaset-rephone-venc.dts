@@ -12,6 +12,11 @@
 		reg = <0 0x17020000 0 0x10000>;
 		interrupts = <GIC_SPI 243 IRQ_TYPE_LEVEL_LOW>;
 		power-domains = <&spm MT6768_POWER_DOMAIN_VENC>;
+		clocks = <&topckgen CLK_TOP_VENC_SEL>,
+			 <&topckgen CLK_TOP_SYSPLL1_D2>,
+			 <&topckgen CLK_TOP_UNIVPLL_D3>;
+		clock-names = "venc", "normal", "fast";
+		vcore-supply = <&mt6358_vcore_reg>;
 		iommus = <&iommu M4U_PORT_VENC_RCPU>,
 			 <&iommu M4U_PORT_VENC_REC>,
 			 <&iommu M4U_PORT_VENC_BSDMA>,
