@@ -14,7 +14,8 @@ description: |
   Encoder and decoder have separate register windows, completion
   interrupts and power domains. Each interface uses nine translated
   ports. Power domains and memory controllers own the clock
-  votes. The decoder also samples frame completion in VDECSYS and
+  gate votes. The encoder can switch its input mux while idle.
+  The decoder also samples frame completion in VDECSYS and
   restores the two bits that hardware clears on completion.
 
 properties:
@@ -22,6 +23,21 @@ properties:
     enum:
       - mediatek,mt6768-vcodec-dec
       - mediatek,mt6768-vcodec-enc
+
+  clocks:
+    items:
+      - description: Encoder input mux
+      - description: Normal system PLL parent
+      - description: High throughput universal PLL parent
+
+  clock-names:
+    items:
+      - const: venc
+      - const: normal
+      - const: fast
+
+  vcore-supply:
+    description: Shared core supply for encoder frequency transitions.
 
   mediatek,vdecsys:
     $ref: /schemas/types.yaml#/definitions/phandle
@@ -55,11 +71,20 @@ if:
     compatible:
       const: mediatek,mt6768-vcodec-dec
 then:
+  properties:
+    clocks: false
+    clock-names: false
+    vcore-supply: false
   required:
     - mediatek,vdecsys
 else:
   properties:
     mediatek,vdecsys: false
+
+dependencies:
+  clocks: [clock-names, vcore-supply]
+  clock-names: [clocks]
+  vcore-supply: [clocks]
 
 additionalProperties: false
 ...
