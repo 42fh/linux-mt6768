@@ -806,7 +806,11 @@ static int ec_wait(void __iomem *base, void __iomem *regs, int irq)
 	if (active)
 		writel(1, base + 0xec);
 	ec_read = readl(base + 0xec);
-	for (i = 0; i < 1000; i++) {
+	/* Extra pre-command observations from the idle +ec experiment.
+	 * Keep the full diagnostic loop outside staged Full HD jobs.
+	 * No change to completion, pause, reset or quiet windows.
+	 */
+	for (i = 0; i < (guarded == 16 && geometry->width == 1920 ? 64 : 1000); i++) {
 		traffic |= busy(regs);
 		ec_sweeps++;
 		if (traffic || readl(base + 0x5c) || readl(base + 0x98))
