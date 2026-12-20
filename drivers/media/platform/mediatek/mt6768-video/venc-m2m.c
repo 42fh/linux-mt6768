@@ -5,6 +5,8 @@
  * Queue API reference: drivers/media/test-drivers/vim2m.c at 31c010ac7f47.
  */
 #include <linux/arch_topology.h>
+#include <linux/clk.h>
+#include <linux/regulator/consumer.h>
 #include <linux/dma-buf.h>
 MODULE_IMPORT_NS("DMA_BUF");
 #include <linux/suspend.h>
@@ -1362,13 +1364,121 @@ void rephone_codec_leave(bool unsafe)
 EXPORT_SYMBOL_GPL(rephone_codec_leave);
 
 static int guarded_probe(int (*probe)(struct platform_device *));
+
+/* Only the opt-in board description supplies the mux and both parents.
+ * Power domains and SMI still own gate enables. Never program VCORE or
+ * DVFSRC here. Require the measured UART handset operating point throughout.
+ */
+#define VENC_MIN_UV 800000
+static struct clk *venc_mux, *normal_parent, *fast_parent;
+static struct regulator *vcore;
+static bool protect_vcore;
+
+static int venc_voltage_event(struct notifier_block *nb, unsigned long event,
+			      void *data)
+{
+	const struct pre_voltage_change_data *change = data;
+
+	if (!READ_ONCE(protect_vcore))
+		return NOTIFY_DONE;
+	if (event & REGULATOR_EVENT_PRE_DISABLE)
+		return NOTIFY_BAD;
+	if ((event & REGULATOR_EVENT_PRE_VOLTAGE_CHANGE) &&
+	    (!change || change->min_uV < VENC_MIN_UV))
+		return NOTIFY_BAD;
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block voltage_guard = {
+	.notifier_call = venc_voltage_event,
+};
+
+static int venc_clocks_init(struct device *dev)
+{
+	struct device_node *np = dev->of_node;
+
+	if (!of_property_present(np, "clocks") &&
+	    !of_property_present(np, "clock-names") &&
+	    !of_property_present(np, "vcore-supply"))
+		return 0;
+
+	venc_mux = devm_clk_get(dev, "venc");
+	if (IS_ERR(venc_mux))
+		return PTR_ERR(venc_mux);
+	normal_parent = devm_clk_get(dev, "normal");
+	if (IS_ERR(normal_parent))
+		return PTR_ERR(normal_parent);
+	fast_parent = devm_clk_get(dev, "fast");
+	if (IS_ERR(fast_parent))
+		return PTR_ERR(fast_parent);
+	vcore = devm_regulator_get_optional(dev, "vcore");
+	if (IS_ERR(vcore))
+		return PTR_ERR(vcore);
+	return devm_regulator_register_notifier(vcore, &voltage_guard);
+}
+
+static bool venc_clock_matches(struct clk *parent, unsigned long rate)
+{
+	return clk_is_match(clk_get_parent(venc_mux), parent) &&
+	       clk_get_rate(venc_mux) == rate;
+}
+
+/* Called under codec_lock, before runtime resume and after isolation.
+ * regulator_get_voltage serializes with changes already in flight.
+ */
+static int venc_fast_job(int (*probe)(struct platform_device *))
+{
+	int ret, uv;
+
+	ret = clk_rate_exclusive_get(venc_mux);
+	if (ret)
+		return ret;
+	ret = -EINVAL;
+	if (!venc_clock_matches(normal_parent, 273000000) ||
+	    clk_get_rate(fast_parent) != 416000000)
+		goto release;
+
+	WRITE_ONCE(protect_vcore, true);
+	uv = regulator_get_voltage(vcore);
+	if (uv < VENC_MIN_UV) {
+		ret = uv < 0 ? uv : -ERANGE;
+		goto release;
+	}
+
+	ret = clk_set_parent(venc_mux, fast_parent);
+	if (!ret) {
+		if (venc_clock_matches(fast_parent, 416000000))
+			ret = guarded_probe(probe);
+		else
+			ret = -EIO;
+	}
+
+	/* An uncertain stop already pins the module and DMA buffers. */
+	if (retained)
+		return -EIO;
+	if (clk_set_parent(venc_mux, normal_parent) ||
+	    !venc_clock_matches(normal_parent, 273000000)) {
+		dev_err(&engine->dev, "VENC clock restore failed, blocking codecs\n");
+		codec_blocked = true;
+		__module_get(THIS_MODULE);
+		return -EIO;
+	}
+release:
+	WRITE_ONCE(protect_vcore, false);
+	clk_rate_exclusive_put(venc_mux);
+	return ret;
+}
+
 static int isolated_probe(int (*probe)(struct platform_device *))
 {
 	int ret = rephone_codec_enter();
 
 	if (ret)
 		return ret;
-	ret = guarded_probe(probe);
+	if (venc_mux && geometry->width == 1920)
+		ret = venc_fast_job(probe);
+	else
+		ret = guarded_probe(probe);
 	rephone_codec_leave(retained);
 	return ret;
 }
@@ -2995,6 +3105,9 @@ static int __init register_encoder(struct platform_device *pdev)
 	picture_word = 0x0310b406;
 	job_qp = 22;
 	select_geometry(&small_picture);
+	ret = venc_clocks_init(&pdev->dev);
+	if (ret)
+		return ret;
 	ret = codec_bind(pdev);
 	if (ret)
 		return ret;
