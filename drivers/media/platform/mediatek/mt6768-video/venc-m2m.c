@@ -1719,7 +1719,7 @@ static int hevc_stage(void __iomem *base, const u32 *addr, void __iomem *regs,
 		{ 0x1c, 0x0U },
 		{ 0x20, 0x200100ffU },
 		{ 0x38,
-		  frame_index < 2 || frame_index == 4 || frame_index == 8 ?
+		  frame_index == 1 || !(frame_index % 4) ?
 			  0x21bbU :
 			  0x21a3U },
 		{ 0x48, 0x1040000U },
@@ -1751,7 +1751,7 @@ static int hevc_stage(void __iomem *base, const u32 *addr, void __iomem *regs,
 	if (direct_input || !hevc)
 		return -EINVAL;
 	if ((geometry->width != 1280 && geometry->width != 1920) ||
-	    guarded != 16 || control != 10 || frame_index >= 10 ||
+	    guarded != 16 || control != 10 || frame_index >= 120 ||
 	    job_qp < 18 || job_qp > 28 || !regs || input_crc != job_crc ||
 	    mapped != geometry->pages || traffic || readl(base + 0x5c) ||
 	    readl(base + 0x98) || readl(base + 0xa8))
@@ -2746,15 +2746,9 @@ static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 			struct v4l2_ctrl *gop = v4l2_ctrl_find(
 				&ec->controls, V4L2_CID_MPEG_VIDEO_GOP_SIZE);
 			v4l2_ctrl_lock(gop);
-			ret = __v4l2_ctrl_modify_range(gop, 1, next ? 10 : 120,
-						       1, 1);
-			if (!ret) {
-				ec->use_hevc = next;
-				codec_controls(ec);
-			}
+			ec->use_hevc = next;
+			codec_controls(ec);
 			v4l2_ctrl_unlock(gop);
-			if (ret)
-				goto undo;
 		}
 		goto selected;
 undo:
