@@ -40,6 +40,9 @@ static inline int vp9_parse_packet(const struct vp9_slots *slots,
 	    f->render_width_minus_1 != 1279 || f->render_height_minus_1 != 719 ||
 	    (f->flags & subsampling) != subsampling ||
 	    (f->flags & V4L2_VP9_FRAME_FLAG_COLOR_RANGE_FULL_SWING) ||
+	    !(f->flags & V4L2_VP9_FRAME_FLAG_PARALLEL_DEC_MODE) ||
+	    f->reset_frame_context != V4L2_VP9_RESET_FRAME_CTX_NONE ||
+	    f->reference_mode != V4L2_VP9_REFERENCE_MODE_SINGLE_REFERENCE ||
 	    f->seg.flags || f->frame_context_idx || f->quant.delta_q_y_dc ||
 	    f->quant.delta_q_uv_dc || f->quant.delta_q_uv_ac || lf->sharpness ||
 	    lf->flags != (V4L2_VP9_LOOP_FILTER_FLAG_DELTA_ENABLED |
