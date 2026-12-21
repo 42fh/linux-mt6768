@@ -1421,6 +1421,15 @@ int rephone_codec_enter(void)
 }
 EXPORT_SYMBOL_GPL(rephone_codec_enter);
 
+/* Serialize teardown even if a failed job has blocked new submissions.
+ * This only permits cleanup of a pool that is safe to release.
+ */
+void rephone_codec_lock_cleanup(void)
+{
+	mutex_lock(&codec_lock);
+}
+EXPORT_SYMBOL_GPL(rephone_codec_lock_cleanup);
+
 void rephone_codec_leave(bool unsafe)
 {
 	codec_blocked |= unsafe;

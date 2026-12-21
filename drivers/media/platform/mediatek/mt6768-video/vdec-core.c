@@ -96,7 +96,7 @@ free:
 	return -ENOMEM;
 }
 
-int vdec_pool_release(struct vdec_ctx *ctx)
+static int release_pool_locked(struct vdec_ctx *ctx)
 {
 	struct device *dev = &engine->dev;
 	struct iommu_domain *dom = iommu_get_domain_for_dev(dev);
@@ -104,8 +104,6 @@ int vdec_pool_release(struct vdec_ctx *ctx)
 	unsigned int unmapped = 0;
 	size_t i;
 
-	if (!pool->cpu)
-		return 0;
 	if (vdec_retained)
 		return -EBUSY;
 	dma_vunmap_noncontiguous(dev, pool->cpu);
@@ -120,6 +118,25 @@ int vdec_pool_release(struct vdec_ctx *ctx)
 		return -EIO;
 	released_pages += unmapped;
 	return 0;
+}
+
+int vdec_pool_release(struct vdec_ctx *ctx)
+{
+	int ret;
+
+	if (!ctx->pool.cpu)
+		return 0;
+
+	/*
+	 * The encoder shares our IOVA space. Keep its next mapping out
+	 * of the interval between freeing the pool and checking that
+	 * every old translation has gone away.
+	 */
+	rephone_codec_lock_cleanup();
+	ret = release_pool_locked(ctx);
+	rephone_codec_leave(vdec_retained);
+
+	return ret;
 }
 
 static int check_mask(int irq)

@@ -10,6 +10,7 @@
 #include <linux/pm_runtime.h>
 
 int rephone_codec_enter(void);
+void rephone_codec_lock_cleanup(void);
 void rephone_codec_leave(bool unsafe);
 
 /* Local qualification policy for both engines. Keep device ACLs in
