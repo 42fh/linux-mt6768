@@ -3694,6 +3694,10 @@ static int init_controls(struct encoder_client *ec)
 			  BIT(V4L2_MPEG_VIDEO_H264_LEVEL_3_1)),
 		V4L2_MPEG_VIDEO_H264_LEVEL_2_0);
 	if (hevc) {
+		const int level = V4L2_MPEG_VIDEO_HEVC_LEVEL_4_1;
+		struct v4l2_ctrl *level_ctrl;
+		int ret;
+
 		v4l2_ctrl_new_std(&ec->controls, &control_ops,
 				  V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_QP, 18, 28,
 				  1, 18);
@@ -3702,8 +3706,17 @@ static int init_controls(struct encoder_client *ec)
 				  1, 18);
 		fixed_control(ec, V4L2_CID_MPEG_VIDEO_HEVC_PROFILE,
 			      V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN, true);
-		fixed_control(ec, V4L2_CID_MPEG_VIDEO_HEVC_LEVEL,
-			      V4L2_MPEG_VIDEO_HEVC_LEVEL_4_1, true);
+		/* Some clients enumerate the whole range without QUERYMENU.
+		 * The headers always signal Main level 4.1.
+		 */
+		level_ctrl = v4l2_ctrl_new_std_menu(&ec->controls, NULL,
+						   V4L2_CID_MPEG_VIDEO_HEVC_LEVEL,
+						   level, 0, level);
+		if (!level_ctrl)
+			return ec->controls.error;
+		ret = v4l2_ctrl_modify_range(level_ctrl, level, level, 0, level);
+		if (ret)
+			return ret;
 		mutex_lock(ec->controls.lock);
 		codec_controls(ec);
 		mutex_unlock(ec->controls.lock);
