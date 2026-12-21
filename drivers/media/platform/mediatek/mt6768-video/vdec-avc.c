@@ -180,6 +180,11 @@ static unsigned int action;
 #include "vdec-core.h"
 #include "vdec-hevc-slice.h"
 #include "vdec-hevc-hw.h"
+#include "vdec-vp9-hw.h"
+
+static bool vp9;
+module_param(vp9, bool, 0400);
+MODULE_PARM_DESC(vp9, "Enable experimental resilient VP9 profile 0 requests");
 
 static bool hevc;
 module_param(hevc, bool, 0400);
@@ -203,7 +208,8 @@ struct anchor {
 };
 struct decoder_client {
 	struct vdec_ctx ctx;
-	bool use_hevc;
+	bool use_hevc, use_vp9;
+	struct v4l2_ctrl *vp9_ctrl;
 	struct v4l2_ctrl *hevc_ctrl[ARRAY_SIZE(hevc_ids)];
 	struct hevc_reference hevc_refs[3];
 	u32 hevc_index;
@@ -2245,6 +2251,8 @@ COUNT(missing_controls);
 
 static void free_pool(struct decoder_client *dc)
 {
+	vfree(dc->ctx.vp9);
+	dc->ctx.vp9 = NULL;
 	memset(dc->hevc_refs, 0, sizeof(dc->hevc_refs));
 	dc->hevc_index = 0;
 	dc->have_reference = false;
@@ -3272,6 +3280,14 @@ static int validate_request(struct media_request *req)
 	hdl = v4l2_ctrl_request_hdl_find(req, &c->ctx.controls);
 	if (!hdl)
 		goto missing;
+	if (c->use_vp9) {
+		bool present = v4l2_ctrl_request_hdl_ctrl_find(hdl, V4L2_CID_STATELESS_VP9_FRAME);
+
+		v4l2_ctrl_request_hdl_put(hdl);
+		if (!present)
+			goto missing;
+		return vb2_request_validate(req);
+	}
 	/* SPS persists across pictures. All other controls belong to this request. */
 	ids = c->use_hevc ? hevc_ids : required_ids;
 	count = c->use_hevc ? ARRAY_SIZE(hevc_ids) : ARRAY_SIZE(required_ids);
@@ -3303,12 +3319,17 @@ static int enumerate(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 						struct decoder_client, ctx.handle);
 
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
-		if (f->index > hevc)
+		if (!f->index)
+			f->pixelformat = V4L2_PIX_FMT_H264_SLICE;
+		else if (hevc && f->index == 1)
+			f->pixelformat = V4L2_PIX_FMT_HEVC_SLICE;
+		else if (vp9 && f->index == 1U + hevc)
+			f->pixelformat = V4L2_PIX_FMT_VP9_FRAME;
+		else
 			return -EINVAL;
-		f->pixelformat = f->index ? V4L2_PIX_FMT_HEVC_SLICE : V4L2_PIX_FMT_H264_SLICE;
 		f->flags = V4L2_FMT_FLAG_COMPRESSED;
 	} else {
-		if (f->index > (c->use_hevc ? 0 : 2))
+		if (f->index > (c->use_hevc || c->use_vp9 ? 0 : 2))
 			return -EINVAL;
 		f->pixelformat = f->index == 2 ? V4L2_PIX_FMT_MM21 :
 				 f->index      ? V4L2_PIX_FMT_YUV420 :
@@ -3318,6 +3339,13 @@ static int enumerate(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 }
 static int sizes(struct file *file, void *priv, struct v4l2_frmsizeenum *f)
 {
+	if (vp9 && f->pixel_format == V4L2_PIX_FMT_VP9_FRAME) {
+		if (f->index)
+			return -EINVAL;
+		f->type = V4L2_FRMSIZE_TYPE_DISCRETE;
+		f->discrete = (struct v4l2_frmsize_discrete){ 1280, 720 };
+		return 0;
+	}
 	if (hevc && f->pixel_format == V4L2_PIX_FMT_HEVC_SLICE) {
 		if (f->index >= ARRAY_SIZE(hevc_sizes))
 			return -EINVAL;
@@ -3358,8 +3386,16 @@ static int format(struct file *file, void *priv, struct v4l2_format *f)
 	struct v4l2_pix_format_mplane *mp = &f->fmt.pix_mp;
 	u32 y = w * ALIGN(h, 32);
 	bool h265 = out ? hevc && mp->pixelformat == V4L2_PIX_FMT_HEVC_SLICE : c->use_hevc;
+	bool is_vp9 = out ? vp9 && mp->pixelformat == V4L2_PIX_FMT_VP9_FRAME : c->use_vp9;
+	u32 coded = h265 ? V4L2_PIX_FMT_HEVC_SLICE : V4L2_PIX_FMT_H264_SLICE;
 
-	if (h265) {
+	if (is_vp9) {
+		coded = V4L2_PIX_FMT_VP9_FRAME;
+		w = pitch = 1280;
+		h = 720;
+		direct = false;
+		mp->pixelformat = V4L2_PIX_FMT_NV12;
+	} else if (h265) {
 		if (out) {
 			const struct v4l2_frmsize_discrete *size;
 
@@ -3374,7 +3410,7 @@ static int format(struct file *file, void *priv, struct v4l2_format *f)
 	}
 	*mp = (struct v4l2_pix_format_mplane){
 		.width = w, .height = direct ? ALIGN(h, 32) : h, .field = V4L2_FIELD_NONE,
-		.pixelformat = out ? (h265 ? V4L2_PIX_FMT_HEVC_SLICE : V4L2_PIX_FMT_H264_SLICE) :
+		.pixelformat = out ? coded :
 			direct ? V4L2_PIX_FMT_MM21 :
 			(mp->pixelformat == V4L2_PIX_FMT_YUV420 ?
 			 V4L2_PIX_FMT_YUV420 : V4L2_PIX_FMT_NV12),
@@ -3414,7 +3450,7 @@ static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 	if (vb2_is_busy(v4l2_m2m_get_dst_vq(c->ctx.handle.m2m_ctx)) || poisoned ||
 	    vdec_retained)
 		return -EBUSY;
-	if (c->ctx.pool.cpu) {
+	if (c->ctx.pool.cpu || c->ctx.vp9) {
 		mutex_lock(&engine_lock);
 		free_pool(c);
 		mutex_unlock(&engine_lock);
@@ -3424,7 +3460,8 @@ static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 	}
 	c->saved_depth = c->depth = 0;
 	c->use_hevc = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_HEVC_SLICE;
-	if (c->use_hevc) {
+	c->use_vp9 = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_VP9_FRAME;
+	if (c->use_hevc || c->use_vp9) {
 		c->ctx.tiled = false;
 		c->ctx.nv12 = true;
 	}
@@ -3441,7 +3478,8 @@ static int get_output(struct file *file, void *priv, struct v4l2_format *f)
 	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
 						struct decoder_client, ctx.handle);
 
-	f->fmt.pix_mp.pixelformat = c->use_hevc ? V4L2_PIX_FMT_HEVC_SLICE :
+	f->fmt.pix_mp.pixelformat = c->use_vp9 ? V4L2_PIX_FMT_VP9_FRAME :
+				     c->use_hevc ? V4L2_PIX_FMT_HEVC_SLICE :
 						 V4L2_PIX_FMT_H264_SLICE;
 	f->fmt.pix_mp.xfer_func = c->ctx.xfer_func;
 	f->fmt.pix_mp.quantization = c->ctx.quantization;
@@ -3675,6 +3713,41 @@ static int queues(void *priv, struct vb2_queue *src, struct vb2_queue *dst)
 }
 
 REPORT(big_jobs);
+static int vp9_job(struct decoder_client *c, struct vb2_buffer *src,
+		   struct vb2_buffer *dst)
+{
+	const struct v4l2_ctrl_vp9_frame *f = c->vp9_ctrl->p_cur.p;
+	struct vdec_ctx *ctx = &c->ctx;
+	struct vp9_slots empty = {};
+	struct vp9_packet packet;
+	u32 len = vb2_get_plane_payload(src, 0);
+	int ret;
+
+	if (poisoned || vdec_retained)
+		return -EIO;
+	if (!ctx->nv12 || ctx->tiled || ctx->coded.w != 1280 || ctx->coded.h != 720 ||
+	    len > SZ_64K - 512 || vb2_plane_size(dst, 0) < VP9_VISIBLE)
+		return -EINVAL;
+	memcpy(ctx->packet, vb2_plane_vaddr(src, 0), len);
+	ret = vp9_parse_packet(ctx->vp9 ? &ctx->vp9->slots : &empty, f,
+			       ctx->packet, len, src->timestamp, &packet);
+	if (ret)
+		return ret;
+	if (!ctx->vp9) {
+		ctx->vp9 = vzalloc(sizeof(*ctx->vp9));
+		if (!ctx->vp9)
+			return -ENOMEM;
+	}
+	ret = vp9_decode(ctx, &packet, len, src->timestamp, vb2_plane_vaddr(dst, 0));
+	if (!ret)
+		jobs++;
+	else if (vdec_retained) {
+		hw_errors++;
+		poisoned = true;
+	}
+	return ret;
+}
+
 static int hevc_job(struct decoder_client *c, struct vb2_buffer *src,
 		    struct vb2_buffer *dst)
 {
@@ -3766,7 +3839,9 @@ static void process(struct work_struct *work)
 			if (last_serial && last_serial != c->ctx.serial)
 				switches++;
 			last_serial = c->ctx.serial;
-			if (c->use_hevc)
+			if (c->use_vp9)
+				ret = vp9_job(c, &src->vb2_buf, &dst->vb2_buf);
+			else if (c->use_hevc)
 				ret = hevc_job(c, &src->vb2_buf, &dst->vb2_buf);
 			else
 				ret = session_job(c, &src->vb2_buf, &dst->vb2_buf,
@@ -3788,6 +3863,12 @@ static void process(struct work_struct *work)
 					c->ctx.coded.w * ALIGN(c->ctx.coded.h, 32) / 2);
 			state = VB2_BUF_STATE_DONE;
 		}
+	}
+	/* Setup can fail before the codec job runs. Drop stale reference state. */
+	if (ret && c->use_vp9 && c->ctx.vp9) {
+		mutex_lock(&engine_lock);
+		free_pool(c);
+		mutex_unlock(&engine_lock);
 	}
 	/* Publish capture before completing the request on OUTPUT. */
 	if (dst)
@@ -3837,7 +3918,12 @@ static int acquire(struct file *file)
 	c->ctx.coded = (struct geometry){ 320, 192 };
 	c->ctx.coded_height = c->ctx.coded.h;
 	v4l2_fh_init(&c->ctx.handle, video_devdata(file));
-	v4l2_ctrl_handler_init(&c->ctx.controls, hevc ? 11 : 5);
+	v4l2_ctrl_handler_init(&c->ctx.controls, (hevc ? 11 : 5) + vp9);
+	if (vp9)
+		c->vp9_ctrl = v4l2_ctrl_new_std_compound(
+			&c->ctx.controls, NULL, V4L2_CID_STATELESS_VP9_FRAME,
+			v4l2_ctrl_ptr_create(NULL), v4l2_ctrl_ptr_create(NULL),
+			v4l2_ctrl_ptr_create(NULL));
 	if (hevc) {
 		unsigned int i;
 

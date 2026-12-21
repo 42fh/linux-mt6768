@@ -33,6 +33,7 @@ struct vdec_ctx {
 	bool allocated;
 	u8 *packet;
 	struct vdec_pool pool;
+	struct vp9_store *vp9;
 };
 
 /*
