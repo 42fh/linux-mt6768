@@ -1403,6 +1403,31 @@ static int verify_stop(struct device *larb, struct iommu_domain *dom,
 }
 
 #include "codec-owner.h"
+#include "codec-dma.h"
+
+/*
+ * The DMA allocator may reuse an IOVA as soon as unmap returns. VB2
+ * allocates MMAP planes outside codec_lock, including during another
+ * client's teardown. Keep these allocations out of both post-unmap
+ * checks without making queue setup wait for a whole frame.
+ */
+DEFINE_MUTEX(rephone_codec_iova_lock);
+EXPORT_SYMBOL_GPL(rephone_codec_iova_lock);
+
+static struct vb2_mem_ops codec_memops __ro_after_init;
+
+static void *codec_alloc(struct vb2_buffer *vb, struct device *dev,
+			 unsigned long size)
+{
+	guard(mutex)(&rephone_codec_iova_lock);
+	return vb2_dma_contig_memops.alloc(vb, dev, size);
+}
+
+const struct vb2_mem_ops *rephone_codec_memops(void)
+{
+	return &codec_memops;
+}
+EXPORT_SYMBOL_GPL(rephone_codec_memops);
 
 /* VENC owns the lock. The VDEC symbol dependency pins its lifetime.
  * Never issue another job on either engine after an uncertain drain.
@@ -2027,12 +2052,14 @@ masked:
 		goto report;
 	LAP(free_irq);
 release:
-	dma_unmap_sgtable(dev, arena, DMA_BIDIRECTIONAL, 0);
-	invalidate_kernel_vmap_range(cpu, size);
-	LAP(to_cpu);
-	for (i = 0; i < size; i += PAGE_SIZE)
-		if (!iommu_iova_to_phys(dom, dma + i))
-			unmapped++;
+	scoped_guard(mutex, &rephone_codec_iova_lock) {
+		dma_unmap_sgtable(dev, arena, DMA_BIDIRECTIONAL, 0);
+		invalidate_kernel_vmap_range(cpu, size);
+		LAP(to_cpu);
+		for (i = 0; i < size; i += PAGE_SIZE)
+			if (!iommu_iova_to_phys(dom, dma + i))
+				unmapped++;
+	}
 	if (unmapped != size / PAGE_SIZE) {
 		retained = 1;
 		__module_get(THIS_MODULE);
@@ -2688,7 +2715,7 @@ static int init_queue(void *priv, struct vb2_queue *q, enum v4l2_buf_type type)
 	q->drv_priv = priv;
 	q->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
 	q->ops = &ops;
-	q->mem_ops = &vb2_dma_contig_memops;
+	q->mem_ops = rephone_codec_memops();
 	q->allow_cache_hints = V4L2_TYPE_IS_OUTPUT(type);
 	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
 	q->lock = &queue_lock;
@@ -3347,6 +3374,8 @@ static int __init register_encoder(struct platform_device *pdev)
 	picture_word = 0x0310b406;
 	job_qp = 22;
 	select_geometry(&small_picture);
+	codec_memops = vb2_dma_contig_memops;
+	codec_memops.alloc = codec_alloc;
 	ret = venc_clocks_init(&pdev->dev);
 	if (ret)
 		return ret;

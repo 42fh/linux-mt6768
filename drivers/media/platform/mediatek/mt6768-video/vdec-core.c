@@ -15,6 +15,7 @@
 #include <asm/cacheflush.h>
 
 #include "codec-owner.h"
+#include "codec-dma.h"
 #include "vdec-core.h"
 
 struct vdec_hw vdec;
@@ -133,7 +134,8 @@ int vdec_pool_release(struct vdec_ctx *ctx)
 	 * every old translation has gone away.
 	 */
 	rephone_codec_lock_cleanup();
-	ret = release_pool_locked(ctx);
+	scoped_guard(mutex, &rephone_codec_iova_lock)
+		ret = release_pool_locked(ctx);
 	rephone_codec_leave(vdec_retained);
 
 	return ret;

@@ -178,6 +178,7 @@ static unsigned int action;
 #include <media/media-device.h>
 
 #include "vdec-core.h"
+#include "codec-dma.h"
 #include "vdec-hevc-slice.h"
 #include "vdec-hevc-hw.h"
 #include "vdec-vp9-hw.h"
@@ -3000,8 +3001,9 @@ static int pin_surface(struct decoder_client *dc, struct vb2_buffer *vb,
 	if (ret)
 		goto fail;
 	v->allocated = true;
-	ret = dma_map_sgtable(dev, &v->alias, DMA_BIDIRECTIONAL,
-			      DMA_ATTR_SKIP_CPU_SYNC);
+	scoped_guard(mutex, &rephone_codec_iova_lock)
+		ret = dma_map_sgtable(dev, &v->alias, DMA_BIDIRECTIONAL,
+				      DMA_ATTR_SKIP_CPU_SYNC);
 	if (ret)
 		goto fail;
 	v->mapped = true;
@@ -3698,7 +3700,7 @@ static int init_queue(struct decoder_client *c, struct vb2_queue *q,
 	q->drv_priv = c;
 	q->buf_struct_size = sizeof(struct v4l2_m2m_buffer);
 	q->ops = &ops;
-	q->mem_ops = &vb2_dma_contig_memops;
+	q->mem_ops = rephone_codec_memops();
 	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
 	q->lock = &queue_lock;
 	q->supports_requests = V4L2_TYPE_IS_OUTPUT(type);
