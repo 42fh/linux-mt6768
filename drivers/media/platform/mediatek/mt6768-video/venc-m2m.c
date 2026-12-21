@@ -2094,6 +2094,43 @@ static void source_work(struct work_struct *work)
 			     job_visible, geometry->height);
 }
 
+struct reference_work {
+	struct work_struct work;
+	u8 *chroma, *motion;
+	u32 chroma_crc, motion_crc;
+};
+
+static void prepare_chroma_motion(struct work_struct *work)
+{
+	struct reference_work *p = container_of(work, struct reference_work, work);
+	const u8 *src = reference + sizes[Y1];
+
+	memcpy(p->chroma, src, sizes[C1]);
+	memcpy(p->motion, src + sizes[C1], sizes[M0]);
+	p->motion_crc = crc32_le(~0U, p->motion, sizes[M0]);
+	p->chroma_crc = crc32_le(~0U, p->chroma, sizes[C1]);
+}
+
+/* The job owns the reference and geometry under codec_lock. Join the
+ * disjoint plane writes and checks before the DMA mapping can start.
+ */
+static void prepare_reference(u8 *buf, const u32 *addr, u32 *crc)
+{
+	struct reference_work peer = {
+		.chroma = buf + addr[C1],
+		.motion = buf + addr[M0],
+	};
+
+	INIT_WORK_ONSTACK(&peer.work, prepare_chroma_motion);
+	queue_peer(&peer.work);
+	memcpy(buf + addr[Y1], reference, sizes[Y1]);
+	crc[Y1] = crc32_le(~0U, buf + addr[Y1], sizes[Y1]);
+	flush_work(&peer.work);
+	destroy_work_on_stack(&peer.work);
+	crc[C1] = peer.chroma_crc;
+	crc[M0] = peer.motion_crc;
+}
+
 static int stage_probe(struct platform_device *pdev)
 {
 	static const u32 ids[] = { 0x80, 0x81, 0x82, 0x83, 0x84,
@@ -2185,7 +2222,9 @@ static int stage_probe(struct platform_device *pdev)
 		memset(buf + addr[FR_INFO], 0, sizes[FR_INFO]);
 		LAP(fill);
 		memcpy(crc, initial_crc, sizeof(initial_crc));
-		if (frame_index) {
+		if (frame_index && job_ahead && job_hevc) {
+			prepare_reference(buf, addr, crc);
+		} else if (frame_index) {
 			memcpy(buf + addr[Y1], reference, sizes[Y1]);
 			memcpy(buf + addr[C1], reference + sizes[Y1],
 			       sizes[C1]);
