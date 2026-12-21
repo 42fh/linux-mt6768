@@ -146,7 +146,7 @@ static void hevc_account(struct encoder_client *ec, unsigned int bytes)
 		ec->rate_qp++;
 	else if (ec->debt < -goal / 12)
 		ec->rate_qp--;
-	ec->rate_qp = clamp(ec->rate_qp, 18, 28);
+	ec->rate_qp = clamp(ec->rate_qp, 18, 23);
 }
 
 static void account_frame(struct encoder_client *ec, unsigned int bytes)
