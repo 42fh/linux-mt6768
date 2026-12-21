@@ -61,6 +61,11 @@ struct vdec_ops {
 	int (*finish)(struct vdec_ctx *ctx);
 };
 
+bool vdec_busy(void);
+bool vdec_pending(void);
+int vdec_command(void __iomem *b, u32 offset, const u32 *misc,
+		 bool (*status)(void __iomem *b));
+
 extern struct vdec_hw vdec;
 extern unsigned int vdec_retained;
 int vdec_bind(struct platform_device *pdev);

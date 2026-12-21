@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Common MT6768 decoder transaction and stream DMA lifetime. */
 #include <dt-bindings/clock/mediatek,mt6768-vdecsys.h>
+#include <linux/delay.h>
 #include <linux/highmem.h>
+#include <linux/pm_runtime.h>
 #include <linux/interrupt.h>
 #include <linux/iommu.h>
 #include <linux/irq.h>
@@ -129,6 +131,72 @@ static int check_mask(int irq)
 	    irq_get_irqchip_state(irq, IRQCHIP_STATE_ACTIVE, &active))
 		return -EIO;
 	return masked && !pending && !active ? 0 : -EBUSY;
+}
+
+bool vdec_busy(void)
+{
+	unsigned int i;
+
+	if (readl(vdec.larb))
+		return true;
+	for (i = 0; i < 9; i++)
+		if (readl(vdec.larb + 0x280 + i * 4))
+			return true;
+	return false;
+}
+
+bool vdec_pending(void)
+{
+	bool state;
+
+	return irq_get_irqchip_state(vdec.irq, IRQCHIP_STATE_PENDING, &state) || state;
+}
+
+int vdec_command(void __iomem *b, u32 offset, const u32 *misc,
+		 bool (*status)(void __iomem *b))
+{
+	u32 value, gate;
+	int i, quiet = 0;
+
+	if (vdec_busy() || vdec_pending() || status(b) || vdec.irqs)
+		return -EIO;
+	enable_irq(vdec.irq);
+	if (READ_ONCE(vdec.irqs) || status(b)) {
+		disable_irq(vdec.irq);
+		return -EIO;
+	}
+	dma_wmb();
+	writel(1, b + offset);
+	if (!wait_for_completion_timeout(&vdec.done, msecs_to_jiffies(100))) {
+		disable_irq(vdec.irq);
+		return -ETIMEDOUT;
+	}
+	synchronize_irq(vdec.irq);
+	if (vdec.irqs != 1 || *misc != BIT(16) ||
+	    regmap_read(vdec.clocks, 0, &gate) || gate != 1)
+		return -EIO;
+	value = readl(b + 0x50a4);
+	writel(value | 0x11, b + 0x50a4);
+	writel(readl(b + 0x50a4) & ~0x10U, b + 0x50a4);
+	if ((readl(b + 0x50a4) & BIT(16)) || vdec_pending())
+		return -EIO;
+	for (i = 0; i < 2000 && quiet < 8; i++) {
+		quiet = vdec_busy() ? 0 : quiet + 1;
+		udelay(2);
+	}
+	if (quiet != 8 || !pm_runtime_active(&vdec.pdev->dev) ||
+	    !atomic_read(&vdec.pdev->dev.power.usage_count) || vdec.gate != 0x111 ||
+	    regmap_read(vdec.clocks, 0, &gate) || gate != 1)
+		return -EBUSY;
+	for (i = 0; i < 32; i++) {
+		if (vdec_busy())
+			return -EBUSY;
+		udelay(2);
+	}
+	if (regmap_write(vdec.clocks, 0, BIT(8) | BIT(4)) ||
+	    regmap_read(vdec.clocks, 0, &gate) || gate != vdec.gate)
+		return -EIO;
+	return 0;
 }
 
 static irqreturn_t picture_irq(int irq, void *data)
