@@ -141,7 +141,23 @@ static void hevc_account(struct encoder_client *ec, unsigned int bytes)
 
 	goal = div_s64((s64)ec->last_target * ec->group_frames, 30);
 	diff = ec->group_bits - goal;
-	ec->debt = clamp_t(s64, div_s64(ec->debt, 2) + diff, -goal, goal);
+	/* At the quality floor a short burst should not immediately
+	 * coarsen the next group. Bank at most one group of credit.
+	 * Charge persistent excess in full until the burst allowance
+	 * (one group or half a second) is exhausted. Above the floor
+	 * keep the existing damped correction for changing scenes.
+	 */
+	if (ec->rate_qp == 18) {
+		s64 allowance = max_t(s64, goal, ec->last_target / 2);
+
+		ec->debt = max_t(s64, -goal, ec->debt + diff);
+		if (ec->debt <= allowance + goal / 12)
+			return;
+		ec->debt = min_t(s64, goal, ec->debt - allowance);
+	} else {
+		ec->debt = clamp_t(s64, div_s64(ec->debt, 2) + diff, -goal,
+				   goal);
+	}
 	if (ec->debt > goal / 12)
 		ec->rate_qp++;
 	else if (ec->debt < -goal / 12)
