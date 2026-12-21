@@ -81,6 +81,11 @@ struct staged_input {
 	int error;
 };
 
+/* Keep the existing capture ABI until HEVC is explicitly enabled. */
+static bool hevc;
+module_param(hevc, bool, 0444);
+MODULE_PARM_DESC(hevc, "Enable experimental HEVC Main capture on UART handset");
+
 struct encoder_client {
 	struct staged_input ahead[2], *active;
 	struct picture_storage *storage;
@@ -93,6 +98,8 @@ struct encoder_client {
 	u8 *history;
 	unsigned int sequence_id, next_index, force_key, period, qp_i, qp_p;
 	u32 bitrate, rate_active, last_target;
+	u32 hevc_i, hevc_p, group_bits, group_frames;
+	bool use_hevc;
 	int rate_qp;
 	s64 debt;
 	bool format_known, high_level, closing, allocated;
@@ -109,18 +116,49 @@ static struct encoder_client *client(struct file *file)
 static u8 *reference;
 static unsigned int frame_index, job_qp;
 static u32 picture_word;
+static bool job_hevc;
 static atomic_t allocated = ATOMIC_INIT(0);
 #define MAX_ENCODERS 2
 
 /* Bound the feedback to half a second. Charge headers as part of the stream.
  * At a scene cut the first frame uses the preceding scene's estimate.
  */
+/* Account for whole groups including parameter sets. Decay the debt to
+ * avoid turning a scene change into a long excursion at the QP limits.
+ * The encoder advertises a 30 Hz source interval.
+ */
+static void hevc_account(struct encoder_client *ec, unsigned int bytes)
+{
+	s64 goal, diff;
+
+	if (!frame_index) {
+		ec->group_bits = 0;
+		ec->group_frames = 0;
+	}
+	ec->group_bits += bytes * 8;
+	if (++ec->group_frames < READ_ONCE(ec->period))
+		return;
+
+	goal = div_s64((s64)ec->last_target * ec->group_frames, 30);
+	diff = ec->group_bits - goal;
+	ec->debt = clamp_t(s64, div_s64(ec->debt, 2) + diff, -goal, goal);
+	if (ec->debt > goal / 12)
+		ec->rate_qp++;
+	else if (ec->debt < -goal / 12)
+		ec->rate_qp--;
+	ec->rate_qp = clamp(ec->rate_qp, 18, 28);
+}
+
 static void account_frame(struct encoder_client *ec, unsigned int bytes)
 {
 	s64 goal, diff, correction;
 
 	if (!ec->last_target)
 		return;
+	if (ec->use_hevc) {
+		hevc_account(ec, bytes);
+		return;
+	}
 	goal = ec->last_target / 30;
 	diff = (s64)bytes * 8 - goal;
 	/* If a very cheap scene abruptly becomes expensive, discard
@@ -1637,6 +1675,172 @@ out:
 	return ret;
 }
 
+/* Fixed planar 720p/1080p command sequences measured on MT6768.
+ * Reference Y/C/M are copied into Y1/C1/M0 by stage_probe. No RC DMA.
+ * Repeated offsets are ordered writes. Restore each unique offset once.
+ */
+static int hevc_stage(void __iomem *base, const u32 *addr, void __iomem *regs,
+		      int irq)
+{
+	const struct {
+		u32 off, value;
+	} fields[] = {
+		{ 0x4, job_qp << 26 },
+		{ 0x8, (job_qp << 10) | 0x3a0 },
+		{ 0xc, 0x0U },
+		{ 0x20, 0x200100ffU },
+		{ 0x24, geometry->width == 1280 ? 0x2d0050U : 0x440078U },
+		{ 0x28, geometry->width == 1280 ? 0x65028000U : 0x6783c008U },
+		{ 0x2c, geometry->width == 1280 ? 0x80000398U : 0x811007f8U },
+		{ 0x100c, geometry->width == 1280 ? 0x2d00500U : 0x4400780U },
+		{ 0x1010, 0x0U },
+		{ 0x1024, geometry->width == 1280 ? 0x2d050U : 0x44078U },
+		{ 0x30, 0x7c00000U },
+		{ 0x38, 0x2123U },
+		{ 0x128, 0x0U },
+		{ 0x48, 0x1060000U },
+		{ 0x4c, 0x506U },
+		{ 0x50, 0x2000000U },
+		{ 0x54, 0x808U },
+		{ 0x1c0, 0x10U },
+		{ 0x12c, 0x600U },
+		{ 0x180, 0x80000040U },
+		{ 0x184, 0x1U },
+		{ 0x190, 0x0U },
+		{ 0x194, 0x1U },
+		{ 0x10c0, 0x0U },
+		{ 0x8, (job_qp << 10) | 0x3a0 },
+		{ 0xc, 0x0U },
+		{ 0x10, frame_index > 1 ? 0x8100 :
+			frame_index	? 0x8000U :
+					  0x800eU },
+		{ 0x14, frame_index },
+		{ 0x18, frame_index },
+		{ 0x1c, 0x0U },
+		{ 0x20, 0x200100ffU },
+		{ 0x38,
+		  frame_index < 2 || frame_index == 4 || frame_index == 8 ?
+			  0x21bbU :
+			  0x21a3U },
+		{ 0x48, 0x1040000U },
+		{ 0x4c, 0x306U },
+		{ 0x50, 0x2000000U },
+		{ 0x54, 0x808U },
+		{ 0xe4, 0x0U },
+		{ 0x68, sizes[OUT] >> 7 },
+		{ 0x64, addr[OUT] >> 4 },
+		{ 0x6c, addr[IN] >> 4 },
+		{ 0x70, geometry->width == 1280 ? (addr[IN] + 921600) >> 4 :
+						  (addr[IN] + 2088960) >> 4 },
+		{ 0x94, geometry->width == 1280 ? (addr[IN] + 1152000) >> 4 :
+						  (addr[IN] + 2611200) >> 4 },
+		{ 0x74, addr[Y1] >> 4 },
+		{ 0x78, addr[C1] >> 4 },
+		{ 0x7c, addr[Y0] >> 4 },
+		{ 0x80, addr[C0] >> 4 },
+		{ 0x84, addr[M0] >> 4 },
+		{ 0x88, addr[M1] >> 4 },
+		{ 0xa4, 0xbfU },
+		{ 0x0, frame_index ? 0x200ffe5U : 0x208ffe5U },
+		{ 0x17c, 0x0U },
+		{ 0xec, 0x1U }
+	};
+	u32 before[ARRAY_SIZE(fields)], seen[ARRAY_SIZE(fields)];
+	int i, j;
+
+	if (direct_input || !hevc)
+		return -EINVAL;
+	if ((geometry->width != 1280 && geometry->width != 1920) ||
+	    guarded != 16 || control != 10 || frame_index >= 10 ||
+	    job_qp < 18 || job_qp > 28 || !regs || input_crc != job_crc ||
+	    mapped != geometry->pages || traffic || readl(base + 0x5c) ||
+	    readl(base + 0x98) || readl(base + 0xa8))
+		return -EINVAL;
+	writel(0, base + 0xa8);
+	if (readl(base + 0xa8))
+		return -EIO;
+	writel(1, base + 0xa8);
+	mode_default = readl(base);
+	frame_default = readl(base + 0x10);
+	if (mode_default != 0x10000020 || frame_default != 0x100000 ||
+	    readl(base + 0xec) || readl(base + 0x8c) || readl(base + 0x90)) {
+		writel(0, base + 0xa8);
+		readl(base + 0xa8);
+		return -EBUSY;
+	}
+	for (i = 0; i < ARRAY_SIZE(fields); i++)
+		before[i] = readl(base + fields[i].off);
+	for (i = 0; i < ARRAY_SIZE(fields); i++) {
+		writel(fields[i].value, base + fields[i].off);
+		seen[i] = readl(base + fields[i].off);
+		writes++;
+	}
+
+	mode_word = readl(base);
+	frame_word = readl(base + 0x10);
+	for (i = 0; i < (geometry->width == 1920 ? 64 : 1000); i++) {
+		traffic |= busy(regs);
+		ec_sweeps++;
+		if (traffic || readl(base + 0x5c) || readl(base + 0x98) ||
+		    readl(base + 0x8c) || readl(base + 0x90)) {
+			wait_failure = 1;
+			return -EIO;
+		}
+		udelay(2);
+	}
+	if (quiet_window(regs))
+		return -ETIMEDOUT;
+	ec_read = readl(base + 0xec);
+	/* All writes must reproduce the command-free readbacks. No RC mapping. */
+	for (i = 0; i < ARRAY_SIZE(fields); i++) {
+		u32 expected = fields[i].value;
+
+		if (fields[i].off == 0)
+			expected = (frame_index ? 0x1200ffe1 : 0x1208ffe1);
+		if (fields[i].off == 0xa4)
+			expected = 0x9f;
+		if (seen[i] != expected)
+			mismatch++;
+	}
+	if (!mismatch && ec_read == 1 &&
+	    mode_word == (frame_index ? 0x1200ffe1 : 0x1208ffe1) &&
+	    frame_word == (frame_index > 1 ? 0x8100 :
+			   frame_index	   ? 0x8000 :
+					     0x800e) &&
+	    !readl(base + 0x8c) && !readl(base + 0x90) && !busy(regs)) {
+		if (single_frame(base, irq) || quiet_window(regs) || traffic ||
+		    readl(base + 0x5c) || readl(base + 0x98) != produced ||
+		    readl(base + 0x8c) || readl(base + 0x90)) {
+			wait_failure = 1;
+			return -EIO;
+		}
+	}
+	writel(0, base + 0xec);
+	ec_clear = readl(base + 0xec);
+	writel(0, base + 0xa8);
+	readl(base + 0xa8);
+	writel(1, base + 0xa8);
+	readl(base + 0xa8);
+	for (i = ARRAY_SIZE(fields) - 1; i >= 0; i--) {
+		for (j = 0; j < i; j++)
+			if (fields[j].off == fields[i].off)
+				break;
+		if (j == i && readl(base + fields[i].off) != before[i])
+			writel(before[i], base + fields[i].off);
+	}
+	for (i = 0; i < ARRAY_SIZE(fields); i++)
+		if (readl(base + fields[i].off) != before[i])
+			restored++;
+	count_reset = readl(base + 0x98);
+	status = readl(base + 0x5c) | (count_reset && count_reset != produced) |
+		 readl(base + 0x8c) | readl(base + 0x90) | readl(base + 0xec);
+	writel(0, base + 0xa8);
+	status |= readl(base + 0xa8);
+	return mismatch || status || restored || ec_read != 1 || ec_clear ?
+		       -EIO :
+		       0;
+}
+
 static int guarded_stage(void __iomem *base, const u32 *addr,
 			 struct platform_device *larb, int irq)
 {
@@ -1654,7 +1858,8 @@ static int guarded_stage(void __iomem *base, const u32 *addr,
 	if (readl(regs + 0x380) != 1)
 		ret = -EIO;
 	if (!ret)
-		ret = stage(base, addr, regs, irq);
+		ret = job_hevc ? hevc_stage(base, addr, regs, irq) :
+				 stage(base, addr, regs, irq);
 	if (!timeout_phase && quiet_window(regs))
 		ret = -ETIMEDOUT;
 	iounmap(regs);
@@ -2148,6 +2353,24 @@ static const u8 full_headers[] = { 0,	0,   0,	 1,  103, 66,  192, 40,
 				   141, 141, 64, 60, 1,	  19,  242, 160,
 				   0,	0,   0,	 1,  104, 206, 60,  128 };
 
+/* Main profile, level 4.1, 8-bit 4:2:0. Full HD crops eight coded rows. */
+static const u8 hevc_hd_headers[] = {
+	0,   0,	  0,   1,   64,	 1,   12,  1,	255, 255, 1,   96,  0,	0,
+	3,   0,	  176, 0,   0,	 3,   0,   0,	3,   0,	  123, 172, 9,	0,
+	0,   0,	  1,   66,  1,	 1,   1,   96,	0,   0,	  3,   0,   0,	3,
+	0,   0,	  3,   0,   0,	 3,   0,   123, 160, 2,	  128, 128, 45, 31,
+	229, 173, 36,  148, 146, 239, 0,   106, 10,  12,  10,  1,   0,	0,
+	0,   1,	  68,  1,   193, 113, 129, 216, 66
+};
+static const u8 hevc_full_headers[] = {
+	0,   0,	  0,   1,   64, 1,   12,  1,   255, 255, 1,   96,  0,  0,
+	3,   0,	  176, 0,   0,	3,   0,	  0,   3,   0,	 123, 172, 9,  0,
+	0,   0,	  1,   66,  1,	1,   1,	  96,  0,   0,	 3,   0,   0,  3,
+	0,   0,	  3,   0,   0,	3,   0,	  123, 160, 3,	 192, 128, 17, 7,
+	203, 150, 180, 146, 82, 75,  188, 1,   168, 40,	 48,  40,  4,  0,
+	0,   0,	  1,   68,  1,	193, 113, 129, 216, 66
+};
+
 struct picture_mode {
 	const struct venc_geometry *g;
 	const u8 *headers;
@@ -2160,6 +2383,12 @@ static const struct picture_mode modes[] = { MODE(small, 192, 2_0),
 					     MODE(vga, 480, 3_0),
 					     MODE(hd, 720, 3_1),
 					     MODE(full, 1080, 4_0) };
+static const struct picture_mode hevc_modes[] = {
+	{ &hd_picture, hevc_hd_headers, sizeof(hevc_hd_headers), 720, 0 },
+	{ &full_picture, hevc_full_headers, sizeof(hevc_full_headers), 1080,
+	  0 },
+};
+
 static const struct picture_mode *lookup(const struct venc_geometry *g)
 {
 	unsigned int i;
@@ -2330,7 +2559,8 @@ static int interval(struct file *file, void *priv, struct v4l2_streamparm *parm)
 static int query(struct file *file, void *priv, struct v4l2_capability *cap)
 {
 	strscpy(cap->driver, "rephone-venc", sizeof(cap->driver));
-	strscpy(cap->card, "Rephone H.264 trial", sizeof(cap->card));
+	strscpy(cap->card, hevc ? "Rephone video trial" : "Rephone H.264 trial",
+		sizeof(cap->card));
 	strscpy(cap->bus_info, "platform:17020000.video-codec",
 		sizeof(cap->bus_info));
 	return 0;
@@ -2338,10 +2568,16 @@ static int query(struct file *file, void *priv, struct v4l2_capability *cap)
 
 static int enumerate(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 {
-	if (f->index)
-		return -EINVAL;
-	f->pixelformat = V4L2_TYPE_IS_OUTPUT(f->type) ? V4L2_PIX_FMT_YUV420 :
-							V4L2_PIX_FMT_H264;
+	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
+		if (f->index)
+			return -EINVAL;
+		f->pixelformat = V4L2_PIX_FMT_YUV420;
+	} else {
+		if (f->index > (hevc ? 1 : 0))
+			return -EINVAL;
+		f->pixelformat = f->index ? V4L2_PIX_FMT_HEVC :
+					    V4L2_PIX_FMT_H264;
+	}
 	return 0;
 }
 
@@ -2352,15 +2588,22 @@ static u32 frame_size(struct encoder_client *ec, enum v4l2_buf_type type)
 		       ec->mode->g->slot[OUT] + ec->mode->header_size;
 }
 
-static const struct venc_geometry *requested(struct v4l2_format *f)
+static const struct picture_mode *requested(struct encoder_client *ec,
+					    struct v4l2_format *f)
 {
+	bool use_hevc = V4L2_TYPE_IS_OUTPUT(f->type) ?
+				ec->use_hevc :
+				hevc && f->fmt.pix.pixelformat ==
+						V4L2_PIX_FMT_HEVC;
+	const struct picture_mode *table = use_hevc ? hevc_modes : modes;
+	unsigned int n = use_hevc ? ARRAY_SIZE(hevc_modes) : ARRAY_SIZE(modes);
 	unsigned int i;
 
-	for (i = 0; i < ARRAY_SIZE(modes); i++)
-		if (f->fmt.pix.width == modes[i].g->width &&
-		    f->fmt.pix.height == modes[i].visible)
-			return modes[i].g;
-	return &small_picture;
+	for (i = 0; i < n; i++)
+		if (f->fmt.pix.width == table[i].g->width &&
+		    f->fmt.pix.height == table[i].visible)
+			return &table[i];
+	return table;
 }
 
 /* Mode-dependent sentinel CRCs never depend on the stream. */
@@ -2384,31 +2627,48 @@ static void select_geometry(const struct venc_geometry *g)
 static int framesizes(struct file *file, void *priv, struct v4l2_frmsizeenum *f)
 {
 	const struct picture_mode *m;
+	struct encoder_client *ec = client(file);
 
-	if (f->index >= ARRAY_SIZE(modes) ||
-	    (f->pixel_format != V4L2_PIX_FMT_YUV420 &&
-	     f->pixel_format != V4L2_PIX_FMT_H264))
-		return -EINVAL;
+	if (hevc &&
+	    (f->pixel_format == V4L2_PIX_FMT_HEVC ||
+	     (f->pixel_format == V4L2_PIX_FMT_YUV420 && ec->use_hevc))) {
+		if (f->index >= ARRAY_SIZE(hevc_modes))
+			return -EINVAL;
+		m = &hevc_modes[f->index];
+	} else {
+		if (f->index >= ARRAY_SIZE(modes) ||
+		    (f->pixel_format != V4L2_PIX_FMT_YUV420 &&
+		     f->pixel_format != V4L2_PIX_FMT_H264))
+			return -EINVAL;
+		m = &modes[f->index];
+	}
 	f->type = V4L2_FRMSIZE_TYPE_DISCRETE;
-	m = &modes[f->index];
 	f->discrete.width = m->g->width;
 	f->discrete.height = m->visible;
 	return 0;
 }
 
+static bool is_hevc(const struct picture_mode *m)
+{
+	return m == &hevc_modes[0] || m == &hevc_modes[1];
+}
+
 static int fill_format(struct encoder_client *ec, struct v4l2_format *f,
-		       const struct venc_geometry *g)
+		       const struct picture_mode *m)
 {
 	bool src = V4L2_TYPE_IS_OUTPUT(f->type);
+	const struct venc_geometry *g = m->g;
 
 	f->fmt.pix = (struct v4l2_pix_format){
 		.width = g->width,
-		.height = lookup(g)->visible,
+		.height = m->visible,
 		.field = V4L2_FIELD_NONE,
-		.pixelformat = src ? V4L2_PIX_FMT_YUV420 : V4L2_PIX_FMT_H264,
+		.pixelformat = src ? V4L2_PIX_FMT_YUV420 :
+				     (is_hevc(m) ? V4L2_PIX_FMT_HEVC :
+						   V4L2_PIX_FMT_H264),
 		.bytesperline = src ? g->width : 0,
-		.sizeimage = src ? visible_bytes(lookup(g)) :
-				   g->slot[OUT] + lookup(g)->header_size,
+		.sizeimage = src ? visible_bytes(m) :
+				   g->slot[OUT] + m->header_size,
 		.colorspace = ec->color.colorspace,
 		.ycbcr_enc = ec->color.ycbcr_enc,
 		.xfer_func = ec->color.xfer_func,
@@ -2420,51 +2680,96 @@ static int fill_format(struct encoder_client *ec, struct v4l2_format *f,
 static int format(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct encoder_client *ec = client(file);
-
-	return fill_format(ec, f, ec->mode->g);
+	return fill_format(ec, f, ec->mode);
 }
 
 static int try_format(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct encoder_client *ec = client(file);
+	return fill_format(ec, f, requested(ec, f));
+}
 
-	return fill_format(ec, f, requested(f));
+/* Called with the per-file control handler locked. */
+static void codec_controls(struct encoder_client *ec)
+{
+	struct v4l2_ctrl *ctrl;
+	list_for_each_entry(ctrl, &ec->controls.ctrls, node) {
+		switch (ctrl->id) {
+		case V4L2_CID_MPEG_VIDEO_H264_PROFILE:
+		case V4L2_CID_MPEG_VIDEO_H264_LEVEL:
+		case V4L2_CID_MPEG_VIDEO_H264_I_FRAME_QP:
+		case V4L2_CID_MPEG_VIDEO_H264_P_FRAME_QP:
+			v4l2_ctrl_activate(ctrl, !ec->use_hevc);
+			break;
+		case V4L2_CID_MPEG_VIDEO_HEVC_PROFILE:
+		case V4L2_CID_MPEG_VIDEO_HEVC_LEVEL:
+		case V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_QP:
+		case V4L2_CID_MPEG_VIDEO_HEVC_P_FRAME_QP:
+			v4l2_ctrl_activate(ctrl, ec->use_hevc);
+			break;
+		}
+	}
 }
 
 static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct encoder_client *ec = client(file);
-	const struct venc_geometry *g = requested(f);
+	const struct picture_mode *m = requested(ec, f);
+	bool next = is_hevc(m);
 	struct v4l2_m2m_ctx *ctx = ec->fh.m2m_ctx;
 	int ret;
 
 	if (vb2_is_busy(v4l2_m2m_get_vq(ctx, f->type)))
 		return -EBUSY;
-	if (g != ec->mode->g || !ec->format_known) {
-		if (vb2_is_busy(v4l2_m2m_get_src_vq(ctx)) ||
-		    vb2_is_busy(v4l2_m2m_get_dst_vq(ctx)))
-			return -EBUSY;
-		const struct venc_geometry *old = ec->mode->g;
+	if (m != ec->mode || !ec->format_known) {
+		const struct picture_mode *old = ec->mode;
+		bool known = ec->format_known;
 
-		ec->mode = lookup(g);
+		/* A source-only allocation can survive a codec switch at
+         * identical geometry. A capture allocation pins its header size.
+         */
+		if (vb2_is_busy(v4l2_m2m_get_dst_vq(ctx)) ||
+		    (m->g != old->g && vb2_is_busy(v4l2_m2m_get_src_vq(ctx))))
+			return -EBUSY;
+		ec->mode = m;
 		ec->format_known = true;
-		ret = v4l2_ctrl_s_ctrl(ec->level_control,
-				       ec->high_level ?
-					       V4L2_MPEG_VIDEO_H264_LEVEL_4_0 :
-					       ec->mode->level);
-		if (ret) {
-			ec->mode = lookup(old);
-			ec->format_known = false;
-			return ret;
+		if (!next) {
+			ret = v4l2_ctrl_s_ctrl(
+				ec->level_control,
+				ec->high_level ?
+					V4L2_MPEG_VIDEO_H264_LEVEL_4_0 :
+					m->level);
+			if (ret)
+				goto undo;
 		}
+		if (ec->use_hevc != next) {
+			struct v4l2_ctrl *gop = v4l2_ctrl_find(
+				&ec->controls, V4L2_CID_MPEG_VIDEO_GOP_SIZE);
+			v4l2_ctrl_lock(gop);
+			ret = __v4l2_ctrl_modify_range(gop, 1, next ? 10 : 120,
+						       1, 1);
+			if (!ret) {
+				ec->use_hevc = next;
+				codec_controls(ec);
+			}
+			v4l2_ctrl_unlock(gop);
+			if (ret)
+				goto undo;
+		}
+		goto selected;
+undo:
+		ec->mode = old;
+		ec->format_known = known;
+		return ret;
 	}
+selected:
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
 		ec->color = f->fmt.pix;
 		if (!ec->color.colorspace ||
 		    ec->color.colorspace > V4L2_COLORSPACE_DCI_P3)
 			ec->color.colorspace = V4L2_COLORSPACE_SMPTE170M;
 	}
-	return fill_format(ec, f, g);
+	return fill_format(ec, f, m);
 }
 
 /* The last source remains on the ready list until its job completes.
@@ -2545,8 +2850,11 @@ static int setup(struct vb2_queue *q, unsigned int *count, unsigned int *planes,
 	if (*planes) {
 		if (*planes != 1 || lengths[0] < frame_size(ec, q->type))
 			return -EINVAL;
-		for (i = 0; i < ARRAY_SIZE(modes); i++) {
-			const struct picture_mode *m = &modes[i];
+		for (i = 0; i < (ec->use_hevc ? ARRAY_SIZE(hevc_modes) :
+						ARRAY_SIZE(modes));
+		     i++) {
+			const struct picture_mode *m =
+				ec->use_hevc ? &hevc_modes[i] : &modes[i];
 			unsigned int limit =
 				V4L2_TYPE_IS_OUTPUT(q->type) ?
 					visible_bytes(m) :
@@ -2729,6 +3037,17 @@ static int queues(void *priv, struct vb2_queue *src, struct vb2_queue *dst)
 	return ret ?: init_queue(priv, dst, V4L2_BUF_TYPE_VIDEO_CAPTURE);
 }
 
+static bool valid_nal(const struct encoder_client *ec, const u8 *nal)
+{
+	u8 type;
+	if (!ec->use_hevc)
+		return (nal[4] & 31) == (frame_index ? 1 : 5);
+	if (produced < 7 || nal[4] & 0x81 || nal[5] != 1)
+		return false;
+	type = nal[4] >> 1;
+	return frame_index ? type == 1 : type == 19 || type == 20;
+}
+
 static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 {
 	ktime_t begin = ktime_get();
@@ -2888,7 +3207,9 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 	job_output = output + ec->mode->header_size;
 	job_ahead = ec->active;
 	job_storage = job_ahead ? &job_ahead->storage : &ec->storage;
+	job_hevc = ec->use_hevc;
 	ret = isolated_probe(stage_probe);
+	job_hevc = false;
 	if (retained)
 		*job_storage = NULL;
 	job_ahead = NULL;
@@ -2918,8 +3239,7 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 		    exported != produced || produced < 5 ||
 		    memcmp(output + ec->mode->header_size, "\x00\x00\x00\x01",
 			   4) ||
-		    (output[ec->mode->header_size + 4] & 31) !=
-			    (frame_index ? 1 : 5))
+		    !valid_nal(ec, output + ec->mode->header_size))
 			return -EIO;
 		if (frame_index)
 			memmove(output, output + ec->mode->header_size,
@@ -2927,7 +3247,7 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 		else {
 			memcpy(output, ec->mode->headers,
 			       ec->mode->header_size);
-			if (ec->high_level)
+			if (!ec->use_hevc && ec->high_level)
 				output[7] = 40;
 		}
 		account_frame(ec,
@@ -2960,9 +3280,15 @@ static int encode(struct encoder_client *ec, u8 *input, u8 *output)
 			      0 :
 			      ec->next_index;
 	picture_word = frame_index ? 0x03108400 : 0x0310b406;
-	job_qp = frame_index ? READ_ONCE(ec->qp_p) : READ_ONCE(ec->qp_i);
+	if (ec->use_hevc)
+		job_qp = frame_index ? READ_ONCE(ec->hevc_p) :
+				       READ_ONCE(ec->hevc_i);
+	else
+		job_qp = frame_index ? READ_ONCE(ec->qp_p) :
+				       READ_ONCE(ec->qp_i);
 	if (ec->last_target != target) {
-		ec->rate_qp = 30;
+		ec->rate_qp = ec->use_hevc ? 18 : 30;
+		ec->group_bits = ec->group_frames = 0;
 		ec->debt = 0;
 		ec->last_target = target;
 	}
@@ -3056,7 +3382,7 @@ static int encode_buffer(struct encoder_client *ec, struct vb2_buffer *src,
 	struct dma_buf *db = src->planes[0].dbuf;
 	int ret;
 
-	if (db && ec->mode->visible == geometry->height) {
+	if (db && !ec->use_hevc && ec->mode->visible == geometry->height) {
 		imports++;
 		return encode_import(ec, db, vb2_plane_vaddr(src, 0),
 				     vb2_plane_vaddr(dst, 0));
@@ -3205,6 +3531,7 @@ static int acquire(struct file *file)
 	ec->period = 1;
 	ec->bitrate = 2000000;
 	ec->qp_i = ec->qp_p = 22;
+	ec->hevc_i = ec->hevc_p = 18;
 	v4l2_fh_init(&ec->fh, video_devdata(file));
 	ret = init_controls(ec);
 	if (ret)
@@ -3301,6 +3628,12 @@ static int configure(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME:
 		WRITE_ONCE(ec->force_key, 1);
 		break;
+	case V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_QP:
+		WRITE_ONCE(ec->hevc_i, ctrl->val);
+		break;
+	case V4L2_CID_MPEG_VIDEO_HEVC_P_FRAME_QP:
+		WRITE_ONCE(ec->hevc_p, ctrl->val);
+		break;
 	case V4L2_CID_MPEG_VIDEO_H264_I_FRAME_QP:
 		WRITE_ONCE(ec->qp_i, ctrl->val);
 		break;
@@ -3333,7 +3666,7 @@ static const struct v4l2_ctrl_ops control_ops = { .s_ctrl = configure };
 
 static int init_controls(struct encoder_client *ec)
 {
-	v4l2_ctrl_handler_init(&ec->controls, 11);
+	v4l2_ctrl_handler_init(&ec->controls, hevc ? 15 : 11);
 	fixed_control(ec, V4L2_CID_MIN_BUFFERS_FOR_OUTPUT, 1, false);
 	fixed_control(ec, V4L2_CID_MPEG_VIDEO_B_FRAMES, 0, false);
 	v4l2_ctrl_new_std(&ec->controls, &control_ops,
@@ -3360,6 +3693,21 @@ static int init_controls(struct encoder_client *ec)
 			  BIT(V4L2_MPEG_VIDEO_H264_LEVEL_3_0) |
 			  BIT(V4L2_MPEG_VIDEO_H264_LEVEL_3_1)),
 		V4L2_MPEG_VIDEO_H264_LEVEL_2_0);
+	if (hevc) {
+		v4l2_ctrl_new_std(&ec->controls, &control_ops,
+				  V4L2_CID_MPEG_VIDEO_HEVC_I_FRAME_QP, 18, 28,
+				  1, 18);
+		v4l2_ctrl_new_std(&ec->controls, &control_ops,
+				  V4L2_CID_MPEG_VIDEO_HEVC_P_FRAME_QP, 18, 28,
+				  1, 18);
+		fixed_control(ec, V4L2_CID_MPEG_VIDEO_HEVC_PROFILE,
+			      V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN, true);
+		fixed_control(ec, V4L2_CID_MPEG_VIDEO_HEVC_LEVEL,
+			      V4L2_MPEG_VIDEO_HEVC_LEVEL_4_1, true);
+		mutex_lock(ec->controls.lock);
+		codec_controls(ec);
+		mutex_unlock(ec->controls.lock);
+	}
 	return ec->controls.error;
 }
 
@@ -3373,6 +3721,8 @@ static int __init register_encoder(struct platform_device *pdev)
 		return -EINVAL;
 	picture_word = 0x0310b406;
 	job_qp = 22;
+	if (hevc)
+		strscpy(node.name, "Rephone video trial", sizeof(node.name));
 	select_geometry(&small_picture);
 	codec_memops = vb2_dma_contig_memops;
 	codec_memops.alloc = codec_alloc;
