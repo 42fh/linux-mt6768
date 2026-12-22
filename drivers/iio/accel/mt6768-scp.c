@@ -22,6 +22,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/overflow.h>
 #include <linux/platform_device.h>
 #include <linux/sizes.h>
 
@@ -957,11 +958,30 @@ static int mt6768_scp_register_sensors(struct device *dev, struct mt6768_scp *sc
 	return 0;
 }
 
+static struct reserved_mem *mt6768_scp_region(struct device *dev, int index,
+					     phys_addr_t start, phys_addr_t end,
+					     phys_addr_t min_size)
+{
+	struct device_node *np __free(device_node) =
+		of_parse_phandle(dev->of_node, "memory-region", index);
+	struct reserved_mem *rmem;
+
+	/* Both regions are mapped write-combining, outside the linear map. */
+	if (!np || !of_property_read_bool(np, "no-map") || of_property_read_bool(np, "reusable"))
+		return NULL;
+
+	rmem = of_reserved_mem_lookup(np);
+	if (!rmem || !IS_ALIGNED(rmem->base, sizeof(u32)) || rmem->size < min_size ||
+	    rmem->base < start || range_overflows(rmem->base, rmem->size, end))
+		return NULL;
+
+	return rmem;
+}
+
 static int mt6768_scp_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct reserved_mem *staging, *shared;
-	struct device_node *np;
 	struct mt6768_scp *scp;
 	struct clk *clk;
 	unsigned int clk_status;
@@ -990,14 +1010,9 @@ static int mt6768_scp_probe(struct platform_device *pdev)
 	if (readl(scp->cfg + SCP_RESET))
 		return dev_err_probe(dev, -EBUSY, "SCP is out of reset\n");
 
-	np = of_parse_phandle(dev->of_node, "memory-region", 0);
-	if (!np)
-		return -EINVAL;
-	staging = of_reserved_mem_lookup(np);
-	of_node_put(np);
-	if (!staging || staging->size < SCP_BACKUP_OFFSET + SCP_DRAM_CAPACITY ||
-	    staging->base < 0x90000000 || staging->base >= 0xa0000000 ||
-	    staging->size > 0xa0000000 - staging->base)
+	staging = mt6768_scp_region(dev, 0, 0x90000000, 0xa0000000,
+				    SCP_BACKUP_OFFSET + SCP_DRAM_CAPACITY);
+	if (!staging)
 		return dev_err_probe(dev, -EINVAL, "invalid SCP staging region\n");
 	scp->staging = devm_ioremap_wc(dev, staging->base, staging->size);
 	if (!scp->staging)
@@ -1012,14 +1027,9 @@ static int mt6768_scp_probe(struct platform_device *pdev)
 	dev_info(dev, "SCP clock %lu Hz gate status %#x reset PC %#x\n",
 		 clk_get_rate(clk), clk_status, readl(scp->cfg + 0xb4));
 
-	np = of_parse_phandle(dev->of_node, "memory-region", 1);
-	if (!np)
-		return -EINVAL;
-	shared = of_reserved_mem_lookup(np);
-	of_node_put(np);
-	if (!shared || shared->size < SCP_LOGGER_OFFSET + SZ_1M + 32 ||
-	    shared->base < 0x40000000 || shared->base >= 0x90000000 ||
-	    shared->size > 0x90000000 - shared->base)
+	shared = mt6768_scp_region(dev, 1, 0x40000000, 0x90000000,
+				   SCP_LOGGER_OFFSET + SZ_1M + 32);
+	if (!shared)
 		return dev_err_probe(dev, -EINVAL, "invalid SCP shared region\n");
 	scp->shared = devm_ioremap_wc(dev, shared->base, shared->size);
 	if (!scp->shared)
