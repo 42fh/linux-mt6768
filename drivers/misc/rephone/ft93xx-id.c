@@ -194,12 +194,15 @@ static int ft_probe(struct spi_device *spi)
 }
 
 static const struct spi_device_id ft_ids[] = {
+	{ "rephone-fingerprint" },
 	{ "fingerprint-spidev" },
 	{}
 };
 MODULE_DEVICE_TABLE(spi, ft_ids);
 
 static const struct of_device_id ft_match[] = {
+	{ .compatible = "gigaset,rephone-fingerprint" },
+	/* Original Rephone identification DTBs. */
 	{ .compatible = "focaltech,fingerprint-spidev" },
 	{}
 };
