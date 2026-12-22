@@ -568,31 +568,42 @@ MODULE_DEVICE_TABLE(of, mtk_i2c_of_match);
 #define I2C_AP_BUSERR BIT(8)
 #define I2C_AP_ERRORS (I2C_AP_TIMEOUT | I2C_AP_DMAERR | I2C_AP_IBI | I2C_AP_BUSERR)
 
+static void __iomem *mtk_i2c_reg(struct mtk_i2c *i2c, enum I2C_REGS_OFFSET reg)
+{
+	u16 offset = i2c->dev_comp->regs[reg];
+
+	if (offset < I2C_AP_CHANNEL_OFFSET)
+		offset += i2c->channel_offset;
+	return i2c->base + offset;
+}
+
 static u16 mtk_i2c_readw(struct mtk_i2c *i2c, enum I2C_REGS_OFFSET reg)
 {
-	return readw(i2c->base + i2c->dev_comp->regs[reg] +
-		     (i2c->dev_comp->regs[reg] < 0x100 ? i2c->channel_offset : 0));
+	return readw(mtk_i2c_reg(i2c, reg));
 }
 
 static void mtk_i2c_writew(struct mtk_i2c *i2c, u16 val,
 			   enum I2C_REGS_OFFSET reg)
 {
-	writew(val, i2c->base + i2c->dev_comp->regs[reg] +
-		(i2c->dev_comp->regs[reg] < 0x100 ? i2c->channel_offset : 0));
+	writew(val, mtk_i2c_reg(i2c, reg));
+}
+
+/* Shadow registers stay in bank 0 even when the AP uses channel 1. */
+static void mtk_i2c_shadow_writew(struct mtk_i2c *i2c, u16 val,
+				  enum I2C_REGS_OFFSET reg)
+{
+	writew(val, i2c->base + i2c->dev_comp->regs[reg]);
 }
 
 static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
 {
-	u16 channel = i2c->channel_offset;
 	u16 control_reg;
 	u16 intr_stat_reg;
 	u16 ext_conf_val;
 
-	/* Reset and shadow timing live in bank 0, including for AP channel 1. */
-	i2c->channel_offset = 0;
-	mtk_i2c_writew(i2c, I2C_CHN_CLR_FLAG, OFFSET_START);
-	intr_stat_reg = mtk_i2c_readw(i2c, OFFSET_INTR_STAT);
-	mtk_i2c_writew(i2c, intr_stat_reg, OFFSET_INTR_STAT);
+	mtk_i2c_shadow_writew(i2c, I2C_CHN_CLR_FLAG, OFFSET_START);
+	intr_stat_reg = readw(i2c->base + i2c->dev_comp->regs[OFFSET_INTR_STAT]);
+	mtk_i2c_shadow_writew(i2c, intr_stat_reg, OFFSET_INTR_STAT);
 
 	if (i2c->dev_comp->apdma_sync) {
 		writel(I2C_DMA_WARM_RST, i2c->pdmabase + OFFSET_RST);
@@ -601,31 +612,31 @@ static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
 		udelay(10);
 		writel(I2C_DMA_HANDSHAKE_RST | I2C_DMA_HARD_RST,
 		       i2c->pdmabase + OFFSET_RST);
-		mtk_i2c_writew(i2c, I2C_HANDSHAKE_RST | I2C_SOFT_RST,
-			       OFFSET_SOFTRESET);
+		mtk_i2c_shadow_writew(i2c, I2C_HANDSHAKE_RST | I2C_SOFT_RST,
+				      OFFSET_SOFTRESET);
 		udelay(10);
 		writel(I2C_DMA_CLR_FLAG, i2c->pdmabase + OFFSET_RST);
-		mtk_i2c_writew(i2c, I2C_CHN_CLR_FLAG, OFFSET_SOFTRESET);
+		mtk_i2c_shadow_writew(i2c, I2C_CHN_CLR_FLAG, OFFSET_SOFTRESET);
 	} else {
 		writel(I2C_DMA_HARD_RST, i2c->pdmabase + OFFSET_RST);
 		udelay(50);
 		writel(I2C_DMA_CLR_FLAG, i2c->pdmabase + OFFSET_RST);
-		mtk_i2c_writew(i2c, I2C_SOFT_RST, OFFSET_SOFTRESET);
+		mtk_i2c_shadow_writew(i2c, I2C_SOFT_RST, OFFSET_SOFTRESET);
 	}
 
 	/* Set ioconfig */
 	if (i2c->use_push_pull)
-		mtk_i2c_writew(i2c, I2C_IO_CONFIG_PUSH_PULL, OFFSET_IO_CONFIG);
+		mtk_i2c_shadow_writew(i2c, I2C_IO_CONFIG_PUSH_PULL, OFFSET_IO_CONFIG);
 	else
-		mtk_i2c_writew(i2c, I2C_IO_CONFIG_OPEN_DRAIN, OFFSET_IO_CONFIG);
+		mtk_i2c_shadow_writew(i2c, I2C_IO_CONFIG_OPEN_DRAIN, OFFSET_IO_CONFIG);
 
 	if (i2c->dev_comp->dcm)
-		mtk_i2c_writew(i2c, I2C_DCM_DISABLE, OFFSET_DCM_EN);
+		mtk_i2c_shadow_writew(i2c, I2C_DCM_DISABLE, OFFSET_DCM_EN);
 
-	mtk_i2c_writew(i2c, i2c->timing_reg, OFFSET_TIMING);
-	mtk_i2c_writew(i2c, i2c->high_speed_reg, OFFSET_HS);
+	mtk_i2c_shadow_writew(i2c, i2c->timing_reg, OFFSET_TIMING);
+	mtk_i2c_shadow_writew(i2c, i2c->high_speed_reg, OFFSET_HS);
 	if (i2c->dev_comp->ltiming_adjust)
-		mtk_i2c_writew(i2c, i2c->ltiming_reg, OFFSET_LTIMING);
+		mtk_i2c_shadow_writew(i2c, i2c->ltiming_reg, OFFSET_LTIMING);
 
 	if (i2c->speed_hz <= I2C_MAX_STANDARD_MODE_FREQ)
 		ext_conf_val = I2C_ST_START_CON;
@@ -634,44 +645,43 @@ static void mtk_i2c_init_hw(struct mtk_i2c *i2c)
 
 	if (i2c->dev_comp->timing_adjust) {
 		ext_conf_val = i2c->ac_timing.ext;
-		mtk_i2c_writew(i2c, i2c->ac_timing.inter_clk_div,
-			       OFFSET_CLOCK_DIV);
-		mtk_i2c_writew(i2c, I2C_SCL_MIS_COMP_VALUE,
-			       OFFSET_SCL_MIS_COMP_POINT);
-		mtk_i2c_writew(i2c, i2c->ac_timing.sda_timing,
-			       OFFSET_SDA_TIMING);
+		mtk_i2c_shadow_writew(i2c, i2c->ac_timing.inter_clk_div,
+				      OFFSET_CLOCK_DIV);
+		mtk_i2c_shadow_writew(i2c, I2C_SCL_MIS_COMP_VALUE,
+				      OFFSET_SCL_MIS_COMP_POINT);
+		mtk_i2c_shadow_writew(i2c, i2c->ac_timing.sda_timing,
+				      OFFSET_SDA_TIMING);
 
 		if (i2c->dev_comp->ltiming_adjust) {
-			mtk_i2c_writew(i2c, i2c->ac_timing.htiming,
-				       OFFSET_TIMING);
-			mtk_i2c_writew(i2c, i2c->ac_timing.hs, OFFSET_HS);
-			mtk_i2c_writew(i2c, i2c->ac_timing.ltiming,
-				       OFFSET_LTIMING);
+			mtk_i2c_shadow_writew(i2c, i2c->ac_timing.htiming,
+					      OFFSET_TIMING);
+			mtk_i2c_shadow_writew(i2c, i2c->ac_timing.hs, OFFSET_HS);
+			mtk_i2c_shadow_writew(i2c, i2c->ac_timing.ltiming,
+					      OFFSET_LTIMING);
 		} else {
-			mtk_i2c_writew(i2c, i2c->ac_timing.scl_hl_ratio,
-				       OFFSET_SCL_HIGH_LOW_RATIO);
-			mtk_i2c_writew(i2c, i2c->ac_timing.hs_scl_hl_ratio,
-				       OFFSET_HS_SCL_HIGH_LOW_RATIO);
-			mtk_i2c_writew(i2c, i2c->ac_timing.sta_stop,
-				       OFFSET_STA_STO_AC_TIMING);
-			mtk_i2c_writew(i2c, i2c->ac_timing.hs_sta_stop,
-				       OFFSET_HS_STA_STO_AC_TIMING);
+			mtk_i2c_shadow_writew(i2c, i2c->ac_timing.scl_hl_ratio,
+					      OFFSET_SCL_HIGH_LOW_RATIO);
+			mtk_i2c_shadow_writew(i2c, i2c->ac_timing.hs_scl_hl_ratio,
+					      OFFSET_HS_SCL_HIGH_LOW_RATIO);
+			mtk_i2c_shadow_writew(i2c, i2c->ac_timing.sta_stop,
+					      OFFSET_STA_STO_AC_TIMING);
+			mtk_i2c_shadow_writew(i2c, i2c->ac_timing.hs_sta_stop,
+					      OFFSET_HS_STA_STO_AC_TIMING);
 		}
 	}
-	mtk_i2c_writew(i2c, ext_conf_val, OFFSET_EXT_CONF);
+	mtk_i2c_shadow_writew(i2c, ext_conf_val, OFFSET_EXT_CONF);
 
 	/* If use i2c pin from PMIC mt6397 side, need set PATH_DIR first */
 	if (i2c->have_pmic)
-		mtk_i2c_writew(i2c, I2C_CONTROL_WRAPPER, OFFSET_PATH_DIR);
+		mtk_i2c_shadow_writew(i2c, I2C_CONTROL_WRAPPER, OFFSET_PATH_DIR);
 
 	control_reg = I2C_CONTROL_ACKERR_DET_EN |
 		      I2C_CONTROL_CLK_EXT_EN | I2C_CONTROL_DMA_EN;
 	if (i2c->dev_comp->dma_sync)
 		control_reg |= I2C_CONTROL_DMAACK_EN | I2C_CONTROL_ASYNC_MODE;
 
-	mtk_i2c_writew(i2c, control_reg, OFFSET_CONTROL);
-	mtk_i2c_writew(i2c, I2C_DELAY_LEN, OFFSET_DELAY_LEN);
-	i2c->channel_offset = channel;
+	mtk_i2c_shadow_writew(i2c, control_reg, OFFSET_CONTROL);
+	mtk_i2c_shadow_writew(i2c, I2C_DELAY_LEN, OFFSET_DELAY_LEN);
 }
 
 static const struct i2c_spec_values *mtk_i2c_get_spec(unsigned int speed)
@@ -1267,8 +1277,7 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 
 		/* Resume arbitration through the shared shadow register. */
 		if (i2c->channel_offset && (start & I2C_AP_RESUME_ARBIT))
-			writew(I2C_AP_RESUME_ARBIT,
-			       i2c->base + i2c->dev_comp->regs[OFFSET_START]);
+			mtk_i2c_shadow_writew(i2c, I2C_AP_RESUME_ARBIT, OFFSET_START);
 
 		ret = -ETIMEDOUT;
 	} else if (i2c->channel_offset && (i2c->irq_stat & I2C_AP_ERRORS)) {
