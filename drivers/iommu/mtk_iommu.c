@@ -545,12 +545,12 @@ static irqreturn_t mtk_iommu_isr(int irq, void *dev_id)
 		pa34_32 = FIELD_GET(F_MMU_MT6768_PA_33_32_MASK, fault_iova);
 		fault_iova &= F_MMU_INVAL_VA_31_12_MASK;
 	} else {
+		pa34_32 = FIELD_GET(F_MMU_INVAL_PA_34_32_MASK, fault_iova);
 		if (MTK_IOMMU_HAS_FLAG(plat_data, IOVA_34_EN)) {
 			va34_32 = FIELD_GET(F_MMU_INVAL_VA_34_32_MASK, fault_iova);
 			fault_iova = fault_iova & F_MMU_INVAL_VA_31_12_MASK;
 			fault_iova |= (u64)va34_32 << 32;
 		}
-		pa34_32 = FIELD_GET(F_MMU_INVAL_PA_34_32_MASK, fault_iova);
 	}
 	fault_pa |= (u64)pa34_32 << 32;
 
