@@ -11,6 +11,7 @@
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
@@ -164,7 +165,7 @@ struct mtk_smi_larb { /* larb: local arbiter */
 	int				larbid;
 	u32				*mmu;
 	unsigned char			*bank;
-	bool				bound; /* set once the iommu binds us */
+	struct mutex			bind_lock; /* Protect the IOMMU's mmu and bank */
 	u8				smi_comm_in_port_id; /* smi-comm or sub-comm */
 	struct notifier_block		nb;
 	struct reset_control		*rst_con;
@@ -179,14 +180,11 @@ mtk_smi_larb_bind(struct device *dev, struct device *master, void *data)
 
 	for (i = 0; i < MTK_LARB_NR_MAX; i++) {
 		if (dev == larb_mmu[i].dev) {
+			guard(mutex)(&larb->bind_lock);
+
 			larb->larbid = i;
 			larb->mmu = &larb_mmu[i].mmu;
 			larb->bank = larb_mmu[i].bank;
-			/*
-			 * Publish larb->mmu and larb->bank; pairs with
-			 * smp_load_acquire() in mtk_smi_larb_resume().
-			 */
-			smp_store_release(&larb->bound, true);
 			return 0;
 		}
 	}
@@ -198,11 +196,10 @@ mtk_smi_larb_unbind(struct device *dev, struct device *master, void *data)
 {
 	struct mtk_smi_larb *larb = dev_get_drvdata(dev);
 
-	/*
-	 * The iommu data recorded at bind time is going away; make the
-	 * next runtime resume wait for a fresh bind.
-	 */
-	WRITE_ONCE(larb->bound, false);
+	/* Wait for port programming and observers to release the master's data. */
+	guard(mutex)(&larb->bind_lock);
+	larb->mmu = NULL;
+	larb->bank = NULL;
 }
 
 static const struct component_ops mtk_smi_larb_component_ops = {
@@ -793,7 +790,10 @@ int mtk_smi_rephone_larb_status(struct device *dev, u32 *status)
 	if (res.start != 0x14003000 || resource_size(&res) != 0x1000)
 		return -EINVAL;
 	larb = dev_get_drvdata(dev);
-	if (!larb || !larb->mmu || !larb->bank || larb->larbid != 0)
+	if (!larb)
+		return -EAGAIN;
+	guard(mutex)(&larb->bind_lock);
+	if (!larb->mmu || !larb->bank || larb->larbid != 0)
 		return -EAGAIN;
 	ret = pm_runtime_get_if_in_use(dev);
 	if (ret <= 0)
@@ -825,6 +825,7 @@ static ssize_t rephone_translation_state_show(struct device *dev,
 	unsigned int i;
 	int ret;
 
+	guard(mutex)(&larb->bind_lock);
 	if (!larb->mmu || !larb->bank || larb->larbid != 0)
 		return -EAGAIN;
 	ret = pm_runtime_get_if_in_use(dev);
@@ -876,6 +877,7 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 	if (!larb)
 		return -ENOMEM;
 
+	mutex_init(&larb->bind_lock);
 	larb->dev = dev;
 	larb->larb_gen = of_device_get_match_data(dev);
 	larb->base = devm_platform_ioremap_resource(pdev, 0);
@@ -963,7 +965,8 @@ static int __maybe_unused mtk_smi_larb_resume(struct device *dev)
 	 * retryable, and the next resume after the bind configures the
 	 * larb ports.
 	 */
-	if (!smp_load_acquire(&larb->bound)) {
+	guard(mutex)(&larb->bind_lock);
+	if (!larb->mmu) {
 		dev_dbg(dev, "not yet bound to an iommu, skipping port configuration\n");
 		return -EAGAIN;
 	}
