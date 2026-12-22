@@ -315,10 +315,10 @@ static void rt9471_battery_work(struct work_struct *work)
 		chip->battery_state = RT9471_BAT_UNKNOWN;
 	}
 	changed = old != chip->battery_state || was_enabled != chip->charging_enabled;
+	schedule_delayed_work(&chip->battery_work, msecs_to_jiffies(2000));
 	mutex_unlock(&chip->var_lock);
 	if (changed)
 		power_supply_changed(chip->psy);
-	schedule_delayed_work(&chip->battery_work, msecs_to_jiffies(2000));
 }
 
 static void rt9471_pause_battery_monitor(void *data)
@@ -336,15 +336,30 @@ static void rt9471_pause_battery_monitor(void *data)
 	mutex_unlock(&chip->var_lock);
 }
 
+static void rt9471_start_battery_monitor(struct rt9471_chip *chip)
+{
+	mutex_lock(&chip->var_lock);
+	chip->battery_paused = false;
+	mod_delayed_work(system_wq, &chip->battery_work, 0);
+	mutex_unlock(&chip->var_lock);
+}
+
 static int rt9471_user_inhibit(struct rt9471_chip *chip, bool inhibit)
 {
-	int ret;
+	int ret = 0;
 
 	mutex_lock(&chip->var_lock);
+	if (chip->battery_paused) {
+		mutex_unlock(&chip->var_lock);
+		return -EBUSY;
+	}
+
+	/* Inhibit immediately but require a new sample before enabling. */
 	chip->user_inhibit = inhibit;
-	ret = rt9471_apply_battery_gate(chip);
-	mutex_unlock(&chip->var_lock);
+	if (inhibit)
+		ret = rt9471_apply_battery_gate(chip);
 	mod_delayed_work(system_wq, &chip->battery_work, 0);
+	mutex_unlock(&chip->var_lock);
 	power_supply_changed(chip->psy);
 	return ret;
 }
@@ -1155,6 +1170,8 @@ static int rt9471_probe(struct i2c_client *i2c)
 			return ret;
 		if (type != IIO_TEMP)
 			return -EINVAL;
+		/* Keep property writes from queuing work before cleanup is armed. */
+		chip->battery_paused = true;
 		INIT_DELAYED_WORK(&chip->battery_work, rt9471_battery_work);
 	}
 
@@ -1215,7 +1232,7 @@ static int rt9471_probe(struct i2c_client *i2c)
 		if (ret)
 			return ret;
 		/* First valid sample must precede charge enable. */
-		rt9471_battery_work(&chip->battery_work.work);
+		rt9471_start_battery_monitor(chip);
 		dev_info(dev, "Rephone charger: 4.2 V, 1 A, input 500 mA; battery NTC monitor active\n");
 	}
 
@@ -1248,12 +1265,8 @@ static int rt9471_resume(struct device *dev)
 {
 	struct rt9471_chip *chip = dev_get_drvdata(dev);
 
-	if (chip->rephone_policy) {
-		mutex_lock(&chip->var_lock);
-		chip->battery_paused = false;
-		mutex_unlock(&chip->var_lock);
-		mod_delayed_work(system_wq, &chip->battery_work, 0);
-	}
+	if (chip->rephone_policy)
+		rt9471_start_battery_monitor(chip);
 	return 0;
 }
 
