@@ -1045,6 +1045,15 @@ static const dai_register_cb dai_register_cbs[] = {
 	mt6768_dai_memif_register,
 };
 
+static void mt6768_afe_disable_pm(void *data)
+{
+	struct device *dev = data;
+
+	pm_runtime_disable(dev);
+	if (!pm_runtime_status_suspended(dev))
+		mt6768_afe_runtime_suspend(dev);
+}
+
 static int mt6768_afe_pcm_dev_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1105,14 +1114,20 @@ static int mt6768_afe_pcm_dev_probe(struct platform_device *pdev)
 	}
 
 	afe_priv->pm_runtime_bypass_reg_ctl = true;
-	ret = pm_runtime_resume_and_get(dev);
+	if (pm_runtime_enabled(dev))
+		ret = pm_runtime_resume_and_get(dev);
+	else
+		ret = mt6768_afe_runtime_resume(dev);
 	if (ret < 0) {
 		afe_priv->pm_runtime_bypass_reg_ctl = false;
 		goto err_pm_disable;
 	}
 
 	ret = regmap_reinit_cache(afe->regmap, &mt6768_afe_regmap_config);
-	pm_runtime_put_sync(dev);
+	if (pm_runtime_enabled(dev))
+		pm_runtime_put_sync(dev);
+	else
+		mt6768_afe_runtime_suspend(dev);
 	afe_priv->pm_runtime_bypass_reg_ctl = false;
 
 	if (ret) {
@@ -1192,35 +1207,28 @@ static int mt6768_afe_pcm_dev_probe(struct platform_device *pdev)
 	afe->runtime_resume = mt6768_afe_runtime_resume;
 	afe->runtime_suspend = mt6768_afe_runtime_suspend;
 
+	/* Without runtime PM no callback will turn the cache and clocks on. */
+	if (!pm_runtime_enabled(dev)) {
+		ret = mt6768_afe_runtime_resume(dev);
+		if (ret)
+			goto err_pm_disable;
+	}
+
+	ret = devm_add_action_or_reset(dev, mt6768_afe_disable_pm, dev);
+	if (ret)
+		return ret;
+
 	ret = devm_snd_soc_register_component(dev, &mtk_afe_pcm_platform,
 					      NULL, 0);
-	if (ret) {
-		dev_warn(dev, "err_platform\n");
-		goto err_pm_disable;
-	}
+	if (ret)
+		return ret;
 
-	ret = devm_snd_soc_register_component(dev, &mt6768_afe_pcm_dai_component,
-					      afe->dai_drivers,
-					      afe->num_dai_drivers);
-	if (ret) {
-		dev_warn(dev, "err_dai_component\n");
-		goto err_pm_disable;
-	}
-
-	return 0;
+	return devm_snd_soc_register_component(dev, &mt6768_afe_pcm_dai_component,
+					       afe->dai_drivers, afe->num_dai_drivers);
 
 err_pm_disable:
 	pm_runtime_disable(dev);
 	return ret;
-}
-
-static void mt6768_afe_pcm_dev_remove(struct platform_device *pdev)
-{
-	struct device *dev = &pdev->dev;
-
-	pm_runtime_disable(dev);
-	if (!pm_runtime_status_suspended(dev))
-		mt6768_afe_runtime_suspend(dev);
 }
 
 static const struct of_device_id mt6768_afe_pcm_dt_match[] = {
@@ -1241,7 +1249,6 @@ static struct platform_driver mt6768_afe_pcm_driver = {
 		.pm = pm_ptr(&mt6768_afe_pm_ops),
 	},
 	.probe = mt6768_afe_pcm_dev_probe,
-	.remove = mt6768_afe_pcm_dev_remove,
 };
 
 module_platform_driver(mt6768_afe_pcm_driver);
