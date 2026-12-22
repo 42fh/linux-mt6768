@@ -2350,15 +2350,9 @@ static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 
 	mt6358_codec_init_reg(priv);
 
-	priv->avdd_reg = devm_regulator_get(priv->dev, "Avdd");
-	if (IS_ERR(priv->avdd_reg)) {
-		dev_err(priv->dev, "%s() have no Avdd supply", __func__);
-		return PTR_ERR(priv->avdd_reg);
-	}
-
 	ret = regulator_enable(priv->avdd_reg);
 	if (ret)
-		return  ret;
+		return ret;
 
 	ret = regmap_read(priv->regmap, MT6358_ZCD_CON3, &gain);
 	if (ret) {
@@ -2375,8 +2369,16 @@ static int mt6358_codec_probe(struct snd_soc_component *cmpnt)
 	return 0;
 }
 
+static void mt6358_codec_remove(struct snd_soc_component *cmpnt)
+{
+	struct mt6358_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+
+	regulator_disable(priv->avdd_reg);
+}
+
 static const struct snd_soc_component_driver mt6358_soc_component_driver = {
 	.probe = mt6358_codec_probe,
+	.remove = mt6358_codec_remove,
 	.controls = mt6358_snd_controls,
 	.num_controls = ARRAY_SIZE(mt6358_snd_controls),
 	.dapm_widgets = mt6358_dapm_widgets,
@@ -2432,6 +2434,11 @@ static int mt6358_platform_driver_probe(struct platform_device *pdev)
 	ret = mt6358_parse_dt(priv);
 	if (ret)
 		return ret;
+
+	priv->avdd_reg = devm_regulator_get(priv->dev, "Avdd");
+	if (IS_ERR(priv->avdd_reg))
+		return dev_err_probe(priv->dev, PTR_ERR(priv->avdd_reg),
+				     "Failed to get Avdd supply\n");
 
 	dev_info(priv->dev, "%s(), dev name %s\n",
 		 __func__, dev_name(&pdev->dev));
