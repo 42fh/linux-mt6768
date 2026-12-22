@@ -662,7 +662,7 @@ const __be32 *of_translate_dma_region(struct device_node *dev, const __be32 *pro
 	struct device_node *parent __free(device_node) = __of_get_dma_parent(dev);
 	const struct of_bus *bus;
 	u64 address, size;
-	int na, ns;
+	int na, ns, i;
 
 	if (!parent)
 		return NULL;
@@ -675,6 +675,16 @@ const __be32 *of_translate_dma_region(struct device_node *dev, const __be32 *pro
 	bus->count_cells(dev, &na, &ns);
 	if (!OF_CHECK_COUNTS(na, ns) || end - prop < na || end - prop - na < ns)
 		return NULL;
+
+	/* of_read_number() keeps only the last two cells. Allow zero padding. */
+	if (na <= bus->flag_cells)
+		return NULL;
+	for (i = bus->flag_cells; i < na - 2; i++)
+		if (prop[i])
+			return NULL;
+	for (i = 0; i < ns - 2; i++)
+		if (prop[na + i])
+			return NULL;
 
 	address = of_translate_dma_address(dev, prop);
 	if (address == OF_BAD_ADDR)
