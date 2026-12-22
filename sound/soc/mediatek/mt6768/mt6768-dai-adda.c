@@ -57,10 +57,13 @@ static int mtk_adda_ul_event(struct snd_soc_dapm_widget *w,
 	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
 	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt);
 	struct mt6768_afe_private *afe_priv = afe->platform_priv;
+	int ret;
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
-		mt6768_afe_gpio_request(afe, true, MT6768_DAI_ADDA, 1);
+		ret = mt6768_afe_gpio_request(afe, true, MT6768_DAI_ADDA, 1);
+		if (ret)
+			return ret;
 
 		if (afe_priv->mtkaif_dmic) {
 			/* mtkaif_rxif_data_mode = 1, dmic */
@@ -93,8 +96,7 @@ static int mtk_adda_ul_event(struct snd_soc_dapm_widget *w,
 	case SND_SOC_DAPM_POST_PMD:
 		/* Delay 1/fs (smallest is 8k) = 125us before AFE off */
 		usleep_range(125, 135);
-		mt6768_afe_gpio_request(afe, false, MT6768_DAI_ADDA, 1);
-		break;
+		return mt6768_afe_gpio_request(afe, false, MT6768_DAI_ADDA, 1);
 	default:
 		break;
 	}

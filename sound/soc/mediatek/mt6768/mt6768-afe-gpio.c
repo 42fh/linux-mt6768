@@ -95,33 +95,30 @@ static int mt6768_afe_gpio_select(struct mtk_base_afe *afe,
 	return pinctrl_select_state(aud_pinctrl, aud_gpios[type].gpioctrl);
 }
 
-static int mt6768_afe_gpio_adda_dl(struct mtk_base_afe *afe, bool enable)
+static int mt6768_afe_gpio_adda(struct mtk_base_afe *afe, bool enable, bool uplink)
 {
+	enum mt6768_afe_gpio clk_off, data_off;
 	int ret, cleanup;
 
+	clk_off = uplink ? MT6768_AFE_GPIO_CLK_MISO_OFF : MT6768_AFE_GPIO_CLK_MOSI_OFF;
+	data_off = uplink ? MT6768_AFE_GPIO_DAT_MISO_OFF : MT6768_AFE_GPIO_DAT_MOSI_OFF;
+
 	if (enable) {
-		ret = mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MOSI_ON);
+		ret = mt6768_afe_gpio_select(afe, uplink ? MT6768_AFE_GPIO_CLK_MISO_ON :
+					     MT6768_AFE_GPIO_CLK_MOSI_ON);
 		if (ret)
 			return ret;
-		ret = mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_DAT_MOSI_ON);
+
+		ret = mt6768_afe_gpio_select(afe, uplink ? MT6768_AFE_GPIO_DAT_MISO_ON :
+					     MT6768_AFE_GPIO_DAT_MOSI_ON);
 		if (ret)
-			mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MOSI_OFF);
+			mt6768_afe_gpio_select(afe, clk_off);
 		return ret;
 	}
-	ret = mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_DAT_MOSI_OFF);
-	cleanup = mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MOSI_OFF);
-	return ret ? ret : cleanup;
-}
 
-static int mt6768_afe_gpio_adda_ul(struct mtk_base_afe *afe, bool enable)
-{
-	if (enable) {
-		mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MISO_ON);
-		return mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_DAT_MISO_ON);
-	} else {
-		mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_DAT_MISO_OFF);
-		return mt6768_afe_gpio_select(afe, MT6768_AFE_GPIO_CLK_MISO_OFF);
-	}
+	ret = mt6768_afe_gpio_select(afe, data_off);
+	cleanup = mt6768_afe_gpio_select(afe, clk_off);
+	return ret ? ret : cleanup;
 }
 
 int mt6768_afe_gpio_request(struct mtk_base_afe *afe, bool enable,
@@ -132,10 +129,7 @@ int mt6768_afe_gpio_request(struct mtk_base_afe *afe, bool enable,
 	mutex_lock(&gpio_request_mutex);
 	switch (dai) {
 	case MT6768_DAI_ADDA:
-		if (uplink)
-			ret = mt6768_afe_gpio_adda_ul(afe, enable);
-		else
-			ret = mt6768_afe_gpio_adda_dl(afe, enable);
+		ret = mt6768_afe_gpio_adda(afe, enable, uplink);
 		break;
 	case MT6768_DAI_I2S_0:
 		ret = mt6768_afe_gpio_select(afe, enable ?
