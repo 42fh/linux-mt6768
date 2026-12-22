@@ -302,6 +302,15 @@ static int mtk_smi_larb_config_port_gen2_general(struct device *dev)
 	return 0;
 }
 
+static const u8 mtk_smi_larb_mt6768_ostd[][SMI_LARB_PORT_NR_MAX] = {
+	[0] = {0x1f, 0x1f, 0x1f, 0x7, 0x7, 0x4, 0x4, 0x1f},
+	[1] = {0x9, 0x9, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x6},
+	[2] = {0xc, 0x1, 0x4, 0x4, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1},
+	[3] = {0x16, 0x14, 0x2, 0x2, 0x2, 0x2, 0x4, 0x2, 0x2, 0x2, 0x2, 0x2,
+	       0x4, 0x4, 0x4, 0x2, 0x2, 0x2, 0x2, 0x2, 0x2},
+	[4] = {0x3, 0x1, 0x1, 0x1, 0x1, 0x5, 0x3, 0x1, 0x1, 0x1, 0x6},
+};
+
 static const u8 mtk_smi_larb_mt6893_ostd[][SMI_LARB_PORT_NR_MAX] = {
 	[0] = {0x2, 0x6, 0x2, 0x2, 0x2, 0x28, 0x18, 0x18, 0x1, 0x1, 0x1, 0x8,
 	       0x8, 0x1, 0x3f},
@@ -549,6 +558,11 @@ static const struct mtk_smi_larb_gen mtk_smi_larb_mt2712 = {
 
 static const struct mtk_smi_larb_gen mtk_smi_larb_mt6768 = {
 	.config_port                = mtk_smi_larb_config_port_gen2_general,
+	.ostd                       = mtk_smi_larb_mt6768_ostd,
+};
+
+static const struct mtk_smi_larb_gen mtk_smi_larb_mt6768_rephone = {
+	.config_port = mtk_smi_larb_config_port_gen2_general,
 };
 
 static const struct mtk_smi_larb_gen mtk_smi_larb_mt6779 = {
@@ -875,6 +889,17 @@ static int rephone_larb_translation_init(struct platform_device *pdev)
 	return devm_device_add_group(dev, &rephone_larb_translation_group);
 }
 
+static const struct mtk_smi_larb_gen *mtk_smi_larb_get_data(struct device *dev)
+{
+	const struct mtk_smi_larb_gen *gen = of_device_get_match_data(dev);
+
+	/* Programming MT6768 outstanding limits regresses concurrent video on Rephone. */
+	if (gen == &mtk_smi_larb_mt6768 && of_machine_is_compatible("gigaset,rephone"))
+		return &mtk_smi_larb_mt6768_rephone;
+
+	return gen;
+}
+
 static int mtk_smi_larb_probe(struct platform_device *pdev)
 {
 	struct mtk_smi_larb *larb;
@@ -887,7 +912,7 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 
 	mutex_init(&larb->bind_lock);
 	larb->dev = dev;
-	larb->larb_gen = of_device_get_match_data(dev);
+	larb->larb_gen = mtk_smi_larb_get_data(dev);
 	larb->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(larb->base))
 		return PTR_ERR(larb->base);
