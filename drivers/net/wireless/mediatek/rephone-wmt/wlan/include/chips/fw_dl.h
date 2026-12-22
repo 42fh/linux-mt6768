@@ -301,6 +301,7 @@ enum ENUM_WLAN_POWER_ON_DOWNLOAD {
  */
 
 #if CFG_ENABLE_FW_DOWNLOAD
+u8 wlanPatchIsDownloaded(struct ADAPTER *adapter);
 uint32_t wlanGetDataMode(IN struct ADAPTER *prAdapter,
 	IN enum ENUM_IMG_DL_IDX_T eDlIdx, IN uint8_t ucFeatureSet);
 

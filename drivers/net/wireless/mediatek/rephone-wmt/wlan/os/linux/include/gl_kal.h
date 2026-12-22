@@ -1591,6 +1591,13 @@ void kalHandleAssocInfo(IN struct GLUE_INFO *prGlueInfo,
 			IN struct EVENT_ASSOC_INFO *prAssocInfo);
 
 #if CFG_ENABLE_FW_DOWNLOAD
+u32 kalFirmwareOpen(struct GLUE_INFO *glue, u8 **names);
+u32 kalFirmwareClose(struct GLUE_INFO *glue);
+u32 kalFirmwareLoad(struct GLUE_INFO *glue, void *buf, u32 offset, u32 *size);
+u32 kalFirmwareSize(struct GLUE_INFO *glue, u32 *size);
+void kalConstructDefaultFirmwarePrio(struct GLUE_INFO *glue, u8 **table, u8 **names,
+				     u8 *index, u8 limit);
+
 void *kalFirmwareImageMapping(IN struct GLUE_INFO
 			      *prGlueInfo,
 			      OUT void **ppvMapFileBuf,

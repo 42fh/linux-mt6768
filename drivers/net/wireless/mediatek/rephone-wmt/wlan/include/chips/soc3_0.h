@@ -285,32 +285,6 @@ void soc3_0_dump_mac_info(
 void soc3_0EnableInterrupt(
 	struct ADAPTER *prAdapter);
 
-void soc3_0EnableInterrupt(
-	struct ADAPTER *prAdapter);
-extern void kalConstructDefaultFirmwarePrio(
-				struct GLUE_INFO	*prGlueInfo,
-				uint8_t **apucNameTable,
-				uint8_t **apucName,
-				uint8_t *pucNameIdx,
-				uint8_t ucMaxNameIdx);
-
-extern uint32_t kalFirmwareOpen(
-				IN struct GLUE_INFO *prGlueInfo,
-				IN uint8_t **apucNameTable);
-
-
-extern uint32_t kalFirmwareSize(
-				IN struct GLUE_INFO *prGlueInfo,
-				OUT uint32_t *pu4Size);
-
-extern uint32_t kalFirmwareLoad(
-			IN struct GLUE_INFO *prGlueInfo,
-			OUT void *prBuf, IN uint32_t u4Offset,
-			OUT uint32_t *pu4Size);
-
-extern uint32_t kalFirmwareClose(
-			IN struct GLUE_INFO *prGlueInfo);
-
 extern void wlanWakeLockInit(
 	struct GLUE_INFO *prGlueInfo);
 
