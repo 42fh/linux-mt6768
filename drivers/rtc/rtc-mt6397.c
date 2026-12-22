@@ -39,26 +39,30 @@ static int mtk_rtc_write_trigger(struct mt6397_rtc *rtc)
 	return ret;
 }
 
-/* Local Rephone test: the vendor bootloader consumes PDN1 bit 13. */
+/* Rephone firmware checks this PDN1 flag when restarting into fastboot. */
+#define REPHONE_RTC_BOOTLOADER	BIT(13)
+
 static int rephone_rtc_reboot(struct notifier_block *nb,
 			      unsigned long action, void *command)
 {
 	struct mt6397_rtc *rtc = container_of(nb, struct mt6397_rtc, reboot_nb);
-	bool fastboot = command && !strcmp(command, "bootloader");
 	unsigned int pdn1;
+	bool fastboot;
 	int ret;
 
 	if (action != SYS_RESTART)
 		return NOTIFY_DONE;
 
+	fastboot = command && !strcmp(command, "bootloader");
 	mutex_lock(&rtc->lock);
-	ret = regmap_update_bits(rtc->regmap, rtc->addr_base + 0x2c,
-				 BIT(13), fastboot ? BIT(13) : 0);
+	ret = regmap_update_bits(rtc->regmap, rtc->addr_base + RTC_PDN1,
+				 REPHONE_RTC_BOOTLOADER,
+				 fastboot ? REPHONE_RTC_BOOTLOADER : 0);
 	if (!ret)
 		ret = mtk_rtc_write_trigger(rtc);
 	if (!ret)
-		ret = regmap_read(rtc->regmap, rtc->addr_base + 0x2c, &pdn1);
-	if (!ret && !!(pdn1 & BIT(13)) != fastboot)
+		ret = regmap_read(rtc->regmap, rtc->addr_base + RTC_PDN1, &pdn1);
+	if (!ret && !!(pdn1 & REPHONE_RTC_BOOTLOADER) != fastboot)
 		ret = -EIO;
 	mutex_unlock(&rtc->lock);
 
@@ -429,7 +433,6 @@ static int mtk_rtc_probe(struct platform_device *pdev)
 	}
 
 	return 0;
-
 }
 
 #ifdef CONFIG_PM_SLEEP
