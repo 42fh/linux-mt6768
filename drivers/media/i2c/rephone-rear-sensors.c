@@ -177,6 +177,15 @@ static int rear_power_off(struct device *dev)
 	return 0;
 }
 
+static void rear_disable_pm(struct device *dev)
+{
+	pm_runtime_disable(dev);
+	if (!pm_runtime_status_suspended(dev)) {
+		rear_power_off(dev);
+		pm_runtime_set_suspended(dev);
+	}
+}
+
 static int rear_program(struct rear_sensor *sensor)
 {
 	static const struct ov_reg no_pdaf[] = {
@@ -234,7 +243,8 @@ static int rear_set_control(struct v4l2_ctrl *ctrl)
 	}
 	ret = pm_runtime_get_if_in_use(dev);
 	if (ret <= 0)
-		return ret < 0 ? ret : 0;
+		return ret;
+
 	ret = rear_write(sensor, reg, ctrl->val >> 8);
 	if (!ret)
 		ret = rear_write(sensor, reg + 1, ctrl->val);
@@ -388,7 +398,7 @@ static int rear_get_power(struct rear_sensor *sensor)
 	struct device *dev = &sensor->client->dev;
 	int ret;
 
-	sensor->xclk = devm_clk_get(dev, "xclk");
+	sensor->xclk = devm_v4l2_sensor_clk_get(dev, "xclk");
 	if (IS_ERR(sensor->xclk))
 		return PTR_ERR(sensor->xclk);
 	sensor->parent = devm_clk_get(dev, "xclk-parent");
@@ -497,7 +507,7 @@ static int rear_probe(struct i2c_client *client)
 	ret = v4l2_async_register_subdev_sensor(&sensor->sd);
 	if (!ret)
 		return 0;
-	pm_runtime_disable(dev);
+	rear_disable_pm(dev);
 free_controls:
 	v4l2_ctrl_handler_free(&sensor->controls);
 	media_entity_cleanup(&sensor->sd.entity);
@@ -512,7 +522,7 @@ static void rear_remove(struct i2c_client *client)
 
 	v4l2_async_unregister_subdev(&sensor->sd);
 	rear_s_stream(&sensor->sd, 0);
-	pm_runtime_disable(&client->dev);
+	rear_disable_pm(&client->dev);
 	v4l2_ctrl_handler_free(&sensor->controls);
 	media_entity_cleanup(&sensor->sd.entity);
 	mutex_destroy(&sensor->lock);
