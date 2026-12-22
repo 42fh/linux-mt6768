@@ -11541,6 +11541,13 @@ L:	platform-driver-x86@vger.kernel.org
 S:	Maintained
 F:	drivers/platform/x86/gigabyte-wmi.c
 
+GIGASET REPHONE FINGERPRINT READER
+L:	linux-mediatek@lists.infradead.org (moderated for non-subscribers)
+S:	Odd Fixes
+F:	Documentation/devicetree/bindings/input/gigaset,rephone-fingerprint.yaml
+F:	arch/arm64/boot/dts/mediatek/mt6768-gigaset-rephone-ft93xx.dts
+F:	drivers/misc/rephone/ft93xx-id.c
+
 GL.INET GL-E750 MCU BATTERY DRIVER
 M:	Serv Pol <servpol@tuta.io>
 L:	linux-pm@vger.kernel.org
