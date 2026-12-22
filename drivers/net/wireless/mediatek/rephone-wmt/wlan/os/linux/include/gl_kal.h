@@ -1797,7 +1797,7 @@ kalUpdateRSSI(IN struct GLUE_INFO *prGlueInfo,
 /*----------------------------------------------------------------------------*/
 u_int8_t kalInitIOBuffer(u_int8_t is_pre_alloc);
 
-void kalUninitIOBuffer(void);
+void kal_free_io_buffer(void);
 
 void *kalAllocateIOBuffer(IN uint32_t u4AllocSize);
 

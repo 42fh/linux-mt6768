@@ -5956,7 +5956,7 @@ u_int8_t kalInitIOBuffer(u_int8_t is_pre_alloc)
  *           none
  */
 /*----------------------------------------------------------------------------*/
-void kalUninitIOBuffer(void)
+void kal_free_io_buffer(void)
 {
 	kfree(pvIoBuffer);
 

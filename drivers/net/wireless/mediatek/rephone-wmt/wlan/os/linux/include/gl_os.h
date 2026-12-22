@@ -1302,8 +1302,8 @@ int32_t procCreateFsEntry(struct GLUE_INFO *prGlueInfo);
 int32_t procRemoveProcfs(void);
 
 
-int32_t procInitFs(void);
-int32_t procUninitProcFs(void);
+int wlan_procfs_init(void);
+void wlan_procfs_exit(void);
 
 
 
@@ -1316,8 +1316,8 @@ int sysFwLogInit(void);
 void sysFwLogUninit(void);
 int32_t sysCreateFsEntry(struct GLUE_INFO *prGlueInfo);
 int32_t sysRemoveSysfs(void);
-int32_t sysInitFs(void);
-int32_t sysUninitSysFs(void);
+int wlan_sysfs_init(void);
+void wlan_sysfs_exit(void);
 void sysMacAddrOverride(uint8_t *prMacAddr);
 void sysInitWifiVer(void);
 #endif /* WLAN_INCLUDE_SYS */

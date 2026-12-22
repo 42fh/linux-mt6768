@@ -3212,7 +3212,7 @@ static void wlanCreateWirelessDevice(void)
 		if (!prWdev[u4Idx]) {
 			DBGLOG(INIT, ERROR,
 				"Allocating memory to wireless_dev context failed\n");
-			return;
+			goto free_wdev;
 		}
 		prWdev[u4Idx]->iftype = NL80211_IFTYPE_STATION;
 	}
@@ -6936,15 +6936,20 @@ static int initWlan(void)
 #endif
 
 #if WLAN_INCLUDE_PROC
-	procInitFs();
+	ret = wlan_procfs_init();
+	if (ret)
+		goto err_io;
 #endif
 #if WLAN_INCLUDE_SYS
-	sysInitFs();
+	ret = wlan_sysfs_init();
+	if (ret)
+		goto err_proc;
 #endif
 
+	ret = -ENOMEM;
 	wlanCreateWirelessDevice();
 	if (gprWdev[0] == NULL)
-		return -ENOMEM;
+		goto err_sysfs;
 
 	WIPHY_PRIV(wlanGetWiphy(), prGlueInfo);
 	if (gprWdev[0])
@@ -6973,17 +6978,8 @@ static int initWlan(void)
 	mtk_wcn_wmt_mpu_lock_release();
 #endif
 
-	if (ret == -EIO) {
-  wlanDestroyAllWdev();
-#if WLAN_INCLUDE_PROC
-  procUninitProcFs();
-#endif
-#if WLAN_INCLUDE_SYS
-  sysUninitSysFs();
-#endif
-		kalUninitIOBuffer();
-		return ret;
-	}
+	if (ret)
+		goto err_wdev;
 #if (CFG_CHIP_RESET_SUPPORT)
 	glResetInit(prGlueInfo);
 #endif
@@ -7021,6 +7017,20 @@ static int initWlan(void)
 	g_u4WlanInitFlag = 1;
 	DBGLOG(INIT, INFO, "initWlan::End\n");
 
+	return ret;
+
+err_wdev:
+	wlanDestroyAllWdev();
+err_sysfs:
+#if WLAN_INCLUDE_SYS
+	wlan_sysfs_exit();
+err_proc:
+#endif
+#if WLAN_INCLUDE_PROC
+	wlan_procfs_exit();
+err_io:
+#endif
+	kal_free_io_buffer();
 	return ret;
 }				/* end of initWlan() */
 
@@ -7088,7 +7098,7 @@ static void exitWlan(void)
 #endif
 
 	/* free pre-allocated memory */
-	kalUninitIOBuffer();
+	kal_free_io_buffer();
 
 	/* For single wiphy case, it's hardly to free wdev & wiphy in 2 func.
 	 * So that, use wlanDestroyAllWdev to replace wlanDestroyWirelessDevice
@@ -7097,10 +7107,10 @@ static void exitWlan(void)
 	wlanDestroyAllWdev();
 
 #if WLAN_INCLUDE_PROC
-	procUninitProcFs();
+	wlan_procfs_exit();
 #endif
 #if WLAN_INCLUDE_SYS
-	sysUninitSysFs();
+	wlan_sysfs_exit();
 #endif
 #if defined(UT_TEST_MODE) && defined(CFG_BUILD_X86_PLATFORM)
 	kfree((const void *)gConEmiPhyBase);

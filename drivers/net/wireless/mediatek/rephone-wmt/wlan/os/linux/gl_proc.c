@@ -1397,7 +1397,7 @@ static const struct proc_ops cal_result_ops = {
 };
 #endif /*(CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)*/
 
-int32_t procInitFs(void)
+int wlan_procfs_init(void)
 {
 	struct proc_dir_entry *prEntry;
 
@@ -1424,7 +1424,7 @@ int32_t procInitFs(void)
 	    proc_create(PROC_DBG_LEVEL_NAME, 0664, gprProcRoot, &dbglevel_ops);
 	if (prEntry == NULL) {
 		pr_err("Unable to create /proc entry dbgLevel\n\r");
-		return -1;
+		goto err_remove;
 	}
 	proc_set_user(prEntry, KUIDT_INIT(PROC_UID_SHELL),
 		      KGIDT_INIT(PROC_GID_WIFI));
@@ -1434,7 +1434,7 @@ int32_t procInitFs(void)
 	if (prEntry == NULL) {
 		DBGLOG(INIT, ERROR, "Unable to create /proc entry %s/n",
 		       PROC_AUTO_PERF_CFG);
-		return -1;
+		goto err_remove;
 	}
 	proc_set_user(prEntry, KUIDT_INIT(PROC_UID_SHELL),
 		      KGIDT_INIT(PROC_GID_WIFI));
@@ -1445,7 +1445,7 @@ int32_t procInitFs(void)
 	if (prEntry == NULL) {
 		DBGLOG(INIT, ERROR, "Unable to create /twt smart entry %s/n",
 		       PROC_TWT_SMART);
-		return -1;
+		goto err_remove;
 	}
 	proc_set_user(prEntry, KUIDT_INIT(PROC_UID_SHELL),
 		      KGIDT_INIT(PROC_GID_WIFI));
@@ -1470,62 +1470,22 @@ int32_t procInitFs(void)
 	if (prEntry == NULL) {
 		DBGLOG(INIT, ERROR, "Unable to create /proc entry %s/n",
 				PROC_CAL_RESULT);
-		return -1;
+		goto err_remove;
 	}
 	proc_set_user(prEntry, KUIDT_INIT(PROC_UID_SHELL),
 					KGIDT_INIT(PROC_GID_WIFI));
 #endif /*(CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)*/
 
 	return 0;
-}				/* end of procInitProcfs() */
 
-int32_t procUninitProcFs(void)
+err_remove:
+	wlan_procfs_exit();
+	return -ENOMEM;
+}
+
+void wlan_procfs_exit(void)
 {
-#if KERNEL_VERSION(3, 9, 0) <= LINUX_VERSION_CODE
-
-#if (CFG_TWT_SMART_STA == 1)
-	remove_proc_subtree(PROC_TWT_SMART, gprProcRoot);
-
-	g_TwtSmartStaCtrl.fgTwtSmartStaActivated = FALSE;
-	g_TwtSmartStaCtrl.fgTwtSmartStaReq = FALSE;
-	g_TwtSmartStaCtrl.fgTwtSmartStaTeardownReq = FALSE;
-	g_TwtSmartStaCtrl.ucBssIndex = 0;
-	g_TwtSmartStaCtrl.ucFlowId = 0;
-	g_TwtSmartStaCtrl.u4CurTp = 0;
-	g_TwtSmartStaCtrl.u4LastTp = 0;
-	g_TwtSmartStaCtrl.u4TwtSwitch == 0;
-	g_TwtSmartStaCtrl.eState = TWT_SMART_STA_STATE_IDLE;
-#endif
-
-#if (CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)
-	remove_proc_subtree(PROC_CAL_RESULT, gprProcRoot);
-#endif /*(CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)*/
-
-	remove_proc_subtree(PROC_AUTO_PERF_CFG, gprProcRoot);
-	remove_proc_subtree(PROC_DBG_LEVEL_NAME, gprProcRoot);
-
-	/*
-	 * move PROC_ROOT_NAME to last since it's root directory of the others
-	 * incorrect sequence would cause use-after-free error
-	 */
 	remove_proc_subtree(PROC_ROOT_NAME, init_net.proc_net);
-#else
-
-#if (CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)
-	remove_proc_entry(PROC_CAL_RESULT, gprProcRoot);
-#endif /*(CFG_SUPPORT_PRE_ON_PHY_ACTION == 1)*/
-
-	remove_proc_entry(PROC_AUTO_PERF_CFG, gprProcRoot);
-	remove_proc_entry(PROC_DBG_LEVEL_NAME, gprProcRoot);
-
-	/*
-	 * move PROC_ROOT_NAME to last since it's root directory of the others
-	 * incorrect sequence would cause use-after-free error
-	 */
-	remove_proc_entry(PROC_ROOT_NAME, init_net.proc_net);
-#endif
-
-	return 0;
 }
 
 /*----------------------------------------------------------------------------*/

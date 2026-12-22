@@ -1076,13 +1076,13 @@ int32_t sysRemoveSysfs(void)
 	return 0;
 }
 
-int32_t sysInitFs(void)
+int wlan_sysfs_init(void)
 {
 	DBGLOG(INIT, INFO, "[%s]\n", __func__);
 
 	wifi_kobj = kobject_create_and_add("wifi", NULL);
-	kobject_get(wifi_kobj);
-	kobject_uevent(wifi_kobj, KOBJ_ADD);
+	if (!wifi_kobj)
+		return -ENOMEM;
 
 	sysInitMacAddr();
 	/*sysInitWifiVer();*/
@@ -1101,7 +1101,7 @@ int32_t sysInitFs(void)
 	return 0;
 }
 
-int32_t sysUninitSysFs(void)
+void wlan_sysfs_exit(void)
 {
 	DBGLOG(INIT, TRACE, "[%s]\n", __func__);
 
@@ -1119,11 +1119,9 @@ int32_t sysUninitSysFs(void)
 	sysUninitCableInfo();
 #endif
 
+	kobject_del(wifi_kobj);
 	kobject_put(wifi_kobj);
-	kobject_uevent(wifi_kobj, KOBJ_REMOVE);
 	wifi_kobj = NULL;
-
-	return 0;
 }
 
 void sysMacAddrOverride(uint8_t *prMacAddr)
