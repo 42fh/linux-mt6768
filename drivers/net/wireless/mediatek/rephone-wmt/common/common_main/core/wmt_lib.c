@@ -1869,13 +1869,6 @@ VOID wmt_lib_set_adie_workable(UINT32 workable)
 	atomic_set(&g_AdieWorkable, ((workable > 0) ? 1 : 0));
 }
 
-PUINT8 wmt_lib_def_patch_name(VOID)
-{
-	WMT_INFO_FUNC("wmt-lib: use default patch name (%s)\n", gDevWmt.cPatchName);
-	return gDevWmt.cPatchName;
-}
-
-
 MTK_WCN_BOOL wmt_lib_is_therm_ctrl_support(ENUM_WMTTHERM_TYPE_T eType)
 {
 	MTK_WCN_BOOL bIsSupportTherm = MTK_WCN_BOOL_TRUE;

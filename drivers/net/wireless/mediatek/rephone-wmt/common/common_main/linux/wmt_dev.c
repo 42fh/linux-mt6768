@@ -369,56 +369,13 @@ VOID wmt_dev_patch_info_free(VOID)
 	wmt_lib_set_patch_info(NULL);
 }
 
-MTK_WCN_BOOL wmt_dev_is_file_exist(PUINT8 pFileName)
-{
-	INT32 iRet = 0;
-	osal_firmware *fw = NULL;
-
-	if (pFileName == NULL) {
-		WMT_ERR_FUNC("invalid file name pointer(%p)\n", pFileName);
-		return MTK_WCN_BOOL_FALSE;
-	}
-
-	if (osal_strlen(pFileName) < osal_strlen(defaultPatchName)) {
-		WMT_ERR_FUNC("invalid file name(%s)\n", pFileName);
-		return MTK_WCN_BOOL_FALSE;
-	}
-
-	iRet = request_firmware((const struct firmware **)&fw, pFileName, NULL);
-	if (iRet != 0) {
-		WMT_ERR_FUNC("failed to open or read!(%s)\n", pFileName);
-		release_firmware(fw);
-		return MTK_WCN_BOOL_FALSE;
-	}
-	release_firmware(fw);
-	return true;
-}
-
 static ULONG count_last_access_sdio;
-static ULONG count_last_access_btif;
-static ULONG count_last_access_uart;
 static ULONG jiffies_last_poll;
 
 static INT32 wmt_dev_tra_sdio_update(VOID)
 {
 	count_last_access_sdio += 1;
 	/* WMT_INFO_FUNC("jiffies_last_access_sdio: jiffies = %ul\n", jiffies); */
-
-	return 0;
-}
-
-extern INT32 wmt_dev_tra_bitf_update(VOID)
-{
-	count_last_access_btif += 1;
-	/* WMT_INFO_FUNC("jiffies_last_access_btif: jiffies = %ul\n", jiffies); */
-
-	return 0;
-}
-
-extern INT32 wmt_dev_tra_uart_update(VOID)
-{
-	count_last_access_uart += 1;
-	/* WMT_INFO_FUNC("jiffies_last_access_btif: jiffies = %ul\n", jiffies); */
 
 	return 0;
 }

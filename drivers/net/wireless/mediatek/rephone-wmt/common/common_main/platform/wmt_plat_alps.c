@@ -423,11 +423,6 @@ INT32 wmt_plat_sdio_ctrl(WMT_SDIO_SLOT_NUM sdioPortType, ENUM_FUNC_STATE on)
 	return board_sdio_ctrl(sdioPortType, (on == FUNC_OFF) ? 0 : 1);
 }
 
-INT32 wmt_plat_irq_ctrl(ENUM_FUNC_STATE state)
-{
-	return -1;
-}
-
 static INT32 wmt_plat_dump_pin_conf(VOID)
 {
 	WMT_DBG_FUNC("[WMT-PLAT]=>dump wmt pin configuration start<=\n");
@@ -595,11 +590,6 @@ INT32 wmt_plat_pwr_ctrl(ENUM_FUNC_STATE state)
 	}
 
 	return ret;
-}
-
-INT32 wmt_plat_ps_ctrl(ENUM_FUNC_STATE state)
-{
-	return -1;
 }
 
 INT32 wmt_plat_eirq_ctrl(ENUM_PIN_ID id, ENUM_PIN_STATE state)
