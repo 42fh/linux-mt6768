@@ -660,14 +660,19 @@ const __be32 *of_translate_dma_region(struct device_node *dev, const __be32 *pro
 				      phys_addr_t *start, size_t *length)
 {
 	struct device_node *parent __free(device_node) = __of_get_dma_parent(dev);
+	const struct of_bus *bus;
 	u64 address, size;
 	int na, ns;
 
 	if (!parent)
 		return NULL;
 
-	na = of_bus_n_addr_cells(parent);
-	ns = of_bus_n_size_cells(parent);
+	bus = of_match_bus(parent);
+	if (!bus)
+		return NULL;
+
+	/* Use the same cell counts as __of_translate_address(). */
+	bus->count_cells(dev, &na, &ns);
 	if (!OF_CHECK_COUNTS(na, ns) || end - prop < na || end - prop - na < ns)
 		return NULL;
 
