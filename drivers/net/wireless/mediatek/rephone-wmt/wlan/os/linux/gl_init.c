@@ -6957,15 +6957,19 @@ static int initWlan(void)
 
 	gPrDev = NULL;
 
-#if CFG_MTK_ANDROID_WMT && (CFG_SUPPORT_CONNINFRA == 0) && !defined(REPHONE_NATIVE_CONSYS)
-	mtk_wcn_wmt_mpu_lock_aquire();
+#ifdef CFG_MTK_CONNSYS_DEDICATED_LOG_PATH
+	ret = fw_log_wifi_inf_init();
+	if (ret)
+		goto err_wdev;
+#if WLAN_INCLUDE_SYS
+	ret = wlan_fw_log_init();
+	if (ret)
+		goto err_fw_log;
+#endif
 #endif
 
-#ifdef CFG_MTK_CONNSYS_DEDICATED_LOG_PATH
-	fw_log_wifi_inf_init();
-#if WLAN_INCLUDE_SYS
-	sysFwLogInit();
-#endif
+#if CFG_MTK_ANDROID_WMT && (CFG_SUPPORT_CONNINFRA == 0) && !defined(REPHONE_NATIVE_CONSYS)
+	mtk_wcn_wmt_mpu_lock_aquire();
 #endif
 
 	ret = ((glRegisterBus(wlanProbe,
@@ -6979,7 +6983,7 @@ static int initWlan(void)
 #endif
 
 	if (ret)
-		goto err_wdev;
+		goto err_bus;
 #if (CFG_CHIP_RESET_SUPPORT)
 	glResetInit(prGlueInfo);
 #endif
@@ -7019,7 +7023,15 @@ static int initWlan(void)
 
 	return ret;
 
+err_bus:
+#ifdef CFG_MTK_CONNSYS_DEDICATED_LOG_PATH
+#if WLAN_INCLUDE_SYS
+	wlan_fw_log_exit();
+err_fw_log:
+#endif
+	fw_log_wifi_inf_deinit();
 err_wdev:
+#endif
 	wlanDestroyAllWdev();
 err_sysfs:
 #if WLAN_INCLUDE_SYS
@@ -7091,10 +7103,10 @@ static void exitWlan(void)
 	glUnregisterBus(wlanRemove);
 
 #ifdef CFG_MTK_CONNSYS_DEDICATED_LOG_PATH
-	fw_log_wifi_inf_deinit();
 #if WLAN_INCLUDE_SYS
-	sysFwLogUninit();
+	wlan_fw_log_exit();
 #endif
+	fw_log_wifi_inf_deinit();
 #endif
 
 	/* free pre-allocated memory */

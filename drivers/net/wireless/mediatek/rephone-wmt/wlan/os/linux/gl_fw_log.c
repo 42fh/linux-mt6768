@@ -28,6 +28,7 @@ static long fw_log_wifi_compat_ioctl(struct file *filp, unsigned int cmd,
 #endif
 
 const struct file_operations fw_log_wifi_fops = {
+	.owner = THIS_MODULE,
 	.open = fw_log_wifi_open,
 	.release = fw_log_wifi_release,
 	.read = fw_log_wifi_read,

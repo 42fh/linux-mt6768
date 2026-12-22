@@ -39,11 +39,6 @@
 #include <linux/init.h>
 
 #if WLAN_INCLUDE_SYS
-#define SYS_FW_LOG_SUPPORT 1
-#if SYS_FW_LOG_SUPPORT
-#define FW_LOG_WIFI_WTF_INF_NAME "fw_log_wifi_write_log_to_file"
-#endif
-
 /*******************************************************************************
  *                              C O N S T A N T S
  *******************************************************************************
@@ -54,31 +49,6 @@
 #define CABLE_STATUS_PLUG_IN 1
 #define CABLE_STATUS_PULL_OUT 2
 #endif
-/*******************************************************************************
- *                             D A T A   T Y P E S
- *******************************************************************************
- */
-
-#if SYS_FW_LOG_SUPPORT
-struct fw_log_wifi_WtF_interface {
-	struct cdev cdev;
-	dev_t devno;
-	struct class *driver_class;
-	struct device *class_dev;
-	int32_t fgIsAllowFWLogDump;
-	wait_queue_head_t wq;
-};
-
-struct fw_log_wifi_WtF_interface fw_log_wifi_WtF_inf;
-
-static unsigned int fw_log_wifi_WtF_poll(struct file *filp, poll_table *wait);
-
-const struct file_operations fw_log_wifi_WtF_fops = {
-	.poll = fw_log_wifi_WtF_poll,
-};
-
-#endif
-
 /*******************************************************************************
  *                            P U B L I C   D A T A
  *******************************************************************************
@@ -101,9 +71,7 @@ static int32_t g_i4PM = -1;
 static int32_t g_i4Ant = -1;
 static char acVerInfo[MTK_INFO_MAX_SIZE];
 static char acSoftAPInfo[MTK_INFO_MAX_SIZE];
-#if SYS_FW_LOG_SUPPORT
-static int32_t i4DumpInProgress;
-#endif
+static bool dump_in_progress;
 
 static char acFeatureInfo[MTK_INFO_MAX_SIZE];
 static uint8_t aucSolutionProvider[] = "MTK";
@@ -303,150 +271,98 @@ static ssize_t ant_store(
 	return (i4Ret == 0) ? count : 0;
 }
 
-#if SYS_FW_LOG_SUPPORT
-static unsigned int fw_log_wifi_WtF_poll(struct file *filp, poll_table *wait)
-{
-	struct fw_log_wifi_WtF_interface *prWtFInf = &fw_log_wifi_WtF_inf;
+#ifdef CFG_MTK_CONNSYS_DEDICATED_LOG_PATH
+#define FW_LOG_NAME "fw_log_wifi_write_log_to_file"
 
-	poll_wait(filp, &prWtFInf->wq, wait);
-	if (prWtFInf->fgIsAllowFWLogDump) {
-		DBGLOG(INIT, INFO, "Write FW log to file!");
-		return POLLIN|POLLRDNORM;
-	}
-	return 0;
+static DECLARE_WAIT_QUEUE_HEAD(fw_log_wait);
+static struct cdev fw_log_cdev;
+static struct class *fw_log_class;
+static dev_t fw_log_dev;
+
+static __poll_t fw_log_poll(struct file *file, poll_table *wait)
+{
+	poll_wait(file, &fw_log_wait, wait);
+
+	return READ_ONCE(dump_in_progress) ? EPOLLIN | EPOLLRDNORM : 0;
 }
 
-void fw_log_wifi_write_log_to_file(int32_t i4DumpInProgress)
+static const struct file_operations fw_log_fops = {
+	.owner = THIS_MODULE,
+	.poll = fw_log_poll,
+};
+
+int wlan_fw_log_init(void)
 {
-	struct fw_log_wifi_WtF_interface *prWtFInf = &fw_log_wifi_WtF_inf;
+	struct device *dev;
+	int ret;
 
-	wake_up_interruptible(&prWtFInf->wq);
-	prWtFInf->fgIsAllowFWLogDump = i4DumpInProgress;
-}
-
-int sysFwLogInit(void)
-{
-	struct fw_log_wifi_WtF_interface *prWtFInf = &fw_log_wifi_WtF_inf;
-	int ret = 0;
-
-	ret = alloc_chrdev_region(&prWtFInf->devno, 0, 1,
-		FW_LOG_WIFI_WTF_INF_NAME);
-	if (ret) {
-		DBGLOG(INIT, ERROR,
-			"alloc_chrdev_region failed, ret: %d\n",
-			ret);
-		goto return_fn;
-	}
-
-	cdev_init(&prWtFInf->cdev, &fw_log_wifi_WtF_fops);
-	prWtFInf->cdev.owner = THIS_MODULE;
-
-	ret = cdev_add(&prWtFInf->cdev, prWtFInf->devno, 1);
-	if (ret) {
-		DBGLOG(INIT, ERROR,
-			"cdev_add failed, ret: %d\n",
-			ret);
-		goto unregister_chrdev_region;
-	}
-
-	prWtFInf->driver_class = KAL_CLASS_CREATE(FW_LOG_WIFI_WTF_INF_NAME);
-	if (IS_ERR(prWtFInf->driver_class)) {
-		DBGLOG(INIT, ERROR,
-			"class_create failed, ret: %d\n",
-			ret);
-		ret = PTR_ERR(prWtFInf->driver_class);
-		goto cdev_del;
-	}
-
-	prWtFInf->class_dev = device_create(prWtFInf->driver_class,
-		NULL, prWtFInf->devno, NULL, FW_LOG_WIFI_WTF_INF_NAME);
-	if (IS_ERR(prWtFInf->class_dev)) {
-		ret = PTR_ERR(prWtFInf->class_dev);
-		DBGLOG(INIT, ERROR,
-			"class_device_create failed, ret: %d\n",
-			ret);
-		goto class_destroy;
-	}
-
-	prWtFInf->fgIsAllowFWLogDump = 0;
-	init_waitqueue_head(&prWtFInf->wq);
-
-	goto return_fn;
-
-class_destroy:
-	class_destroy(prWtFInf->driver_class);
-cdev_del:
-	cdev_del(&prWtFInf->cdev);
-unregister_chrdev_region:
-	unregister_chrdev_region(prWtFInf->devno, 1);
-return_fn:
+	ret = alloc_chrdev_region(&fw_log_dev, 0, 1, FW_LOG_NAME);
 	if (ret)
-		DBGLOG(INIT, ERROR, "ret: %d\n",
-			ret);
+		return ret;
 
+	fw_log_class = class_create(FW_LOG_NAME);
+	if (IS_ERR(fw_log_class)) {
+		ret = PTR_ERR(fw_log_class);
+		goto err_region;
+	}
+
+	cdev_init(&fw_log_cdev, &fw_log_fops);
+	fw_log_cdev.owner = THIS_MODULE;
+	ret = cdev_add(&fw_log_cdev, fw_log_dev, 1);
+	if (ret)
+		goto err_class;
+
+	dev = device_create(fw_log_class, NULL, fw_log_dev, NULL, FW_LOG_NAME);
+	if (IS_ERR(dev)) {
+		ret = PTR_ERR(dev);
+		goto err_cdev;
+	}
+
+	return 0;
+
+err_cdev:
+	cdev_del(&fw_log_cdev);
+err_class:
+	class_destroy(fw_log_class);
+err_region:
+	unregister_chrdev_region(fw_log_dev, 1);
 	return ret;
 }
 
-void sysFwLogUninit(void)
+void wlan_fw_log_exit(void)
 {
-	struct fw_log_wifi_WtF_interface *prWtFInf = &fw_log_wifi_WtF_inf;
-
-	device_destroy(prWtFInf->driver_class, prWtFInf->devno);
-	class_destroy(prWtFInf->driver_class);
-	cdev_del(&prWtFInf->cdev);
-	kfree(&prWtFInf->cdev);
-	unregister_chrdev_region(prWtFInf->devno, 1);
-}
-
-static ssize_t logDumpStatus_show(
-	struct kobject *kobj,
-	struct kobj_attribute *attr,
-	char *buf)
-{
-	return snprintf(buf,
-		sizeof(i4DumpInProgress),
-		"%d", i4DumpInProgress);
-}
-
-static ssize_t logDumpStatus_store(
-	struct kobject *kobj,
-	struct kobj_attribute *attr,
-	const char *buf,
-	size_t count)
-{
-	int32_t i4Ret = 0;
-	int32_t i4Value = 0;
-
-	i4Ret = kstrtouint(buf, 10, &i4Value);
-
-	if (i4Ret)
-		DBGLOG(INIT, ERROR,
-			"sscanf dump status fail u4Ret=%d\n", i4Ret);
-	else {
-		switch (i4Value) {
-		case 0:
-			DBGLOG(INIT, TRACE,
-				"Write fw log to file done.\n");
-			i4DumpInProgress = i4Value;
-			fw_log_wifi_write_log_to_file(i4DumpInProgress);
-			break;
-		case 1:
-			DBGLOG(INIT, TRACE,
-				"Write fw log to file start.\n");
-			i4DumpInProgress = i4Value;
-			fw_log_wifi_write_log_to_file(i4DumpInProgress);
-			break;
-
-		default:
-			DBGLOG(INIT, ERROR,
-				"Unknown status mac format fail u4Ret=%d\n",
-				i4Ret);
-		}
-	}
-
-	return (i4Ret == 0) ? count : 0;
+	device_destroy(fw_log_class, fw_log_dev);
+	cdev_del(&fw_log_cdev);
+	class_destroy(fw_log_class);
+	unregister_chrdev_region(fw_log_dev, 1);
 }
 #endif
+
+static ssize_t dump_in_progress_show(struct kobject *kobj,
+				     struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", READ_ONCE(dump_in_progress));
+}
+
+static ssize_t dump_in_progress_store(struct kobject *kobj,
+				      struct kobj_attribute *attr,
+				      const char *buf, size_t count)
+{
+	unsigned int value;
+	int ret;
+
+	ret = kstrtouint(buf, 10, &value);
+	if (ret)
+		return ret;
+	if (value > 1)
+		return -EINVAL;
+
+	WRITE_ONCE(dump_in_progress, value);
+#ifdef CFG_MTK_CONNSYS_DEDICATED_LOG_PATH
+	wake_up_interruptible(&fw_log_wait);
+#endif
+	return count;
+}
 
 static ssize_t feature_show(
 	struct kobject *kobj,
@@ -535,11 +451,8 @@ static struct kobj_attribute memdump_attr
 static struct kobj_attribute ant_attr
 	= __ATTR(ant, 0664, ant_show, ant_store);
 
-#if SYS_FW_LOG_SUPPORT
-static struct kobj_attribute logver_attr
-	= __ATTR(dump_in_progress, 0664,
-	logDumpStatus_show, logDumpStatus_store);
-#endif
+static struct kobj_attribute logver_attr =
+	__ATTR(dump_in_progress, 0664, dump_in_progress_show, dump_in_progress_store);
 
 static struct kobj_attribute feature_attr
 	= __ATTR(feature, 0664, feature_show, NULL);
@@ -870,33 +783,15 @@ void sysUninitAnt(void)
 	sysfs_remove_file(wifi_kobj, &ant_attr.attr);
 }
 
-#if SYS_FW_LOG_SUPPORT
-void sysInitDumpInProgress(void)
+static int dump_attribute_create(void)
 {
-	int32_t i4Ret = 0;
-
-	if (!wifi_kobj) {
-		DBGLOG(INIT, ERROR, "wifi_kobj is null\n");
-		return;
-	}
-
-	i4Ret = sysfs_create_file(wifi_kobj, &logver_attr.attr);
-	if (i4Ret)
-		DBGLOG(INIT, ERROR,
-			"Unable to create dump_in_progress entry\n");
+	return sysfs_create_file(wifi_kobj, &logver_attr.attr);
 }
 
-void sysUninitDumpInProgress(void)
+static void dump_attribute_remove(void)
 {
-	if (!wifi_kobj) {
-		DBGLOG(INIT, ERROR, "wifi_kobj is null\n");
-		return;
-	}
-
 	sysfs_remove_file(wifi_kobj, &logver_attr.attr);
 }
-#endif
-
 
 struct FS_SW_ILD_T sw_feature_set_table[] = {
 	{FS_SW_PNO_ID, FS_SW_PNO_LEN,
@@ -1078,11 +973,21 @@ int32_t sysRemoveSysfs(void)
 
 int wlan_sysfs_init(void)
 {
+	int ret;
+
 	DBGLOG(INIT, INFO, "[%s]\n", __func__);
 
 	wifi_kobj = kobject_create_and_add("wifi", NULL);
 	if (!wifi_kobj)
 		return -ENOMEM;
+
+	ret = dump_attribute_create();
+	if (ret) {
+		kobject_del(wifi_kobj);
+		kobject_put(wifi_kobj);
+		wifi_kobj = NULL;
+		return ret;
+	}
 
 	sysInitMacAddr();
 	/*sysInitWifiVer();*/
@@ -1090,9 +995,6 @@ int wlan_sysfs_init(void)
 	sysInitPM();
 	sysInitMemdump();
 	sysInitAnt();
-#if SYS_FW_LOG_SUPPORT
-	sysInitDumpInProgress();
-#endif
 	sysInitFeature();
 #if CFG_SUPPORT_CABLE_DETECT
 	sysInitCableInfo();
@@ -1111,9 +1013,7 @@ void wlan_sysfs_exit(void)
 	sysUninitWifiVer();
 	sysUninitMacAddr();
 	sysUninitAnt();
-#if SYS_FW_LOG_SUPPORT
-	sysUninitDumpInProgress();
-#endif
+	dump_attribute_remove();
 	sysUninitFeature();
 #if CFG_SUPPORT_CABLE_DETECT
 	sysUninitCableInfo();

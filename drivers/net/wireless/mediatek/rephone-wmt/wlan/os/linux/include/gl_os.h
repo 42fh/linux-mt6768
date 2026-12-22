@@ -1312,8 +1312,10 @@ int32_t procInitProcfs(struct net_device *prDev,
 #endif /* WLAN_INCLUDE_PROC */
 
 #if WLAN_INCLUDE_SYS
-int sysFwLogInit(void);
-void sysFwLogUninit(void);
+#ifdef CFG_MTK_CONNSYS_DEDICATED_LOG_PATH
+int wlan_fw_log_init(void);
+void wlan_fw_log_exit(void);
+#endif
 int32_t sysCreateFsEntry(struct GLUE_INFO *prGlueInfo);
 int32_t sysRemoveSysfs(void);
 int wlan_sysfs_init(void);
