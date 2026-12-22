@@ -7,6 +7,7 @@
  *         Louis Yu <louis.yu@mediatek.com>
  */
 
+#include <linux/cleanup.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
@@ -1421,19 +1422,17 @@ static void mtk_thermal_release_periodic_ts(struct mtk_thermal *mt,
 	writel((tmp & (~0x10e)), mt->thermal_base + TEMP_MSRCTL1);
 }
 
-static void mtk_thermal_unmap(void *base)
-{
-	iounmap(base);
-}
+DEFINE_FREE(mtk_thermal_iounmap, void __iomem *,
+	if (_T)
+		iounmap(_T))
 
 static int mtk_thermal_probe(struct platform_device *pdev)
 {
 	int ret, i, ctrl_id;
-	struct device_node *auxadc, *apmixedsys, *np = pdev->dev.of_node;
+	struct device_node *np = pdev->dev.of_node;
 	struct mtk_thermal *mt;
 	u64 auxadc_phys_base, apmixed_phys_base;
 	struct thermal_zone_device *tzdev;
-	void __iomem *apmixed_base, *auxadc_base;
 
 	mt = devm_kzalloc_obj(&pdev->dev, *mt);
 	if (!mt)
@@ -1453,55 +1452,32 @@ static int mtk_thermal_probe(struct platform_device *pdev)
 
 	mt->dev = &pdev->dev;
 
-	auxadc = of_parse_phandle(np, "mediatek,auxadc", 0);
-	if (!auxadc) {
-		dev_err(&pdev->dev, "missing auxadc node\n");
-		return -ENODEV;
-	}
+	struct device_node *auxadc __free(device_node) =
+		of_parse_phandle(np, "mediatek,auxadc", 0);
+	if (!auxadc)
+		return dev_err_probe(&pdev->dev, -ENODEV, "missing auxadc node\n");
 
-	auxadc_base = of_iomap(auxadc, 0);
-	if (!auxadc_base) {
-		of_node_put(auxadc);
+	/* Both register blocks are shared and only accessed during probe. */
+	void __iomem *auxadc_base __free(mtk_thermal_iounmap) = of_iomap(auxadc, 0);
+	if (!auxadc_base)
 		return -ENOMEM;
-	}
-	ret = devm_add_action_or_reset(&pdev->dev, mtk_thermal_unmap, auxadc_base);
-	if (ret) {
-		of_node_put(auxadc);
-		return ret;
-	}
+
 	auxadc_phys_base = of_get_phys_base(auxadc);
+	if (auxadc_phys_base == OF_BAD_ADDR)
+		return dev_err_probe(&pdev->dev, -EINVAL, "Can't get auxadc phys address\n");
 
-	of_node_put(auxadc);
+	struct device_node *apmixedsys __free(device_node) =
+		of_parse_phandle(np, "mediatek,apmixedsys", 0);
+	if (!apmixedsys)
+		return dev_err_probe(&pdev->dev, -ENODEV, "missing apmixedsys node\n");
 
-	if (auxadc_phys_base == OF_BAD_ADDR) {
-		dev_err(&pdev->dev, "Can't get auxadc phys address\n");
-		return -EINVAL;
-	}
-
-	apmixedsys = of_parse_phandle(np, "mediatek,apmixedsys", 0);
-	if (!apmixedsys) {
-		dev_err(&pdev->dev, "missing apmixedsys node\n");
-		return -ENODEV;
-	}
-
-	apmixed_base = of_iomap(apmixedsys, 0);
-	if (!apmixed_base) {
-		of_node_put(apmixedsys);
+	void __iomem *apmixed_base __free(mtk_thermal_iounmap) = of_iomap(apmixedsys, 0);
+	if (!apmixed_base)
 		return -ENOMEM;
-	}
-	ret = devm_add_action_or_reset(&pdev->dev, mtk_thermal_unmap, apmixed_base);
-	if (ret) {
-		of_node_put(apmixedsys);
-		return ret;
-	}
+
 	apmixed_phys_base = of_get_phys_base(apmixedsys);
-
-	of_node_put(apmixedsys);
-
-	if (apmixed_phys_base == OF_BAD_ADDR) {
-		dev_err(&pdev->dev, "Can't get auxadc phys address\n");
-		return -EINVAL;
-	}
+	if (apmixed_phys_base == OF_BAD_ADDR)
+		return dev_err_probe(&pdev->dev, -EINVAL, "Can't get apmixedsys phys address\n");
 
 	ret = device_reset_optional(&pdev->dev);
 	if (ret)
