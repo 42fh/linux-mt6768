@@ -3198,7 +3198,7 @@ static INT32 mtk_wcn_soc_pda_patch_dwn(PUINT8 pPatchBuf, UINT32 patchSize, PUINT
 
 static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 {
-	INT32 iRet = -1;
+	int iRet;
 	P_WMT_PATCH patchHdr = NULL;
 	PUINT8 pBuf = NULL;
 	PUINT8 pPatchBuf = NULL;
@@ -3258,7 +3258,8 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 	pPatchBuf = osal_malloc(patchSize);
 	if (pPatchBuf == NULL) {
 		WMT_ERR_FUNC("vmalloc pPatchBuf for patch download fail\n");
-		return -2;
+		iRet = -ENOMEM;
+		goto done;
 	}
 	osal_memcpy(pPatchBuf, pBuf, patchSize);
 	/* check patch file information */
