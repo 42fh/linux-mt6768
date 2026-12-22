@@ -504,26 +504,46 @@ static int cam_querycap(struct file *file, void *priv, struct v4l2_capability *c
 static int cam_enum_fmt(struct file *file, void *priv, struct v4l2_fmtdesc *fmt)
 {
 	struct mt6768_camera *cam = video_drvdata(file);
-	const struct mt6768_mode *mode = &cam_modes[cam->selected];
+	unsigned int i, j, index = 0;
 
-	if (fmt->index || (fmt->mbus_code && fmt->mbus_code != mode->code8))
-		return -EINVAL;
-	fmt->pixelformat = mode->fourcc;
-	return 0;
+	/* Enumerate the wired inputs independently of the active link. */
+	for (i = 0; i < cam->num_inputs; i++) {
+		const struct mt6768_mode *mode = &cam_modes[i];
+
+		if (fmt->mbus_code && fmt->mbus_code != mode->code8)
+			continue;
+		for (j = 0; j < i; j++)
+			if (cam_modes[j].fourcc == mode->fourcc)
+				break;
+		if (j != i || index++ != fmt->index)
+			continue;
+		fmt->pixelformat = mode->fourcc;
+		return 0;
+	}
+
+	return -EINVAL;
 }
+
 static int cam_enum_framesizes(struct file *file, void *priv,
 			      struct v4l2_frmsizeenum *size)
 {
 	struct mt6768_camera *cam = video_drvdata(file);
-	const struct mt6768_mode *mode = &cam_modes[cam->selected];
+	unsigned int i, index = 0;
 
-	if (size->index || size->pixel_format != mode->fourcc)
-		return -EINVAL;
-	size->type = V4L2_FRMSIZE_TYPE_DISCRETE;
-	size->discrete.width = mode->width;
-	size->discrete.height = mode->height;
-	return 0;
+	for (i = 0; i < cam->num_inputs; i++) {
+		const struct mt6768_mode *mode = &cam_modes[i];
+
+		if (mode->fourcc != size->pixel_format || index++ != size->index)
+			continue;
+		size->type = V4L2_FRMSIZE_TYPE_DISCRETE;
+		size->discrete.width = mode->width;
+		size->discrete.height = mode->height;
+		return 0;
+	}
+
+	return -EINVAL;
 }
+
 static int cam_get_fmt(struct file *file, void *priv, struct v4l2_format *fmt)
 {
 	cam_pixel_format(video_drvdata(file), &fmt->fmt.pix);
@@ -541,7 +561,7 @@ static int cam_enum_input(struct file *file, void *priv, struct v4l2_input *inpu
 {
 	if (input->index)
 		return -EINVAL;
-	strscpy(input->name, "CSI1", sizeof(input->name));
+	strscpy(input->name, "CAMSV0", sizeof(input->name));
 	input->type = V4L2_INPUT_TYPE_CAMERA;
 	return 0;
 }
@@ -607,8 +627,31 @@ static int bridge_enum_code(struct v4l2_subdev *sd, struct v4l2_subdev_state *st
 	code->code = fmt.format.code;
 	return 0;
 }
+
+static int bridge_enum_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
+			    struct v4l2_subdev_frame_size_enum *size)
+{
+	struct v4l2_subdev_format fmt = { .pad = size->pad };
+	int ret;
+
+	if (size->index)
+		return -EINVAL;
+	ret = bridge_get_fmt(sd, state, &fmt);
+	if (ret)
+		return ret;
+	if (size->code != fmt.format.code)
+		return -EINVAL;
+
+	size->min_width = size->max_width = fmt.format.width;
+	size->min_height = size->max_height = fmt.format.height;
+	return 0;
+}
+
 static const struct v4l2_subdev_pad_ops bridge_pad_ops = {
-	.get_fmt = bridge_get_fmt, .set_fmt = bridge_set_fmt, .enum_mbus_code = bridge_enum_code,
+	.get_fmt = bridge_get_fmt,
+	.set_fmt = bridge_set_fmt,
+	.enum_mbus_code = bridge_enum_code,
+	.enum_frame_size = bridge_enum_size,
 };
 static const struct v4l2_subdev_ops bridge_ops = { .pad = &bridge_pad_ops };
 static int bridge_link_setup(struct media_entity *entity, const struct media_pad *local,
