@@ -23,6 +23,7 @@
 #include <linux/device.h>
 #include <linux/kernel.h>
 #include <linux/firmware.h>
+#include <linux/unaligned.h>
 #include "aw881xx.h"
 #include "aw881xx_reg.h"
 #include "aw881xx_monitor.h"
@@ -491,94 +492,42 @@ void aw881xx_monitor_stop(struct aw881xx_monitor *monitor)
 /*****************************************************
  * load monitor config
  *****************************************************/
-static int aw_check_monitor_profile(struct aw881xx *aw881xx,
-				uint8_t *data, uint32_t data_len)
+static bool aw_monitor_table_valid(u32 len, u32 offset, u32 count, u32 stride)
 {
-	struct aw_monitor_hdr *monitor_hdr = (struct aw_monitor_hdr *)data;
-	int temp_size, vol_size;
+	if (offset > len || count > U8_MAX)
+		return false;
 
-	if (data_len < sizeof(struct aw_monitor_hdr)) {
-		aw_dev_err(aw881xx->dev,
-			"%s:params size[%d] < struct aw_monitor_hdr size[%d]!\n",
-			__func__, data_len, (int)sizeof(struct aw_monitor_hdr));
-		return -ENOMEM;
-	}
+	/* The table reader advances by AW_TABLE_SIZE for every entry. */
+	return !count || (stride == AW_TABLE_SIZE &&
+			  count <= (len - offset) / AW_TABLE_SIZE);
+}
 
-	if (monitor_hdr->temp_offset > data_len) {
-		aw_dev_err(aw881xx->dev,
-			"%s:temp_offset[%d] overflow file size[%d]!\n",
-			__func__, monitor_hdr->temp_offset, data_len);
-		return -ENOMEM;
-	}
+static int aw_check_monitor_profile(const u8 *data, u32 len)
+{
+	const struct aw_monitor_hdr *hdr = (const void *)data;
 
-	if (monitor_hdr->vol_offset > data_len) {
-		aw_dev_err(aw881xx->dev,
-			"%s:vol_offset[%d] overflow file size[%d]!\n",
-			__func__, monitor_hdr->vol_offset, data_len);
-		return -ENOMEM;
-	}
-
-	temp_size = monitor_hdr->temp_num * monitor_hdr->single_temp_size;
-	if (temp_size > data_len) {
-		aw_dev_err(aw881xx->dev,
-			"%s:temp_size:[%d] overflow file size[%d]!!\n",
-			__func__, temp_size, data_len);
-		return -ENOMEM;
-	}
-
-	vol_size = monitor_hdr->vol_num * monitor_hdr->single_vol_size;
-	if (vol_size > data_len) {
-		aw_dev_err(aw881xx->dev,
-			"%s:vol_size:[%d] overflow file size[%d]!\n",
-			__func__, vol_size, data_len);
-		return -ENOMEM;
-	}
+	if (len < sizeof(*hdr) || hdr->monitor_count > U8_MAX ||
+	    !aw_monitor_table_valid(len, hdr->temp_offset, hdr->temp_num,
+				    hdr->single_temp_size) ||
+	    !aw_monitor_table_valid(len, hdr->vol_offset, hdr->vol_num,
+				    hdr->single_vol_size))
+		return -EINVAL;
 
 	return 0;
 }
 
-static int aw_check_monitor_profile_v_0_1_1(struct aw881xx *aw881xx,
-				uint8_t *data, uint32_t data_len)
+static int aw_check_monitor_profile_v_0_1_1(const u8 *data, u32 len)
 {
-	struct aw_monitor_hdr_v_0_1_1 *monitor_hdr = (struct aw_monitor_hdr_v_0_1_1 *)data;
-	int temp_size, vol_size;
+	const struct aw_monitor_hdr_v_0_1_1 *hdr = (const void *)data;
 
-	if (data_len < sizeof(struct aw_monitor_hdr)) {
-		aw_dev_err(aw881xx->dev,
-			"%s:params size[%d] < struct aw_monitor_hdr size[%d]!\n",
-			__func__, data_len, (int)sizeof(struct aw_monitor_hdr_v_0_1_1));
-		return -ENOMEM;
-	}
-
-	if (monitor_hdr->temp_offset > data_len) {
-		aw_dev_err(aw881xx->dev,
-			"%s:temp_offset[%d] overflow file size[%d]!\n",
-			__func__, monitor_hdr->temp_offset, data_len);
-		return -ENOMEM;
-	}
-
-	if (monitor_hdr->vol_offset > data_len) {
-		aw_dev_err(aw881xx->dev,
-			"%s:vol_offset[%d] overflow file size[%d]!\n",
-			__func__, monitor_hdr->vol_offset, data_len);
-		return -ENOMEM;
-	}
-
-	temp_size = monitor_hdr->temp_num * monitor_hdr->single_temp_size;
-	if (temp_size > data_len) {
-		aw_dev_err(aw881xx->dev,
-			"%s:temp_size:[%d] overflow file size[%d]!!\n",
-			__func__, temp_size, data_len);
-		return -ENOMEM;
-	}
-
-	vol_size = monitor_hdr->vol_num * monitor_hdr->single_vol_size;
-	if (vol_size > data_len) {
-		aw_dev_err(aw881xx->dev,
-			"%s:vol_size:[%d] overflow file size[%d]!\n",
-			__func__, vol_size, data_len);
-		return -ENOMEM;
-	}
+	/* The Rephone ACF places the first table in the reserved tail. */
+	if (len < offsetof(struct aw_monitor_hdr_v_0_1_1, reserver) ||
+	    hdr->monitor_count > U8_MAX ||
+	    !aw_monitor_table_valid(len, hdr->temp_offset, hdr->temp_num,
+				    hdr->single_temp_size) ||
+	    !aw_monitor_table_valid(len, hdr->vol_offset, hdr->vol_num,
+				    hdr->single_vol_size))
+		return -EINVAL;
 
 	return 0;
 }
@@ -600,8 +549,8 @@ static void aw_parse_monitor_hdr(struct aw881xx *aw881xx,
 	monitor_cfg->vol_switch = monitor_hdr->vol_switch;
 	monitor_cfg->vol_aplha = monitor_hdr->vol_aplha;
 
-	aw_dev_dbg(aw881xx->dev, "%s: chip name:%s\n",
-		__func__, monitor_hdr->chip_type);
+	aw_dev_dbg(aw881xx->dev, "%s: chip name:%.*s\n",
+		   __func__, (int)sizeof(monitor_hdr->chip_type), monitor_hdr->chip_type);
 	aw_dev_dbg(aw881xx->dev, "%s: ui ver:0x%x\n",
 		__func__, monitor_hdr->ui_ver);
 
@@ -641,8 +590,8 @@ static void aw_parse_monitor_hdr_v_0_1_1(struct aw881xx *aw881xx,
 	monitor_cfg->vol_aplha = monitor_hdr->vol_aplha;
 
 
-	aw_dev_dbg(aw881xx->dev, "%s: chip name:%s\n",
-		__func__, monitor_hdr->chip_type);
+	aw_dev_dbg(aw881xx->dev, "%s: chip name:%.*s\n",
+		   __func__, (int)sizeof(monitor_hdr->chip_type), monitor_hdr->chip_type);
 	aw_dev_dbg(aw881xx->dev, "%s: ui ver:0x%x\n",
 		__func__, monitor_hdr->ui_ver);
 
@@ -664,23 +613,18 @@ static void aw_parse_monitor_hdr_v_0_1_1(struct aw881xx *aw881xx,
 }
 
 static void aw_populate_data_to_table(struct aw881xx *aw881xx,
-		struct aw_table_info *table_info, const char *offset_ptr)
+				      struct aw_table_info *table_info, const u8 *data)
 {
-	int i;
+	unsigned int i;
 
-	for (i = 0; i < table_info->table_num * AW_TABLE_SIZE;
-		i += AW_TABLE_SIZE) {
-		table_info->aw_table[i / AW_TABLE_SIZE].min_val =
-			GET_16_DATA(offset_ptr[1 + i], offset_ptr[i]);
-		table_info->aw_table[i / AW_TABLE_SIZE].max_val =
-			GET_16_DATA(offset_ptr[3 + i], offset_ptr[2 + i]);
-		table_info->aw_table[i / AW_TABLE_SIZE].ipeak =
-			GET_16_DATA(offset_ptr[5 + i], offset_ptr[4 + i]);
-		table_info->aw_table[i / AW_TABLE_SIZE].gain =
-			GET_16_DATA(offset_ptr[7 + i], offset_ptr[6 + i]);
-		table_info->aw_table[i / AW_TABLE_SIZE].vmax =
-			GET_32_DATA(offset_ptr[11 + i], offset_ptr[10 + i],
-				offset_ptr[9 + i], offset_ptr[8 + i]);
+	for (i = 0; i < table_info->table_num; i++, data += AW_TABLE_SIZE) {
+		struct aw_table *entry = &table_info->aw_table[i];
+
+		entry->min_val = get_unaligned_le16(data);
+		entry->max_val = get_unaligned_le16(data + 2);
+		entry->ipeak = get_unaligned_le16(data + 4);
+		entry->gain = get_unaligned_le16(data + 6);
+		entry->vmax = get_unaligned_le32(data + 8);
 	}
 
 	for (i = 0; i < table_info->table_num; i++)
@@ -816,7 +760,7 @@ static int aw_parse_monitor_data(struct aw881xx *aw881xx,
 	int ret;
 	struct aw_monitor_cfg *monitor_cfg = &aw881xx->monitor.monitor_cfg;
 
-	ret = aw_check_monitor_profile(aw881xx, data, data_len);
+	ret = aw_check_monitor_profile(data, data_len);
 	if (ret < 0) {
 		aw_dev_err(aw881xx->dev, "%s:check monitor failed\n",
 							__func__);
@@ -852,7 +796,7 @@ static int aw_parse_monitor_data_v_0_1_1(struct aw881xx *aw881xx,
 	int ret;
 	struct aw_monitor_cfg *monitor_cfg = &aw881xx->monitor.monitor_cfg;
 
-	ret = aw_check_monitor_profile_v_0_1_1(aw881xx, data, data_len);
+	ret = aw_check_monitor_profile_v_0_1_1(data, data_len);
 	if (ret < 0) {
 		aw_dev_err(aw881xx->dev, "%s:check monitor failed\n",
 							__func__);
@@ -886,7 +830,7 @@ static int aw_parse_monitor_data_v_0_1_1(struct aw881xx *aw881xx,
 static int aw_monitor_param_check_sum(struct aw881xx *aw881xx,
 					uint8_t *data, uint32_t data_len)
 {
-	int i, check_sum = 0;
+	u32 i, check_sum = 0;
 	struct aw_monitor_hdr *monitor_hdr = (struct aw_monitor_hdr *)data;
 
 	for (i = 4; i < data_len; i++)
@@ -894,7 +838,7 @@ static int aw_monitor_param_check_sum(struct aw881xx *aw881xx,
 
 	if (monitor_hdr->check_sum != check_sum) {
 		aw_dev_err(aw881xx->dev,
-			"%s:check_sum[%d] is not equal to actual check_sum[%d]\n",
+			"%s:check_sum[%u] is not equal to actual check_sum[%u]\n",
 			__func__, monitor_hdr->check_sum, check_sum);
 		return -ENOMEM;
 	}
@@ -916,11 +860,8 @@ int aw_monitor_parse_fw(struct aw881xx_monitor *monitor,
 
 	aw881xx = container_of(monitor, struct aw881xx, monitor);
 
-	if (data_len < sizeof(struct aw_monitor_hdr)) {
-		aw_dev_err(aw881xx->dev, "%s:data size smaller than hdr , please check monitor bin\n",
-					__func__);
-		return -ENOMEM;
-	}
+	if (data_len < offsetofend(struct aw_monitor_hdr, monitor_ver))
+		return -EINVAL;
 
 	monitor_hdr = (struct aw_monitor_hdr *)data;
 

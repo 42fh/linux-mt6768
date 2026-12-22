@@ -9,11 +9,6 @@
 #define AW_MONITOR_DFT_FLAG (0)
 
 
-#define GET_32_DATA(w, x, y, z) \
-	((uint32_t)((((uint8_t)w) << 24) | (((uint8_t)x) << 16) | (((uint8_t)y) << 8) | ((uint8_t)z)))
-#define GET_16_DATA(x, y) \
-	((uint16_t)((((uint8_t)x) << 8) | (uint8_t)y))
-
 #define MONITOR_EN_MASK  0x01
 
 enum {
