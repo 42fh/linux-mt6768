@@ -4028,52 +4028,6 @@ struct android_wifi_priv_cmd {
 };
 #endif /* CFG_ANDROID_AOSP_PRIV_CMD */
 
-int priv_driver_get_dbg_level(IN struct net_device
-			      *prNetDev, IN char *pcCommand, IN int i4TotalLen)
-{
-	struct GLUE_INFO *prGlueInfo = NULL;
-	int32_t i4BytesWritten = 0;
-	int32_t i4Argc = 0;
-	int8_t *apcArgv[WLAN_CFG_ARGV_MAX] = {0};
-	uint32_t u4DbgIdx = DBG_MODULE_NUM, u4DbgMask = 0;
-	u_int8_t fgIsCmdAccept = FALSE;
-	int32_t u4Ret = 0;
-
-	ASSERT(prNetDev);
-	if (GLUE_CHK_PR2(prNetDev, pcCommand) == FALSE)
-		return -1;
-	prGlueInfo = *((struct GLUE_INFO **) netdev_priv(prNetDev));
-
-	DBGLOG(REQ, LOUD, "command is %s\n", pcCommand);
-	wlanCfgParseArgument(pcCommand, &i4Argc, apcArgv);
-	DBGLOG(REQ, LOUD, "argc is %i\n", i4Argc);
-
-	if (i4Argc >= 2) {
-		/* u4DbgIdx = kalStrtoul(apcArgv[1], NULL, 0); */
-		u4Ret = kalkStrtou32(apcArgv[1], 0, &u4DbgIdx);
-		if (u4Ret)
-			DBGLOG(REQ, LOUD, "parse apcArgv error u4Ret=%d\n",
-			       u4Ret);
-
-		if (wlanGetDriverDbgLevel(u4DbgIdx, &u4DbgMask) ==
-		    WLAN_STATUS_SUCCESS) {
-			fgIsCmdAccept = TRUE;
-			i4BytesWritten =
-				kalSnprintf(pcCommand, i4TotalLen,
-					 "Get DBG module[%u] log level => [0x%02x]!",
-					 u4DbgIdx,
-					 (uint8_t) u4DbgMask);
-		}
-	}
-
-	if (!fgIsCmdAccept)
-		i4BytesWritten = kalSnprintf(pcCommand, i4TotalLen,
-					  "Get DBG module log level failed!");
-
-	return i4BytesWritten;
-
-}				/* priv_driver_get_sw_ctrl */
-
 static int priv_cmd_not_support(IN struct net_device *prNetDev,
 	IN char *pcCommand, IN int i4TotalLen)
 {

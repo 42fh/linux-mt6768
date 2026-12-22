@@ -813,21 +813,6 @@ void nicProcessAbnormalInterrupt(IN struct ADAPTER *prAdapter)
  * @return (none)
  */
 /*----------------------------------------------------------------------------*/
-void nicProcessFwOwnBackInterrupt(IN struct ADAPTER
-				  *prAdapter)
-{
-
-}				/* end of nicProcessFwOwnBackInterrupt() */
-
-/*----------------------------------------------------------------------------*/
-/*!
- * @brief .
- *
- * @param prAdapter  Pointer to the Adapter structure.
- *
- * @return (none)
- */
-/*----------------------------------------------------------------------------*/
 void nicProcessSoftwareInterrupt(IN struct ADAPTER
 				 *prAdapter)
 {
@@ -3276,33 +3261,6 @@ uint32_t nicSetAutoTxPower(IN struct ADAPTER *prAdapter,
 				   NULL, NULL,
 				   sizeof(struct CMD_AUTO_POWER_PARAM),
 				   (uint8_t *) prAutoPwrParam, NULL, 0);
-}
-
-/*----------------------------------------------------------------------------*/
-/*!
- * @brief This utility function is used to update TX power gain corresponding to
- *        each band/modulation combination
- *
- * @param prAdapter          Pointer of ADAPTER_T
- *        prTxPwrParam       Pointer of TX power parameters
- *
- * @retval WLAN_STATUS_PENDING
- *         WLAN_STATUS_FAILURE
- */
-/*----------------------------------------------------------------------------*/
-uint32_t nicSetAutoTxPowerControl(IN struct ADAPTER
-	*prAdapter, IN struct CMD_TX_PWR *prTxPwrParam)
-{
-	DEBUGFUNC("nicUpdateTxPower");
-
-	ASSERT(prAdapter);
-
-	return wlanSendSetQueryCmd(prAdapter,
-				   CMD_ID_SET_TX_PWR,
-				   TRUE,
-				   FALSE, FALSE, NULL, NULL,
-				   sizeof(struct CMD_TX_PWR),
-				   (uint8_t *) prTxPwrParam, NULL, 0);
 }
 
 /*----------------------------------------------------------------------------*/

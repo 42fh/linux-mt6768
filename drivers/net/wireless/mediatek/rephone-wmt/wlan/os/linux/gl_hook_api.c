@@ -4114,52 +4114,6 @@ int32_t TxBfPfmuMemRelease(struct net_device *prNetDev,
 	return i4Status;
 }
 
-int32_t TxBfBssInfoUpdate(struct net_device *prNetDev,
-			  uint8_t ucOwnMacIdx, uint8_t ucBssIdx,
-			  uint8_t ucBssId[MAC_ADDR_LEN])
-{
-	int32_t i4Status = 0;
-	struct GLUE_INFO *prGlueInfo = NULL;
-	struct ADAPTER *prAdapter = NULL;
-	/* UINT_32 u4BufLen = 0; */
-	union PARAM_CUSTOM_TXBF_ACTION_STRUCT rTxBfActionInfo;
-	struct BSS_INFO *prBssInfo;
-
-	kalMemZero(&rTxBfActionInfo, sizeof(rTxBfActionInfo));
-
-	ASSERT(prNetDev);
-	prGlueInfo = *((struct GLUE_INFO **) netdev_priv(prNetDev));
-	prAdapter = prGlueInfo->prAdapter;
-
-	DBGLOG(RFTEST, ERROR,
-	       "TxBfBssInfoUpdate : ucOwnMacIdx = 0x%08x\n", ucOwnMacIdx);
-	DBGLOG(RFTEST, ERROR,
-	       "TxBfBssInfoUpdate : ucBssIdx = 0x%08x\n", ucBssIdx);
-	DBGLOG(RFTEST, ERROR,
-	       "TxBfBssInfoUpdate : ucBssId[0] = 0x%08x\n", ucBssId[0]);
-	DBGLOG(RFTEST, ERROR,
-	       "TxBfBssInfoUpdate : ucBssId[1] = 0x%08x\n", ucBssId[1]);
-	DBGLOG(RFTEST, ERROR,
-	       "TxBfBssInfoUpdate : ucBssId[2] = 0x%08x\n", ucBssId[2]);
-	DBGLOG(RFTEST, ERROR,
-	       "TxBfBssInfoUpdate : ucBssId[3] = 0x%08x\n", ucBssId[3]);
-	DBGLOG(RFTEST, ERROR,
-	       "TxBfBssInfoUpdate : ucBssId[4] = 0x%08x\n", ucBssId[4]);
-	DBGLOG(RFTEST, ERROR,
-	       "TxBfBssInfoUpdate : ucBssId[5] = 0x%08x\n", ucBssId[5]);
-
-	prBssInfo = prAdapter->aprBssInfo[ucBssIdx];
-
-	if (!prBssInfo)
-		return WLAN_STATUS_FAILURE;
-	prBssInfo->ucOwnMacIndex = ucOwnMacIdx;
-	memcpy(&prBssInfo->aucBSSID, &ucBssId[0], MAC_ADDR_LEN);
-
-	nicUpdateBss(prAdapter, prBssInfo->ucBssIndex);
-
-	return i4Status;
-}
-
 /* iwpriv ra0 set assoc=[mac:hh:hh:hh:hh:hh:hh]-[wtbl:dd]-
  * [ownmac:dd]-[type:xx]-[mode:mmm]-[bw:dd]-[nss:ss]-[maxrate:kkk_dd]
  */

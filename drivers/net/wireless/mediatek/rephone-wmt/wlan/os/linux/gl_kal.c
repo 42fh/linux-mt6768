@@ -2849,34 +2849,6 @@ void kalSendCompleteAndAwakeQueue(IN struct GLUE_INFO
 
 }
 
-/*----------------------------------------------------------------------------*/
-/*!
- * \brief Copy Mac Address setting from registry. It's All Zeros in Linux.
- *
- * \param[in] prAdapter Pointer to the Adapter structure
- *
- * \param[out] paucMacAddr Pointer to the Mac Address buffer
- *
- * \retval WLAN_STATUS_SUCCESS
- *
- * \note
- */
-/*----------------------------------------------------------------------------*/
-void kalQueryRegistryMacAddr(IN struct GLUE_INFO
-			     *prGlueInfo, OUT uint8_t *paucMacAddr)
-{
-	uint8_t aucZeroMac[MAC_ADDR_LEN] = { 0, 0, 0, 0, 0, 0 }
-
-	DEBUGFUNC("kalQueryRegistryMacAddr");
-
-	ASSERT(prGlueInfo);
-	ASSERT(paucMacAddr);
-
-	kalMemCopy((void *) paucMacAddr, (void *) aucZeroMac,
-		   MAC_ADDR_LEN);
-
-}				/* end of kalQueryRegistryMacAddr() */
-
 #if CFG_SUPPORT_EXT_CONFIG
 /*----------------------------------------------------------------------------*/
 /*!
@@ -8993,13 +8965,6 @@ void kalInitDevWakeup(struct ADAPTER *prAdapter, struct device *prDev)
 	 */
 	if (prAdapter->rWifiVar.ucWow)
 		device_init_wakeup(prDev, TRUE);
-}
-
-u_int8_t kalIsOuiMask(const uint8_t pucMacAddrMask[MAC_ADDR_LEN])
-{
-	return (pucMacAddrMask[0] == 0xFF &&
-		pucMacAddrMask[1] == 0xFF &&
-		pucMacAddrMask[2] == 0xFF);
 }
 
 u_int8_t kalIsValidMacAddr(const uint8_t *addr)

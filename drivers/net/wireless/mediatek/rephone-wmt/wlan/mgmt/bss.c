@@ -2350,16 +2350,6 @@ void bssInitForAP(IN struct ADAPTER *prAdapter, IN struct BSS_INFO *prBssInfo,
 
 #endif /* CFG_SUPPORT_AAA */
 
-void bssCreateStaRecFromAuth(IN struct ADAPTER *prAdapter)
-{
-
-}
-
-void bssUpdateStaRecFromAssocReq(IN struct ADAPTER *prAdapter)
-{
-
-}
-
 void bssUpdateStaRecFromBssDesc(struct ADAPTER *prAdapter,
 				struct BSS_DESC *prBssDesc,
 				struct STA_RECORD *prStaRec)

@@ -932,40 +932,6 @@ int32_t halDumpRegToBuffer(struct ADAPTER *prAdapter,
 #undef DUMP_STR_LEN
 }
 
-void halDumpRegInRange(struct ADAPTER *prAdapter,
-	char *buf, uint32_t bufSize, uint32_t maxInLine,
-	uint32_t start, uint32_t end, uint32_t offset)
-{
-	int i = 0;
-	u_int8_t fgEnd = FALSE;
-	int32_t pos = 0;
-	uint32_t reg;
-
-	ASSERT(start <= end);
-
-	reg = start;
-	while (!fgEnd) {
-		for (i = 0; i < maxInLine;  i++) {
-			pos = halDumpRegToBuffer(prAdapter,
-				buf, bufSize, pos, reg);
-
-			/* buffer full, early break */
-			if (pos == -1)
-				break;
-			/* reach end reg, so break */
-			if (reg >= end) {
-				fgEnd = TRUE;
-				break;
-			}
-
-			reg += offset;
-			kalMdelay(1);
-		}
-		DBGLOG(HAL, INFO, "Dump CR: %s\n", buf);
-		pos = 0;
-	}
-}
-
 uint32_t halDumpRegInArray(struct ADAPTER *prAdapter,
 	char *buf, uint32_t bufSize, int32_t pos,
 	uint32_t pArr[], uint32_t elemSize, uint32_t maxSize)

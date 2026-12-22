@@ -2639,29 +2639,6 @@ rlmDomainBuildCmdByDefaultTable(struct CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT
 
 }
 
-void rlmDomainCopyFromConfigTable(struct CMD_CHANNEL_POWER_LIMIT *prCmdPwrLimit,
-	struct COUNTRY_POWER_LIMIT_TABLE_CONFIGURATION *prPwrLimitConfig)
-{
-
-
-#if (CFG_SUPPORT_DYNA_TX_PWR_CTRL_OFDM_SETTING == 1)
-	/*remapping from old setting to new setting*/
-	prCmdPwrLimit->cPwrLimitCCK =
-				prPwrLimitConfig->aucPwrLimit[PWR_LIMIT_CCK];
-	prCmdPwrLimit->cPwrLimitOFDM_L =
-				prPwrLimitConfig->aucPwrLimit[PWR_LIMIT_OFDM_L];
-	prCmdPwrLimit->cPwrLimitOFDM_H =
-				prPwrLimitConfig->aucPwrLimit[PWR_LIMIT_OFDM_H];
-	kalMemCopy(&prCmdPwrLimit->cPwrLimit20L,
-		   &prPwrLimitConfig->aucPwrLimit[PWR_LIMIT_OFDM_L],
-		   PWR_LIMIT_NUM - 5);
-#else
-	kalMemCopy(&prCmdPwrLimit->cPwrLimitCCK,
-		   &prPwrLimitConfig->aucPwrLimit[0],
-		   PWR_LIMIT_NUM);
-#endif /* CFG_SUPPORT_DYNA_TX_PWR_CTRL_OFDM_SETTING */
-}
-
 static void PwrLmtTblArbitrator(int8_t *target,
 	int8_t *compare,
 	uint32_t size)
@@ -3986,28 +3963,6 @@ uint8_t txPwrIsAntTagSet(
 		if (prCurElement->aiPwrAnt[tag].aiPwrAnt5GB4[i] != 0)
 			return 1;
 	}
-	return 0;
-}
-
-uint8_t txPwrIsAntTagNeedApply(
-	struct TX_PWR_CTRL_ELEMENT *prCurElement) {
-	uint8_t fgAllTSet = 0, fg1TSet = 0, fg2TSet = 0;
-
-	if (!prCurElement)
-		return 0;
-
-	fgAllTSet = txPwrIsAntTagSet(prCurElement, POWER_ANT_ALL_T);
-	fg1TSet = txPwrIsAntTagSet(prCurElement, POWER_ANT_MIMO_1T);
-	fg2TSet = txPwrIsAntTagSet(prCurElement, POWER_ANT_MIMO_2T);
-
-	if ((fgAllTSet && !fg1TSet && !fg2TSet)/* only ALL_T */
-		|| (!fgAllTSet && (fg1TSet || fg2TSet)))
-		/* only MIMO_1T or MIMO_2T */
-		return 1;
-
-	DBGLOG(RLM, TRACE, "No need apply [%u-%u-%u]\n",
-		fgAllTSet, fg1TSet, fg2TSet);
-
 	return 0;
 }
 

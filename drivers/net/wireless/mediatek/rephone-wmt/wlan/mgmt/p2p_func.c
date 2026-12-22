@@ -748,34 +748,6 @@ p2pFuncRemovePendingMgmtLinkEntry(struct ADAPTER *prAdapter,
 	}
 }
 
-uint32_t
-p2pFunMgmtFrameTxDone(IN struct ADAPTER *prAdapter,
-		IN struct MSDU_INFO *prMsduInfo,
-		IN enum ENUM_TX_RESULT_CODE rTxDoneStatus)
-{
-	u_int8_t fgIsSuccess = FALSE;
-
-	do {
-		ASSERT_BREAK((prAdapter != NULL) && (prMsduInfo != NULL));
-
-		if (rTxDoneStatus != TX_RESULT_SUCCESS) {
-			DBGLOG(P2P, TRACE,
-				"Mgmt Frame TX Fail, Status:%d.\n",
-				rTxDoneStatus);
-		} else {
-			fgIsSuccess = TRUE;
-			DBGLOG(P2P, TRACE, "Mgmt Frame TX Done.\n");
-		}
-
-		kalP2PIndicateMgmtTxStatus(prAdapter->prGlueInfo,
-			prMsduInfo, fgIsSuccess);
-
-	} while (FALSE);
-
-	return WLAN_STATUS_SUCCESS;
-
-}				/* p2pFunMgmtFrameTxDone */
-
 const char *
 p2pActionFrameToString(enum ENUM_P2P_ACTION_FRAME_TYPE eP2pAction)
 {
@@ -6258,98 +6230,6 @@ p2pFuncGenerateBeaconProbeRsp(IN struct ADAPTER *prAdapter,
 
 	return rWlanStatus;
 }				/* p2pFuncGenerateBeaconProbeRsp */
-
-uint32_t
-p2pFuncComposeBeaconProbeRspTemplate(IN struct ADAPTER *prAdapter,
-		IN struct BSS_INFO *prP2pBssInfo,
-		IN uint8_t *pucBcnBuffer,
-		IN uint32_t u4BcnBufLen,
-		IN u_int8_t fgIsProbeRsp,
-		IN struct P2P_PROBE_RSP_UPDATE_INFO *prP2pProbeRspInfo,
-		IN u_int8_t fgSynToFW)
-{
-	uint32_t rWlanStatus = WLAN_STATUS_SUCCESS;
-	struct MSDU_INFO *prMsduInfo = (struct MSDU_INFO *) NULL;
-	struct WLAN_MAC_HEADER *prWlanBcnFrame =
-		(struct WLAN_MAC_HEADER *) NULL;
-
-	uint8_t *pucBuffer = (uint8_t *) NULL;
-
-	do {
-		ASSERT_BREAK((prAdapter != NULL)
-			&& (pucBcnBuffer != NULL)
-			&& (prP2pBssInfo != NULL));
-
-		prWlanBcnFrame = (struct WLAN_MAC_HEADER *) pucBcnBuffer;
-
-		if ((prWlanBcnFrame->u2FrameCtrl != MAC_FRAME_BEACON)
-			&& (!fgIsProbeRsp)) {
-			rWlanStatus = WLAN_STATUS_INVALID_DATA;
-			break;
-		}
-
-		else if (prWlanBcnFrame->u2FrameCtrl != MAC_FRAME_PROBE_RSP) {
-			rWlanStatus = WLAN_STATUS_INVALID_DATA;
-			break;
-		}
-
-		if (fgIsProbeRsp) {
-			ASSERT_BREAK(prP2pProbeRspInfo != NULL);
-
-			if (!prP2pProbeRspInfo->prProbeRspMsduTemplate)
-				cnmMgtPktFree(prAdapter,
-				prP2pProbeRspInfo->prProbeRspMsduTemplate);
-
-			prP2pProbeRspInfo->prProbeRspMsduTemplate =
-				cnmMgtPktAlloc(prAdapter, u4BcnBufLen);
-
-			prMsduInfo = prP2pProbeRspInfo->prProbeRspMsduTemplate;
-
-			if (prMsduInfo == NULL) {
-				rWlanStatus = WLAN_STATUS_FAILURE;
-				break;
-			}
-
-			prMsduInfo->eSrc = TX_PACKET_MGMT;
-			prMsduInfo->ucStaRecIndex = 0xFF;
-			prMsduInfo->ucBssIndex = prP2pBssInfo->ucBssIndex;
-
-		} else {
-			prMsduInfo = prP2pBssInfo->prBeacon;
-
-			if (prMsduInfo == NULL) {
-				rWlanStatus = WLAN_STATUS_FAILURE;
-				break;
-			}
-
-			if (u4BcnBufLen >
-				(OFFSET_OF(struct WLAN_BEACON_FRAME,
-				aucInfoElem[0]) + MAX_IE_LENGTH)) {
-				/* Unexpected error, buffer overflow. */
-				ASSERT(FALSE);
-				break;
-			}
-
-		}
-
-		pucBuffer = (uint8_t *)
-			((unsigned long) (prMsduInfo->prPacket) +
-			MAC_TX_RESERVED_FIELD);
-
-		kalMemCopy(pucBuffer, pucBcnBuffer, u4BcnBufLen);
-
-		prMsduInfo->fgIs802_11 = TRUE;
-		prMsduInfo->u2FrameLength = (uint16_t) u4BcnBufLen;
-
-		if (fgSynToFW)
-			rWlanStatus = p2pFuncGenerateBeaconProbeRsp(prAdapter,
-				prP2pBssInfo, prMsduInfo, fgIsProbeRsp);
-
-	} while (FALSE);
-
-	return rWlanStatus;
-
-}				/* p2pFuncComposeBeaconTemplate */
 
 uint32_t wfdFuncCalculateWfdIELenForAssocRsp(IN struct ADAPTER *prAdapter,
 		IN uint8_t ucBssIndex,

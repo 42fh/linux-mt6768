@@ -1991,26 +1991,6 @@ nicTxFillDataDesc(IN struct ADAPTER *prAdapter,
 	}
 }
 
-void
-nicTxCopyDesc(IN struct ADAPTER *prAdapter,
-	      IN uint8_t *pucTarTxDesc, IN uint8_t *pucSrcTxDesc,
-	      OUT uint8_t *pucTxDescLength)
-{
-	struct TX_DESC_OPS_T *prTxDescOps;
-	uint8_t ucTxDescLength;
-
-	prTxDescOps = prAdapter->chip_info->prTxDescOps;
-	if (prTxDescOps->nic_txd_long_format_op(pucSrcTxDesc, FALSE))
-		ucTxDescLength = NIC_TX_DESC_LONG_FORMAT_LENGTH;
-	else
-		ucTxDescLength = NIC_TX_DESC_SHORT_FORMAT_LENGTH;
-
-	kalMemCopy(pucTarTxDesc, pucSrcTxDesc, ucTxDescLength);
-
-	if (pucTxDescLength)
-		*pucTxDescLength = ucTxDescLength;
-}
-
 /*----------------------------------------------------------------------------*/
 /*!
  * @brief In this function, we'll generate Tx descriptor template for each TID.

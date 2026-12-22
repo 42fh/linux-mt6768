@@ -528,48 +528,6 @@ static int wpa_mic_len(uint32_t akmp)
 	}
 }
 
-#if (CFG_SUPPORT_RA_OFLD == 1)
-
-void statsSetRaInfo(struct GLUE_INFO *prGlueInfo,
-	uint8_t *prPayload)
-{
-	struct PARAM_OFLD_INFO rInfo;
-
-	if (prGlueInfo->prAdapter->fgIsInSuspendMode &&
-		prPayload[IPV6_HDR_IP_DST_ADDR_OFFSET] == 0xFF) {
-		DBGLOG(RX, INFO, "Skip RA report.\n");
-		return;
-	}
-
-	kalMemZero(&rInfo, sizeof(struct PARAM_OFLD_INFO));
-	rInfo.ucType = PKT_OFLD_TYPE_RA;
-	rInfo.ucOp = PKT_OFLD_OP_UPDATE;
-
-	rInfo.u4BufLen = 40 + (prPayload[IPV6_HDR_PAYLOAD_LEN_OFFSET] << 8) +
-				prPayload[IPV6_HDR_PAYLOAD_LEN_OFFSET + 1];
-
-	DBGLOG(RX, INFO, "RA size[%d]\n", rInfo.u4BufLen);
-	DBGLOG_MEM8(RX, INFO, prPayload, 40);
-
-	if (rInfo.u4BufLen < PKT_OFLD_BUF_SIZE) {
-		kalMemCopy(&rInfo.aucBuf[0], prPayload, rInfo.u4BufLen);
-		DBGLOG_MEM8(RX, INFO, prPayload, rInfo.u4BufLen);
-	}
-
-	wlanSendSetQueryCmd(prGlueInfo->prAdapter,
-				CMD_ID_PKT_OFLD,
-				TRUE,
-				FALSE,
-				FALSE,
-				NULL,
-				NULL,
-				sizeof(struct CMD_OFLD_INFO),
-				(uint8_t *) &rInfo,
-				NULL, 0);
-
-}
-#endif
-
 static const char *icmpv6_msg(uint8_t ucICMPv6Type)
 {
 	static const char * const icmpv6_messages[] = {

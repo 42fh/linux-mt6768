@@ -1479,19 +1479,6 @@ void qmDetermineStaRecIndex(IN struct ADAPTER *prAdapter,
 #endif
 }
 
-struct STA_RECORD *qmDetermineStaToBeDequeued(
-	IN struct ADAPTER *prAdapter,
-	IN uint32_t u4StartStaRecIndex)
-{
-
-	return NULL;
-}
-
-struct QUE *qmDequeueStaTxPackets(IN struct ADAPTER *prAdapter)
-{
-
-	return NULL;
-}
 #if CFG_SUPPORT_NAN
 void
 qmUpdateFreeNANQouta(struct ADAPTER *prAdapter,

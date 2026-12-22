@@ -141,21 +141,6 @@ void rlmObssInit(struct ADAPTER *prAdapter)
  * \return none
  */
 /*----------------------------------------------------------------------------*/
-u_int8_t rlmObssUpdateChnlLists(struct ADAPTER *prAdapter,
-				struct SW_RFB *prSwRfb)
-{
-	return TRUE;
-}
-
-/*----------------------------------------------------------------------------*/
-/*!
- * \brief
- *
- * \param[in]
- *
- * \return none
- */
-/*----------------------------------------------------------------------------*/
 void rlmObssScanDone(struct ADAPTER *prAdapter, struct MSG_HDR *prMsgHdr)
 {
 	struct MSG_SCN_SCAN_DONE *prScanDoneMsg;
