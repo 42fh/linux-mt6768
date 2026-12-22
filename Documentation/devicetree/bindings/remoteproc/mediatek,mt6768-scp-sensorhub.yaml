@@ -51,6 +51,9 @@ properties:
       - const: staging
       - const: shared
 
+  mount-matrix:
+    description: Rotation from the firmware accelerometer axes to the device axes.
+
 required:
   - compatible
   - reg
