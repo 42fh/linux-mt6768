@@ -1591,7 +1591,7 @@ static ssize_t rephone_translation_state_show(struct device *dev,
 	u32 expected, base, dcm, ctrl;
 	int ret;
 
-	ret = pm_runtime_get_if_active(dev);
+	ret = pm_runtime_get_if_in_use(dev);
 	if (ret <= 0)
 		return ret < 0 ? ret : -EHOSTDOWN;
 	mutex_lock(&data->mutex);
@@ -1608,7 +1608,7 @@ static ssize_t rephone_translation_state_show(struct device *dev,
 			 expected, base, dcm, ctrl);
 out:
 	mutex_unlock(&data->mutex);
-	pm_runtime_put_noidle(dev);
+	pm_runtime_put(dev);
 	return ret;
 }
 static DEVICE_ATTR(rephone_translation_state, 0400, rephone_translation_state_show, NULL);

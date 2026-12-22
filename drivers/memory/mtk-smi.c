@@ -795,7 +795,7 @@ int mtk_smi_rephone_larb_status(struct device *dev, u32 *status)
 	larb = dev_get_drvdata(dev);
 	if (!larb || !larb->mmu || !larb->bank || larb->larbid != 0)
 		return -EAGAIN;
-	ret = pm_runtime_get_if_active(dev);
+	ret = pm_runtime_get_if_in_use(dev);
 	if (ret <= 0)
 		return ret < 0 ? ret : -EHOSTDOWN;
 	ret = -EAGAIN;
@@ -810,7 +810,7 @@ int mtk_smi_rephone_larb_status(struct device *dev, u32 *status)
 	*status = readl(larb->base);
 	ret = 0;
 out:
-	pm_runtime_put_noidle(dev);
+	pm_runtime_put(dev);
 	return ret;
 }
 #endif
@@ -827,7 +827,7 @@ static ssize_t rephone_translation_state_show(struct device *dev,
 
 	if (!larb->mmu || !larb->bank || larb->larbid != 0)
 		return -EAGAIN;
-	ret = pm_runtime_get_if_active(dev);
+	ret = pm_runtime_get_if_in_use(dev);
 	if (ret <= 0)
 		return ret < 0 ? ret : -EHOSTDOWN;
 	mask = READ_ONCE(*larb->mmu);
@@ -835,7 +835,7 @@ static ssize_t rephone_translation_state_show(struct device *dev,
 		banks[i] = READ_ONCE(larb->bank[i]);
 		ports[i] = readl(larb->base + SMI_LARB_NONSEC_CON(i));
 	}
-	pm_runtime_put_noidle(dev);
+	pm_runtime_put(dev);
 	return sysfs_emit(buf, "mask=%#x bank0=%u bank1=%u bank2=%u "
 			  "port0=%#x port1=%#x port2=%#x\n", mask,
 			  banks[0], banks[1], banks[2], ports[0], ports[1], ports[2]);
