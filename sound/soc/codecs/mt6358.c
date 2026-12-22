@@ -2400,12 +2400,12 @@ static int mt6358_parse_dt(struct mt6358_priv *priv)
 	}
 
 	if (of_find_property(dev->of_node, "mediatek,amic-wakeup-delay-ms", NULL)) {
-		ret = of_property_read_u32(dev->of_node,
-					   "mediatek,amic-wakeup-delay-ms",
-					   &priv->amic_wakeup_delay_ms);
-		if (ret || priv->amic_wakeup_delay_ms > 1000)
+		ret = of_property_read_variable_u32_array(dev->of_node,
+				"mediatek,amic-wakeup-delay-ms",
+				&priv->amic_wakeup_delay_ms, 1, 1);
+		if (ret < 0 || priv->amic_wakeup_delay_ms > 1000)
 			return dev_err_probe(dev, -EINVAL,
-				"Invalid analog microphone wakeup delay\n");
+					     "Invalid analog microphone wakeup delay\n");
 	}
 
 	return 0;
