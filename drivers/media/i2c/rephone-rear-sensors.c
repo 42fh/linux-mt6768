@@ -30,6 +30,7 @@ struct rear_mode {
 	u32 pixel_rate, line_length, frame_length, exposure, gain_min, gain_max;
 	u16 id_reg;
 	u8 id_length;
+	u8 exposure_step;
 };
 
 static const struct rear_mode ov64_mode = {
@@ -37,7 +38,8 @@ static const struct rear_mode ov64_mode = {
 	.width = 4624, .height = 3472, .xclk_rate = 12000000,
 	/* Table reports 115 MHz over 936 internal timing units per line. */
 	.pixel_rate = 568119658, .line_length = 4624, .frame_length = 4102,
-	.exposure = 4076, .gain_min = 0x100, .gain_max = 0xf80,
+	.exposure = 4076, .exposure_step = 2,
+	.gain_min = 0x100, .gain_max = 0xf80,
 	.id_reg = 0x300a, .id_length = 3,
 };
 
@@ -45,7 +47,8 @@ static const struct rear_mode s5k4_mode = {
 	.id = S5K4H7YX, .bus_code = MEDIA_BUS_FMT_SGBRG10_1X10,
 	.width = 1632, .height = 1224, .xclk_rate = 24000000,
 	.pixel_rate = 280000000, .line_length = 3688, .frame_length = 2530,
-	.exposure = 520, .gain_min = 0x20, .gain_max = 0x200,
+	.exposure = 520, .exposure_step = 1,
+	.gain_min = 0x20, .gain_max = 0x200,
 	.id_reg = 0x0000, .id_length = 2,
 };
 
@@ -348,7 +351,11 @@ static int rear_selection(struct v4l2_subdev *sd, const struct v4l2_subdev_clien
 	case V4L2_SEL_TGT_CROP_DEFAULT:
 	case V4L2_SEL_TGT_CROP:
 		sel->flags = 0;
-		sel->r = (struct v4l2_rect) { .width = mode->width, .height = mode->height };
+		/* Both preview modes bin the entire active array 2x2. */
+		sel->r = (struct v4l2_rect) {
+			.width = mode->width * 2,
+			.height = mode->height * 2,
+		};
 		return 0;
 	default:
 		return -EINVAL;
@@ -478,7 +485,7 @@ static int rear_probe(struct i2c_client *client)
 	v4l2_ctrl_handler_init(&sensor->controls, 7);
 	sensor->controls.lock = &sensor->lock;
 	v4l2_ctrl_new_std(&sensor->controls, &rear_ctrl_ops, V4L2_CID_EXPOSURE,
-			  8, mode->frame_length - 8, 1, mode->exposure);
+			  8, mode->frame_length - 8, mode->exposure_step, mode->exposure);
 	v4l2_ctrl_new_std(&sensor->controls, &rear_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
 			  mode->gain_min, mode->gain_max, 1, mode->gain_min);
 	rear_fixed_control(sensor, V4L2_CID_PIXEL_RATE, mode->pixel_rate);
