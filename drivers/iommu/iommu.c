@@ -1255,7 +1255,7 @@ static int iommu_create_device_direct_mappings(struct iommu_domain *domain,
 
 	/* We need to consider overlapping regions for different devices */
 	list_for_each_entry(entry, &mappings, list) {
-		dma_addr_t start, end, addr;
+		unsigned long addr, last, start = 0;
 		size_t map_size = 0;
 
 		if (entry->type == IOMMU_RESV_DIRECT)
@@ -1266,41 +1266,44 @@ static int iommu_create_device_direct_mappings(struct iommu_domain *domain,
 		    !iommu_is_dma_domain(domain))
 			continue;
 
-		start = ALIGN(entry->start, pg_size);
-		end   = ALIGN(entry->start + entry->length, pg_size);
+		/* Cover the same pages as iova_reserve_iommu_regions(). */
+		if (!entry->length ||
+		    check_add_overflow(entry->start, entry->length - 1, &last)) {
+			ret = -EINVAL;
+			goto out;
+		}
+		last = round_down(last, pg_size);
 
-		for (addr = start; addr <= end; addr += pg_size) {
+		for (addr = round_down(entry->start, pg_size); ; addr += pg_size) {
+			/* Probe byte one to disambiguate a zero identity mapping. */
+			unsigned long probe = addr ?: 1;
 			phys_addr_t phys_addr;
 
-			if (addr == end)
-				goto map_end;
-
-			/*
-			 * Return address by iommu_iova_to_phys for 0 is
-			 * ambiguous. Offset to address 1 if addr is 0.
-			 */
-			phys_addr = iommu_iova_to_phys(domain, addr ? addr : 1);
-			if (!phys_addr) {
-				map_size += pg_size;
-				continue;
-			}
-			/* An existing mapping must preserve firmware's identity DMA. */
-			if (phys_addr != (addr ? addr : 1)) {
+			phys_addr = iommu_iova_to_phys(domain, probe);
+			if (phys_addr && phys_addr != probe) {
 				ret = -EEXIST;
 				goto out;
 			}
 
-map_end:
-			if (map_size) {
-				ret = iommu_map(domain, addr - map_size,
-						addr - map_size, map_size,
+			if (!phys_addr) {
+				if (!map_size)
+					start = addr;
+				if (check_add_overflow(map_size, pg_size, &map_size)) {
+					ret = -EOVERFLOW;
+					goto out;
+				}
+			}
+
+			if (map_size && (phys_addr || addr == last)) {
+				ret = iommu_map(domain, start, start, map_size,
 						entry->prot, GFP_KERNEL);
 				if (ret)
 					goto out;
 				map_size = 0;
 			}
+			if (addr == last)
+				break;
 		}
-
 	}
 out:
 	iommu_put_resv_regions(dev, &mappings);
