@@ -14,13 +14,14 @@
 };
 
 &spi2 {
-	mediatek,pad-select = <0>;
-	pinctrl-names = "default";
 	pinctrl-0 = <&fp_spi>;
+	pinctrl-names = "default";
+	mediatek,pad-select = <0>;
+
 	status = "okay";
 
 	fingerprint@0 {
-		compatible = "focaltech,fingerprint-spidev";
+		compatible = "gigaset,rephone-fingerprint";
 		reg = <0>;
 		spi-max-frequency = <500000>;
 		enable-gpios = <&pio 4 GPIO_ACTIVE_HIGH>;
