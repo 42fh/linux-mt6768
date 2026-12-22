@@ -17,6 +17,18 @@ description:
 
 allOf:
   - $ref: thermal-sensor.yaml#
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6768-thermal
+    then:
+      properties:
+        "#thermal-sensor-cells":
+          const: 1
+          description:
+            Bank index for the little CPUs (0), big CPUs (1), CCI (2),
+            GPU (3) or SoC (4).
 
 properties:
   compatible:
@@ -38,10 +50,6 @@ properties:
           - enum:
               - mediatek,mt7981-thermal
           - const: mediatek,mt7986-thermal
-
-  "#thermal-sensor-cells":
-    enum: [0, 1]
-    description: Sensor bank index (MT6768 0=little CPUs, 1=big CPUs, 2=CCI, 3=GPU, 4=SoC).
 
   reg:
     maxItems: 1
@@ -103,9 +111,9 @@ examples:
         clocks = <&pericfg CLK_PERI_THERM>, <&pericfg CLK_PERI_AUXADC>;
         clock-names = "therm", "auxadc";
         resets = <&pericfg MT8173_PERI_THERM_SW_RST>;
-        mediatek,auxadc = <&auxadc>;
-        mediatek,apmixedsys = <&apmixedsys>;
         nvmem-cells = <&thermal_calibration_data>;
         nvmem-cell-names = "calibration-data";
         #thermal-sensor-cells = <1>;
+        mediatek,auxadc = <&auxadc>;
+        mediatek,apmixedsys = <&apmixedsys>;
     };
