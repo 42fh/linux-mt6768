@@ -10,7 +10,8 @@ source "drivers/media/platform/mediatek/mdp3/Kconfig"
 
 config VIDEO_MEDIATEK_MT6768_CAMERA
 	tristate "MediaTek MT6768 SENINF/CAMSV capture"
-	depends on VIDEO_DEV && OF && (ARCH_MEDIATEK || COMPILE_TEST)
+	depends on VIDEO_DEV && OF && PM
+	depends on ARCH_MEDIATEK || COMPILE_TEST
 	select MEDIA_CONTROLLER
 	select VIDEO_V4L2_SUBDEV_API
 	select V4L2_FWNODE

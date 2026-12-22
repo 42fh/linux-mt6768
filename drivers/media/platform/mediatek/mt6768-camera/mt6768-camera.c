@@ -111,7 +111,7 @@ struct mt6768_camera {
 	dma_addr_t scratch_dma;
 	u64 sof_time;
 	u32 sequence, special_saved, dma_control_saved;
-	bool running, media_registered;
+	bool running, media_registered, suspending;
 	u32 sen_saved[24];
 };
 static const u32 sen_offsets[] = {
@@ -340,6 +340,12 @@ static int cam_queue_setup(struct vb2_queue *q, unsigned int *buffers,
 	sizes[0] = cam_size(cam);
 	return 0;
 }
+
+static bool cam_dma_valid(const struct mt6768_camera *cam, dma_addr_t address)
+{
+	return address <= U32_MAX - (cam_size(cam) - 1);
+}
+
 static int cam_buffer_prepare(struct vb2_buffer *vb)
 {
 	struct mt6768_camera *cam = vb2_get_drv_priv(vb->vb2_queue);
@@ -348,7 +354,7 @@ static int cam_buffer_prepare(struct vb2_buffer *vb)
 	if (vb2_plane_size(vb, 0) < cam_size(cam))
 		return -EINVAL;
 	address = vb2_dma_contig_plane_dma_addr(vb, 0);
-	if (upper_32_bits(address + cam_size(cam) - 1))
+	if (!cam_dma_valid(cam, address))
 		return -ERANGE;
 	vb2_set_plane_payload(vb, 0, cam_size(cam));
 	return 0;
@@ -383,6 +389,11 @@ static int cam_start_streaming(struct vb2_queue *q, unsigned int count)
 	unsigned long flags;
 	int ret;
 
+	if (cam->suspending) {
+		ret = -EBUSY;
+		goto return_buffers;
+	}
+
 	ret = cam_pipeline_start(cam);
 	if (ret)
 		goto return_buffers;
@@ -414,7 +425,7 @@ static int cam_start_streaming(struct vb2_queue *q, unsigned int count)
 		ret = -ENOMEM;
 		goto power_off_phy;
 	}
-	if (upper_32_bits(cam->scratch_dma + cam_size(cam) - 1)) {
+	if (!cam_dma_valid(cam, cam->scratch_dma)) {
 		ret = -ERANGE;
 		goto free_scratch;
 	}
@@ -1001,11 +1012,42 @@ static void cam_remove(struct platform_device *pdev)
 	devm_free_irq(&pdev->dev, cam->irq, cam);
 	v4l2_device_put(&cam->v4l2);
 }
+
+static int cam_pm_prepare(struct device *dev)
+{
+	struct mt6768_camera *cam = dev_get_drvdata(dev);
+
+	guard(mutex)(&cam->mutex);
+
+	/* A live target must remain mapped and powered until CAMSV resets. */
+	if (cam->running)
+		return -EBUSY;
+	cam->suspending = true;
+	return 0;
+}
+
+static void cam_pm_complete(struct device *dev)
+{
+	struct mt6768_camera *cam = dev_get_drvdata(dev);
+
+	guard(mutex)(&cam->mutex);
+	cam->suspending = false;
+}
+
+static const struct dev_pm_ops cam_pm_ops = {
+	.prepare = cam_pm_prepare,
+	.complete = cam_pm_complete,
+};
+
 static const struct of_device_id cam_match[] = { { .compatible = "mediatek,mt6768-camsv" }, {} };
 MODULE_DEVICE_TABLE(of, cam_match);
 static struct platform_driver cam_driver = {
 	.probe = cam_probe, .remove = cam_remove,
-	.driver = { .name = "mt6768-camsv", .of_match_table = cam_match },
+	.driver = {
+		.name = "mt6768-camsv",
+		.of_match_table = cam_match,
+		.pm = pm_sleep_ptr(&cam_pm_ops),
+	},
 };
 module_platform_driver(cam_driver);
 MODULE_DESCRIPTION("MediaTek MT6768 SENINF/CAMSV0 Bayer capture");
