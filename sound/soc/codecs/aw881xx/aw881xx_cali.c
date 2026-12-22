@@ -490,19 +490,6 @@ static struct attribute *aw881xx_cali_attr[] = {
 	NULL
 };
 
-static struct attribute_group aw881xx_cali_attr_group = {
-	.attrs = aw881xx_cali_attr
+const struct attribute_group aw881xx_cali_attr_group = {
+	.attrs = aw881xx_cali_attr,
 };
-
-void aw881xx_cali_init(struct aw881xx_cali_attr *cali_attr)
-{
-	int ret = -1;
-	struct aw881xx *aw881xx =
-		container_of(cali_attr, struct aw881xx, cali_attr);
-
-	ret = sysfs_create_group(&aw881xx->dev->kobj, &aw881xx_cali_attr_group);
-	if (ret < 0) {
-		aw_dev_err(aw881xx->dev,
-			"%s error creating sysfs attr files\n", __func__);
-	}
-}

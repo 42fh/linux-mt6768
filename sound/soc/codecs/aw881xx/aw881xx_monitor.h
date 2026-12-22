@@ -158,8 +158,8 @@ struct aw881xx_monitor {
 
 void aw881xx_monitor_stop(struct aw881xx_monitor *monitor);
 void aw881xx_monitor_start(struct aw881xx_monitor *monitor);
-int aw881xx_monitor_init(struct aw881xx_monitor *monitor);
-void aw881xx_monitor_deinit(struct aw881xx_monitor *monitor);
+extern const struct attribute_group aw881xx_monitor_attr_group;
+void aw881xx_monitor_init(struct aw881xx_monitor *monitor);
 int aw_monitor_parse_fw(struct aw881xx_monitor *monitor,
 				uint8_t *data, uint32_t data_len);
 

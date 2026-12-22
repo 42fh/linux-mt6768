@@ -1159,46 +1159,11 @@ static struct attribute *aw881xx_monitor_attr[] = {
 	NULL
 };
 
-static struct attribute_group aw881xx_monitor_attr_group = {
-	.attrs = aw881xx_monitor_attr
+const struct attribute_group aw881xx_monitor_attr_group = {
+	.attrs = aw881xx_monitor_attr,
 };
 
-int aw881xx_monitor_init(struct aw881xx_monitor *monitor)
+void aw881xx_monitor_init(struct aw881xx_monitor *monitor)
 {
-	int ret = -1;
-	struct aw881xx *aw881xx =
-		container_of(monitor, struct aw881xx, monitor);
-
-	aw_dev_info(aw881xx->dev, "%s: enter\n", __func__);
-
-#ifdef AW_DEBUG
-	monitor->test_vol = 0;
-	monitor->test_temp = 0;
-#endif
-
-	memset(&monitor->monitor_cfg, 0, sizeof(struct aw_monitor_cfg));
-
 	INIT_DELAYED_WORK(&monitor->delay_work, aw881xx_monitor_work_func);
-
-	ret = sysfs_create_group(&aw881xx->dev->kobj,
-				 &aw881xx_monitor_attr_group);
-	if (ret < 0) {
-		aw_dev_err(aw881xx->dev,
-			"%s error creating sysfs attr files\n", __func__);
-		return ret;
-	}
-
-	return 0;
 }
-
-void aw881xx_monitor_deinit(struct aw881xx_monitor *monitor)
-{
-	struct aw881xx *aw881xx = container_of(monitor,
-			struct aw881xx, monitor);
-
-	aw881xx_monitor_stop(monitor);
-
-	sysfs_remove_group(&aw881xx->dev->kobj,
-			&aw881xx_monitor_attr_group);
-}
-

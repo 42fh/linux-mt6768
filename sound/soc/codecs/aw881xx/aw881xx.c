@@ -3850,8 +3850,15 @@ static struct attribute *aw881xx_attributes[] = {
 	NULL
 };
 
-static struct attribute_group aw881xx_attribute_group = {
-	.attrs = aw881xx_attributes
+static const struct attribute_group aw881xx_attribute_group = {
+	.attrs = aw881xx_attributes,
+};
+
+static const struct attribute_group *aw881xx_groups[] = {
+	&aw881xx_cali_attr_group,
+	&aw881xx_monitor_attr_group,
+	&aw881xx_attribute_group,
+	NULL,
 };
 
 #ifdef CONFIG_PRIZE_DDR_TEST
@@ -3927,10 +3934,7 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 	/* Initialize state before component registration can bind a waiting card. */
 	aw881xx->allow_pw = true;
 	aw881xx->fw_status = AW881XX_FW_FAILED;
-	aw881xx_cali_init(&aw881xx->cali_attr);
-	ret = aw881xx_monitor_init(&aw881xx->monitor);
-	if (ret)
-		return ret;
+	aw881xx_monitor_init(&aw881xx->monitor);
 
 	/* register codec */
 	dai = devm_kzalloc(&i2c->dev, sizeof(aw881xx_dai), GFP_KERNEL);
@@ -3975,14 +3979,6 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 		aw881xx->flags |= AW881XX_FLAG_SKIP_INTERRUPTS;
 	}
 
-	dev_set_drvdata(&i2c->dev, aw881xx);
-	ret = sysfs_create_group(&i2c->dev.kobj, &aw881xx_attribute_group);
-	if (ret < 0) {
-		aw_dev_info(&i2c->dev, "%s error creating sysfs attr files\n",
-				__func__);
-		goto err_sysfs;
-	}
-
 	mutex_lock(&g_aw881xx_lock);
 	g_aw881xx_dev_cnt++;
 	mutex_unlock(&g_aw881xx_lock);
@@ -3991,7 +3987,6 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 
 	return 0;
 
-err_sysfs:
 err_irq:
 err_irq_append_suffix:
 	aw_componet_codec_ops.aw_snd_soc_unregister_codec(&i2c->dev);
@@ -4005,7 +4000,7 @@ static void aw881xx_i2c_remove(struct i2c_client *i2c)
 	pr_info("%s: enter\n", __func__);
 
 	aw_componet_codec_ops.aw_snd_soc_unregister_codec(&i2c->dev);
-	aw881xx_monitor_deinit(&aw881xx->monitor);
+	aw881xx_monitor_stop(&aw881xx->monitor);
 	aw881xx_device_deinit(aw881xx);
 
 	mutex_lock(&g_aw881xx_lock);
@@ -4038,6 +4033,7 @@ static struct i2c_driver aw881xx_i2c_driver = {
 		.name = AW881XX_I2C_NAME,
 		.owner = THIS_MODULE,
 		.of_match_table = of_match_ptr(aw881xx_dt_match),
+		.dev_groups = aw881xx_groups,
 		},
 	.probe = aw881xx_i2c_probe,
 	.remove = aw881xx_i2c_remove,
