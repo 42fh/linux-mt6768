@@ -166,6 +166,7 @@ struct rt9471_chip {
 	enum rt9471_battery_state last_valid_state;
 	int battery_mc, battery_error;
 	bool user_inhibit, charging_enabled, battery_paused;
+	bool gate_valid;
 	struct device *dev;
 	struct regmap *regmap;
 	struct regmap_field *rm_fields[F_MAX_FIELDS];
@@ -269,25 +270,42 @@ static int rt9471_apply_battery_gate(struct rt9471_chip *chip)
 	unsigned int actual;
 	int ret;
 
-	if (enable == chip->charging_enabled)
+	if (chip->gate_valid && enable == chip->charging_enabled)
 		return 0;
-	if (!enable)
-		gpiod_set_value_cansleep(chip->ce_gpio, 0);
+	if (!enable) {
+		ret = gpiod_set_value_cansleep(chip->ce_gpio, 0);
+		if (ret)
+			goto disable;
+	}
+
 	ret = regmap_field_write(chip->rm_fields[F_CHG_EN], enable);
-	if (!ret) {
-		ret = regmap_field_read(chip->rm_fields[F_CHG_EN], &actual);
-		if (!ret && actual != enable)
-			ret = -EIO;
+	if (ret)
+		goto disable;
+	ret = regmap_field_read(chip->rm_fields[F_CHG_EN], &actual);
+	if (ret)
+		goto disable;
+	if (actual != enable) {
+		ret = -EIO;
+		goto disable;
 	}
-	if (ret) {
-		gpiod_set_value_cansleep(chip->ce_gpio, 0);
-		chip->charging_enabled = false;
-		return ret;
+
+	if (enable) {
+		ret = gpiod_set_value_cansleep(chip->ce_gpio, 1);
+		if (ret)
+			goto disable;
 	}
-	if (enable)
-		gpiod_set_value_cansleep(chip->ce_gpio, 1);
+
 	chip->charging_enabled = enable;
+	chip->gate_valid = true;
 	return 0;
+
+disable:
+	/* Try both gates independently and retry on the next sample. */
+	gpiod_set_value_cansleep(chip->ce_gpio, 0);
+	regmap_field_write(chip->rm_fields[F_CHG_EN], 0);
+	chip->charging_enabled = false;
+	chip->gate_valid = false;
+	return ret;
 }
 
 static void rt9471_battery_work(struct work_struct *work)
@@ -328,16 +346,15 @@ static void rt9471_battery_work(struct work_struct *work)
 static void rt9471_pause_battery_monitor(void *data)
 {
 	struct rt9471_chip *chip = data;
+	int ret;
 
 	mutex_lock(&chip->var_lock);
 	chip->battery_paused = true;
+	ret = rt9471_apply_battery_gate(chip);
 	mutex_unlock(&chip->var_lock);
 	cancel_delayed_work_sync(&chip->battery_work);
-	mutex_lock(&chip->var_lock);
-	gpiod_set_value_cansleep(chip->ce_gpio, 0);
-	regmap_field_write(chip->rm_fields[F_CHG_EN], 0);
-	chip->charging_enabled = false;
-	mutex_unlock(&chip->var_lock);
+	if (ret)
+		dev_err(chip->dev, "Failed to disable charging: %d\n", ret);
 }
 
 static void rt9471_start_battery_monitor(struct rt9471_chip *chip)
