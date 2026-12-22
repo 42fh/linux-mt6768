@@ -6193,44 +6193,6 @@ p2pFuncGetSpecAttriAction(IN struct IE_P2P *prP2pIE,
 	}			/* ucOuiType */
 }
 
-uint32_t
-p2pFuncGenerateBeaconProbeRsp(IN struct ADAPTER *prAdapter,
-		IN struct BSS_INFO *prBssInfo,
-		IN struct MSDU_INFO *prMsduInfo,
-		IN u_int8_t fgIsProbeRsp)
-{
-	uint32_t rWlanStatus = WLAN_STATUS_SUCCESS;
-	struct WLAN_BEACON_FRAME *prBcnFrame =
-		(struct WLAN_BEACON_FRAME *) NULL;
-	/* P_APPEND_VAR_IE_ENTRY_T prAppendIeTable =
-	 * (P_APPEND_VAR_IE_ENTRY_T)NULL;
-	 */
-
-	do {
-
-		ASSERT_BREAK((prAdapter != NULL)
-			&& (prBssInfo != NULL)
-			&& (prMsduInfo != NULL));
-
-		/* txBcnIETable */
-
-		/* txProbeRspIETable */
-
-		prBcnFrame = (struct WLAN_BEACON_FRAME *) prMsduInfo->prPacket;
-
-		return nicUpdateBeaconIETemplate(prAdapter,
-			IE_UPD_METHOD_UPDATE_ALL,
-			prBssInfo->ucBssIndex,
-			prBssInfo->u2CapInfo,
-			(uint8_t *) prBcnFrame->aucInfoElem,
-			prMsduInfo->u2FrameLength -
-			OFFSET_OF(struct WLAN_BEACON_FRAME, aucInfoElem));
-
-	} while (FALSE);
-
-	return rWlanStatus;
-}				/* p2pFuncGenerateBeaconProbeRsp */
-
 uint32_t wfdFuncCalculateWfdIELenForAssocRsp(IN struct ADAPTER *prAdapter,
 		IN uint8_t ucBssIndex,
 		IN struct STA_RECORD *prStaRec)

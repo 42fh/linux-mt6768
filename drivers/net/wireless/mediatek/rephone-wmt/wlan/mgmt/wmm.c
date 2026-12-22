@@ -45,10 +45,6 @@ static uint32_t wmmRunEventActionTxDone(struct ADAPTER *prAdapter,
 static void wmmMayDoTsReplacement(struct ADAPTER *prAdapter,
 	uint8_t ucNewTid, uint8_t ucBssIndex);
 
-#if 0
-static void DumpData(PUINT8 prAddr, UINT8 uLen, char *tag);
-#endif
-
 #if CFG_SUPPORT_SOFT_ACM
 static uint16_t wmmAcmTxTimeCal(uint16_t u2SecExtra, uint16_t u2EthBodyLen,
 				uint16_t u2DataRate, uint16_t u2BasicRate,
@@ -196,9 +192,6 @@ void wmmComposeTspecIE(IN struct ADAPTER *prAdapter,
 	wmmFillTsinfo(&prParamQosTspec->rTsInfo, prIeWmmTspec->aucTsInfo);
 	/*1.2 BODY*/
 	/*nominal size*/
-	/* DumpData(prParamQosTspec, sizeof(struct PARAM_QOS_TSPEC),
-	 ** "QosTspc");
-	 */
 	WLAN_SET_FIELD_16(pucTemp, prParamQosTspec->u2NominalMSDUSize);
 	pucTemp += 2;
 	WLAN_SET_FIELD_16(pucTemp, prParamQosTspec->u2MaxMSDUsize);
@@ -228,7 +221,6 @@ void wmmComposeTspecIE(IN struct ADAPTER *prAdapter,
 	WLAN_SET_FIELD_16(pucTemp, prParamQosTspec->u2Sba);
 	pucTemp += 2;
 	WLAN_SET_FIELD_16(pucTemp, prParamQosTspec->u2MediumTime);
-	/*DumpData(prIeWmmTspec->aucTsInfo, 55, "tspec ie");*/
 
 	prMsduInfo->u2FrameLength += IE_SIZE(prIeWmmTspec);
 }
@@ -302,17 +294,11 @@ static void wmmTxTspecFrame(struct ADAPTER *prAdapter, uint8_t ucTid,
 	/* this field only meanful in ADD TS response, otherwise set to 0 */
 	prActionFrame->ucStatusCode = 0;
 
-	/*DumpData((PUINT_8)prMsduInfo->prPacket,u2PayLoadLen, "ADDTS-FF");*/
-
 	/********Information Element *************/
 	wmmComposeTspecIE(prAdapter, prMsduInfo, prTsParam);
 
 	/******** Insert into Msdu Queue *************/
 	nicTxEnqueueMsdu(prAdapter, prMsduInfo);
-#if 0
-	DumpData(((uint8_t *)prMsduInfo->prPacket) + u2PayLoadLen,
-		prMsduInfo->u2FrameLength - u2PayLoadLen, "TSPEC-IE");
-#endif
 }
 
 void wmmSetupTspecTimeOut(struct ADAPTER *prAdapter, unsigned long ulParam)
@@ -700,50 +686,6 @@ static uint32_t wmmRunEventActionTxDone(struct ADAPTER *prAdapter,
 {
 	DBGLOG(WMM, INFO, "Status %d\n", rTxDoneStatus);
 	return WLAN_STATUS_SUCCESS;
-}
-
-void DumpData(uint8_t *prAddr, uint8_t uLen, char *tag)
-{
-	uint16_t k = 0;
-	char buf[16 * 3 + 1];
-	uint16_t loop = 0;
-	uint8_t *p = prAddr;
-	static char const charmap[16] = {'0', '1', '2', '3', '4', '5',
-					 '6', '7', '8', '9', 'A', 'B',
-					 'C', 'D', 'E', 'F'};
-
-	uLen = (uLen > 128) ? 128 : uLen;
-	loop = uLen / 16;
-	if (tag)
-		DBGLOG(WMM, INFO, "++++++++ dump data \"%s\" p=%p len=%d\n",
-		       tag, prAddr, uLen);
-	else
-		DBGLOG(WMM, INFO, "++++++ dump data p=%p, len=%d\n", prAddr,
-		       uLen);
-
-	while (loop) {
-		for (k = 0; k < 16; k++) {
-			buf[k * 3] = charmap[((*(p + k) & 0xF0) >> 4)];
-			buf[k * 3 + 1] = charmap[(*(p + k) & 0x0F)];
-			buf[k * 3 + 2] = ' ';
-		}
-		buf[16 * 3] = 0;
-		DBGLOG(WMM, INFO, "%s\n", buf);
-		loop--;
-		p += 16;
-	}
-	uLen = uLen % 16;
-	k = 0;
-	while (uLen) {
-		buf[k * 3] = charmap[((*(p + k) & 0xF0) >> 4)];
-		buf[k * 3 + 1] = charmap[(*(p + k) & 0x0F)];
-		buf[k * 3 + 2] = ' ';
-		k++;
-		uLen--;
-	}
-	buf[k * 3] = 0;
-	DBGLOG(WMM, INFO, "%s\n", buf);
-	DBGLOG(WMM, INFO, "====== end dump data\n");
 }
 
 /* TSM related */
