@@ -487,15 +487,23 @@ static int mt6768_scp_enable_sensor(struct mt6768_scp_sensor *sensor, bool enabl
 }
 
 /* All firmware channels share one ring and one mailbox transaction stream. */
-static void mt6768_scp_drain_fifo(struct mt6768_scp *scp)
+static int mt6768_scp_drain_fifo(struct mt6768_scp *scp)
 {
 	unsigned int remaining = 256;
-	u32 write_pos = readl(scp->shared + 4);
+	u32 write_pos;
 
 	lockdep_assert_held(&scp->sensor_lock);
 
+	write_pos = readl(scp->shared + 4);
 	if (write_pos >= SCP_FIFO_BYTES || write_pos % SCP_FIFO_RECORD_SIZE)
-		return;
+		return -EPROTO;
+
+	/* Only an idle hub can discard all records from a previous enable. */
+	if (!scp->active_sensors && !scp->active_optical) {
+		scp->read_pos = write_pos;
+		writel(write_pos, scp->shared);
+		return 0;
+	}
 
 	while (scp->read_pos != write_pos && remaining--) {
 		void __iomem *record = scp->shared + SCP_FIFO_HEADER_SIZE + scp->read_pos;
@@ -504,7 +512,7 @@ static void mt6768_scp_drain_fifo(struct mt6768_scp *scp)
 		u32 header = readl(record);
 		u32 id = header & 0xff;
 		u64 timestamp;
-		int i;
+		unsigned int i;
 
 		if (!(header & 0xff00) && id < ARRAY_SIZE(scp->sensors))
 			sensor = scp->sensors[id];
@@ -550,6 +558,9 @@ advance:
 			scp->read_pos = 0;
 		writel(scp->read_pos, scp->shared);
 	}
+
+	/* Don't admit a new client while older records are still pending. */
+	return scp->read_pos == write_pos ? 0 : -EAGAIN;
 }
 
 static void mt6768_scp_capture(struct work_struct *work)
@@ -578,7 +589,6 @@ static void mt6768_scp_cancel_capture(void *data)
 static int mt6768_scp_begin_capture(struct mt6768_scp_sensor *sensor, bool buffered)
 {
 	struct mt6768_scp *scp = sensor->scp;
-	u32 write_pos;
 	int ret;
 
 	mutex_lock(&scp->sensor_lock);
@@ -586,18 +596,9 @@ static int mt6768_scp_begin_capture(struct mt6768_scp_sensor *sensor, bool buffe
 	if (ret)
 		goto unlock;
 
-	if (!scp->active_sensors) {
-		/* No active readers: drop records from a previous enable. */
-		write_pos = readl(scp->shared + 4);
-		if (write_pos >= SCP_FIFO_BYTES || write_pos % SCP_FIFO_RECORD_SIZE) {
-			ret = -EPROTO;
-			goto unlock;
-		}
-		scp->read_pos = write_pos;
-		writel(write_pos, scp->shared);
-	} else {
-		mt6768_scp_drain_fifo(scp);
-	}
+	ret = mt6768_scp_drain_fifo(scp);
+	if (ret)
+		goto unlock;
 
 	ret = mt6768_scp_enable_sensor(sensor, true);
 	if (ret)
@@ -691,7 +692,9 @@ static int mt6768_scp_optical_sample(struct mt6768_scp_sensor *sensor, int *valu
 	if (ret)
 		goto unlock;
 	if (!sensor->active) {
-		mt6768_scp_drain_fifo(scp);
+		ret = mt6768_scp_drain_fifo(scp);
+		if (ret)
+			goto unlock;
 		ret = mt6768_scp_enable_sensor(sensor, true);
 		if (ret)
 			goto unlock;
