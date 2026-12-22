@@ -120,22 +120,34 @@ static ssize_t identity_show(struct device *dev, struct device_attribute *attr,
 static DEVICE_ATTR_RO(identity);
 
 static ssize_t run_store(struct device *dev, struct device_attribute *attr,
-                         const char *buf, size_t count)
+			 const char *buf, size_t count)
 {
 	struct consys_diag *d = dev_get_drvdata(dev);
 	int ret;
+
 	if (!sysfs_streq(buf, "identity"))
 		return -EINVAL;
 	if (!mutex_trylock(&d->lock))
 		return -EBUSY;
+
+	/* A failed restore may need to keep the resources until reboot. */
+	if (!try_module_get(THIS_MODULE)) {
+		mutex_unlock(&d->lock);
+		return -ENODEV;
+	}
+
 	d->ip = d->hw = d->fw = 0;
 	d->runs++;
 	ret = diag_cycle(d);
 	d->last_error = ret;
 	dev_info(dev, "identity run=%u result=%d ip=%08x quarantined=%u\n",
-          d->runs, ret, d->ip, d->quarantined);
+		 d->runs, ret, d->ip, d->quarantined);
 	mutex_unlock(&d->lock);
-	return ret ? ret : count;
+	module_put(THIS_MODULE);
+
+	if (ret)
+		return ret;
+	return count;
 }
 static DEVICE_ATTR_WO(run);
 
