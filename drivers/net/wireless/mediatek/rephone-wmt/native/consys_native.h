@@ -30,6 +30,8 @@ int rephone_consys_mmio_put(struct device *consumer);
 /* Host DMA is a separate permission lease. Arm precedes engine enable;
  * quiesce follows engine disable while its registers are still accessible.
  * Put never reads a powered-down WLAN bank and refuses an armed engine.
+ * On a staged MD1 boot, the first verified two-pool policy keeps this
+ * provider loaded until reboot. Put still drops the WLAN DMA lease.
  */
 int rephone_consys_wlan_dma_info(struct device *consumer, phys_addr_t *base, u64 *size);
 int rephone_consys_wlan_dma_get(struct device *consumer);

@@ -136,7 +136,7 @@ static int retained_check(struct consys_native *d)
 static int quarantine(struct consys_native *d, int error)
 {
 	d->quarantined = true;
-	if (!d->pinned) {
+	if (!d->pinned && !d->retained) {
 		__module_get(THIS_MODULE);
 		d->pinned = true;
 	}
@@ -189,9 +189,16 @@ static int release_resources(struct consys_native *d)
 		d->rails_on = false;
 	}
 	d->active = false;
+	/*
+	 * On the first verified staged DMA acquisition the session reference
+	 * becomes the retained policy's reference. Firmware can refuse to
+	 * clear the slots while MD1 is live, and a new instance cannot prove
+	 * ownership of inherited slots. Keep the verifier until reboot.
+	 */
 	if (d->pinned) {
 		d->pinned = false;
-		module_put(THIS_MODULE);
+		if (!d->retained)
+			module_put(THIS_MODULE);
 	}
 	return 0;
 }
@@ -205,7 +212,21 @@ static int acquire_resources(struct consys_native *d)
 		return -EUCLEAN;
 	if (d->active)
 		return -EALREADY;
-	if (!try_module_get(THIS_MODULE))
+	if (d->staged && !d->retained) {
+		bool bound;
+
+		/* Child devices can look up the owner before probe completes.
+		 * Never retain a policy for an incomplete binding. The driver
+		 * core can already hold the device lock while taking owner_lock.
+		 */
+		if (!device_trylock(d->dev))
+			return -EBUSY;
+		bound = device_is_bound(d->dev);
+		device_unlock(d->dev);
+		if (!bound)
+			return -ENODEV;
+	}
+	if (!d->retained && !try_module_get(THIS_MODULE))
 		return -ENODEV;
 	d->pinned = true;
 	ret = regulator_bulk_enable(ARRAY_SIZE(d->rails), d->rails);
@@ -1122,4 +1143,4 @@ static void __exit native_exit(void)
 module_init(native_init);
 module_exit(native_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Native MT6768 CONSYS owner with bounded MCU-start diagnostic");
+MODULE_DESCRIPTION("MT6768 CONSYS owner with staged MD1 protections retained until reboot");

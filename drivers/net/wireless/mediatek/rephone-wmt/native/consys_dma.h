@@ -73,7 +73,7 @@ static int dma_permission_acquire(struct consys_native *d)
 	if (d->staged) {
 		memcpy(d->policy, expected, sizeof(expected));
 		d->retained = true;
-		dev_info(d->dev, "Retaining CONSYS MPU protections for MD1\n");
+		dev_info(d->dev, "Retaining CONSYS MPU protections and owner for MD1 until reboot\n");
 	}
 	return 0;
 }
