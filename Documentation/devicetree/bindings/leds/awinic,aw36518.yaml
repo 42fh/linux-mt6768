@@ -22,6 +22,7 @@ properties:
       led-max-microamp:
         minimum: 750
         maximum: 192520
+      max-brightness: false
     required:
       - led-max-microamp
 
