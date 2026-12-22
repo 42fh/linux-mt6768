@@ -313,20 +313,18 @@ static void ddp_cmdq_cb(struct mbox_client *cl, void *mssg)
 	struct mtk_crtc_state *state;
 	unsigned int i;
 	unsigned long flags;
+	bool completed;
 
 	/* release GCE HW usage and start autosuspend */
 	pm_runtime_mark_last_busy(cmdq_cl->chan->mbox->dev);
 	pm_runtime_put_autosuspend(cmdq_cl->chan->mbox->dev);
 
-	if (data->sta < 0 || READ_ONCE(mtk_crtc->native_stopping))
-		return;
+	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+	completed = data->sta >= 0 && !READ_ONCE(mtk_crtc->native_stopping);
+	if (!completed || mtk_crtc->config_updating)
+		goto out;
 
 	state = to_mtk_crtc_state(mtk_crtc->base.state);
-
-	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
-	if (mtk_crtc->config_updating)
-		goto ddp_cmdq_cb_out;
-
 	state->pending_config = false;
 
 	if (mtk_crtc->pending_planes) {
@@ -353,16 +351,15 @@ static void ddp_cmdq_cb(struct mbox_client *cl, void *mssg)
 		mtk_crtc->pending_async_planes = false;
 	}
 
-ddp_cmdq_cb_out:
-
+out:
+	/* Even an aborted packet has returned ownership to the client. */
 	if (mtk_crtc->pending_needs_vblank) {
-		mtk_crtc_finish_page_flip(mtk_crtc, true);
+		mtk_crtc_finish_page_flip(mtk_crtc, completed);
 		mtk_crtc->pending_needs_vblank = false;
 	}
 
-	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
-
 	mtk_crtc->cmdq_vblank_cnt = 0;
+	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 	wake_up(&mtk_crtc->cb_blocking_queue);
 }
 #endif
@@ -652,9 +649,6 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 	mtk_crtc->config_updating = true;
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 
-	if (needs_vblank)
-		mtk_crtc->pending_needs_vblank = true;
-
 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
 		struct drm_plane *plane = &mtk_crtc->planes[i];
 		struct mtk_plane_state *plane_state;
@@ -699,9 +693,9 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 		 * so it's timeout after 3 vblank interrupt.
 		 * If it fail to execute in next 3 vblank, timeout happen.
 		 */
-		mtk_crtc->cmdq_vblank_cnt = 3;
-
 		spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+		mtk_crtc->cmdq_vblank_cnt = 3;
+		mtk_crtc->pending_needs_vblank |= needs_vblank;
 		mtk_crtc->config_updating = false;
 		spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 
@@ -716,6 +710,7 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 	}
 #endif
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+	mtk_crtc->pending_needs_vblank |= needs_vblank;
 	mtk_crtc->config_updating = false;
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 
