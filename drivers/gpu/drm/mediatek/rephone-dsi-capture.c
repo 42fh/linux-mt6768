@@ -693,7 +693,7 @@ static int rephone_dsi_panel_init_run(struct device *dev,
 	ret = readl_poll_timeout(test->regs + REPHONE_DSI_INTSTA, status,
 				 !(status & REPHONE_DSI_BUSY), 100, 100000);
 	if (ret)
-		goto restore;
+		goto restore_interrupts;
 	panel->stopped_ns = ktime_get_ns();
 	writel(mode & ~3U, test->regs + REPHONE_DSI_MODE);
 	writel(lccon & ~BIT(0), test->regs + REPHONE_DSI_LCCON);
@@ -716,7 +716,7 @@ static int rephone_dsi_panel_init_run(struct device *dev,
 				 !(status & REPHONE_DSI_BUSY), 100, 100000);
 	if (ret)
 		goto recover;
-restore:
+
 	status = readl(test->regs + REPHONE_DSI_INTSTA);
 	writel(status & ~(REPHONE_DSI_RD_READY | REPHONE_DSI_CMD_DONE),
 	       test->regs + REPHONE_DSI_INTSTA);
@@ -725,6 +725,8 @@ restore:
 	writel(size, test->regs + REPHONE_DSI_CMDQ_SIZE);
 	writel(lccon, test->regs + REPHONE_DSI_LCCON);
 	writel(mode, test->regs + REPHONE_DSI_MODE);
+restore_interrupts:
+	/* A stop timeout leaves the command queue and mode untouched. */
 	writel(inten, test->regs + REPHONE_DSI_INTEN);
 	for (i = 1; i < ARRAY_SIZE(rephone_dsi_offsets); i++)
 		if (readl(test->regs + rephone_dsi_offsets[i]) != test->inherited[i]) {
