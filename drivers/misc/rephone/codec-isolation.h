@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Shared by the two single-engine temporary diagnostics. */
 /* Direct LARB PM mode. Keep common powered to read its clamp while
  * the codec is off. No protection or power register writes in this monitor.

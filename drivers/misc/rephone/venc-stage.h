@@ -1,16 +1,17 @@
-// SPDX-License-Identifier: GPL-2.0-only
-/* MT6768 Rephone temporary I420 staging. Guards 16–18 encode synthetic IDRs.
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * MT6768 Rephone temporary I420 staging. Guards 16–18 encode synthetic IDRs.
  * Offset provenance and branch selection in codec-work.md.
  */
 #include <crypto/sha2.h>
-#include <linux/file.h>
-#include <linux/fs.h>
 #include <linux/completion.h>
 #include <linux/crc32.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
-#include <linux/iommu.h>
+#include <linux/file.h>
+#include <linux/fs.h>
 #include <linux/interrupt.h>
+#include <linux/iommu.h>
 #include <linux/irq.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
@@ -20,7 +21,7 @@
 #include <linux/regmap.h>
 
 #ifndef REPHONE_M2M
-#define LAP(name) do { } while (0)
+#define LAP(...) do { } while (0)
 #endif
 #define REPORT(name) static unsigned int name; module_param(name, uint, 0400)
 REPORT(mask_checks);
@@ -81,8 +82,11 @@ REPORT(reset_delta);
 REPORT(writes);
 
 enum { IN, OUT, Y0, C0, A0, A1, A2, Y1, C1, M0, M1, M2, M3, RC_INFO, FR_INFO, RC_SPACE, SLOTS };
-/* H264_AllocWorkBuf b56ac..b5b6c, ordinary 16x32-aligned pictures.
- * The two modes have explicit per-slot limits and page counts. */
+
+/*
+ * H264_AllocWorkBuf b56ac..b5b6c, ordinary 16x32-aligned pictures.
+ * The two modes have explicit per-slot limits and page counts.
+ */
 struct venc_geometry {
 	u32 width, height, level, pages, slot[SLOTS];
 };
@@ -580,6 +584,15 @@ static int observe_pause(void __iomem *base, void __iomem *regs, int irq, bool r
 	       readl(base + 0x5c) || readl(base + 0x98) ? -EIO : 0;
 }
 
+static bool input_crc_matches(void)
+{
+#ifdef REPHONE_M2M
+	return input_crc == job_crc;
+#else
+	return input_crc == (guarded == 17 || first_bytes ? 2449162148U : 61476448);
+#endif
+}
+
 static int ec_wait(void __iomem *base, void __iomem *regs, int irq)
 {
 	u32 active = guarded == 12 || guarded >= 14;
@@ -600,13 +613,10 @@ static int ec_wait(void __iomem *base, void __iomem *regs, int irq)
 			return -EBUSY;
 		udelay(2);
 	}
-	if (guarded >= 15 && (ec_read != 1 || !program_loaded ||
-#ifdef REPHONE_M2M
-			      input_crc != job_crc ||
-#else
-			      input_crc != (guarded == 17 || first_bytes ? 2449162148U : 61476448) ||
-#endif
-			      mapped != (guarded == 18 ? 738 : geometry->pages) || writes != 8 || extra_writes != 9 || local_read != 0x1f))
+	if (guarded >= 15 &&
+	    (ec_read != 1 || !program_loaded || !input_crc_matches() ||
+	     mapped != (guarded == 18 ? 738 : geometry->pages) ||
+	     writes != 8 || extra_writes != 9 || local_read != 0x1f))
 		return -EIO;
 #ifndef REPHONE_M2M
 	if (guarded >= 19)
@@ -647,7 +657,8 @@ static int stage(void __iomem *base, const u32 *addr, void __iomem *regs, int ir
 	static const u32 offsets[] = { 4, 8, 12, 0x48, 0x4c, 0x50, 0x1078, 0x54 };
 	const u32 values[] = {
 		guarded == 5 ? 0x6007801e : 0x5807801e,
-		guarded == 5 ? 0x626e63ae : 0x626e5bae, 0x104f8000, 0x403e8, 0x1e0503, 0x3003300, 6, 0x808,
+		guarded == 5 ? 0x626e63ae : 0x626e5bae,
+		0x104f8000, 0x403e8, 0x1e0503, 0x3003300, 6, 0x808,
 	};
 	u32 *reads[] = { &info4, &info8, &infoc, &seq48, &seq4c, &seq50, &seq1078, &seq54 };
 	u32 initial[ARRAY_SIZE(offsets)];
@@ -773,7 +784,7 @@ static int stage(void __iomem *base, const u32 *addr, void __iomem *regs, int ir
 				for (i = 0; i < ARRAY_SIZE(offsets); i++) {
 					u32 expected = writes ? values[i] : initial[i];
 
-					/* Test the low-half observation separately from full readback. */
+					/* Check the low half separately. */
 					if (guarded >= 4 && i == 1)
 						expected &= 0xffff;
 					*reads[i] = readl(base + offsets[i]);
@@ -791,7 +802,8 @@ static int stage(void __iomem *base, const u32 *addr, void __iomem *regs, int ir
 			if (guarded >= 9) {
 				if (mismatch || extra_mismatch || local_default != 0x19f ||
 				    local_read != (guarded >= 10 ? 0x1f : 0x19f) ||
-				    (guarded >= 11 ? ec_wait(base, regs, irq) : idle_wait(base, irq)) ||
+				    (guarded >= 11 ? ec_wait(base, regs, irq) :
+						     idle_wait(base, irq)) ||
 				    quiet_window(regs) || traffic) {
 					wait_failure = 1;
 					return -EIO;
@@ -887,7 +899,8 @@ static int stage(void __iomem *base, const u32 *addr, void __iomem *regs, int ir
 			restored |= BIT(i);
 	writel(0, base + 0xa8);
 	count_final = readl(base + 0x98);
-	status |= readl(base + 0xa8) | readl(base + 0x5c) | (count_final && count_final != produced);
+	status |= readl(base + 0xa8) | readl(base + 0x5c) |
+		  (count_final && count_final != produced);
 	return mismatch || restored || extra_mismatch || extra_restored || status ? -EIO : 0;
 }
 
@@ -1065,7 +1078,8 @@ static int idle_stop(void __iomem *base, struct platform_device *larb, int irq)
 reset:
 	writel(0, base + 0xa8);
 	count_final = readl(base + 0x98);
-	status |= readl(base + 0xa8) | readl(base + 0x5c) | (count_final && count_final != produced);
+	status |= readl(base + 0xa8) | readl(base + 0x5c) |
+		  (count_final && count_final != produced);
 	if (status)
 		ret = -EIO;
 out:
@@ -1218,6 +1232,7 @@ static int stage_probe(struct platform_device *pdev)
 	struct iommu_domain *dom = iommu_get_domain_for_dev(dev);
 	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	struct irq_data *irqdata;
+	irq_handler_t handler;
 	void __iomem *base;
 	const char *serial;
 	dma_addr_t dma = 0;
@@ -1244,7 +1259,8 @@ static int stage_probe(struct platform_device *pdev)
 		return irq;
 	irqdata = irq_get_irq_data(irq);
 	if (irqdata)
-		dev_dbg(dev, "hwirq %lu trigger %x\n", irqd_to_hwirq(irqdata), irq_get_trigger_type(irq));
+		dev_dbg(dev, "hwirq %lu trigger %x\n", irqd_to_hwirq(irqdata),
+			irq_get_trigger_type(irq));
 	if (!irqdata || irq_get_trigger_type(irq) != IRQ_TYPE_LEVEL_LOW)
 		return -EINVAL;
 	hwirq = irqd_to_hwirq(irqdata);
@@ -1330,8 +1346,8 @@ static int stage_probe(struct platform_device *pdev)
 		addr[i] += dma;
 masked:
 	LAP(hash_before);
-	ret = request_irq(irq, guarded >= 16 ? frame_event : guarded >= 9 ? idle_event : unexpected, IRQF_NO_AUTOEN,
-			  "rephone-venc-stage", base);
+	handler = guarded >= 16 ? frame_event : guarded >= 9 ? idle_event : unexpected;
+	ret = request_irq(irq, handler, IRQF_NO_AUTOEN, "rephone-venc-stage", base);
 	if (!ret) {
 		/* Require hardware masking before the power reference is dropped.
 		 * free_irq clears this per-line setting on the last handler.
@@ -1398,8 +1414,8 @@ static struct platform_driver stage_driver = {
 };
 static int __init test_init(void)
 {
-	if (guarded > 21 || ((guarded >= 16 && guarded <= 18) != (output_fd >= 0)) || (guarded && !isolate) ||
-	    ((guarded >= 13) != (program_fd >= 0)))
+	if (guarded > 21 || ((guarded >= 16 && guarded <= 18) != (output_fd >= 0)) ||
+	    (guarded && !isolate) || ((guarded >= 13) != (program_fd >= 0)))
 		return -EINVAL;
 	if (!isolate)
 		return platform_driver_probe(&stage_driver, stage_probe);

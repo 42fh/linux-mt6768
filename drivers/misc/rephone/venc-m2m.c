@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* UART handset RAM trial only. One exclusive client, one independent IDR per job.
+/*
+ * UART handset RAM trial only. One exclusive client, one independent IDR per job.
  * The queue buffers never serve as encoder DMA targets. The private bounce
  * allocation stays pinned on an uncertain stop, even if the client exits.
  * Queue API reference: drivers/media/test-drivers/vim2m.c at 31c010ac7f47.
@@ -7,14 +8,18 @@
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/suspend.h>
-#include <media/v4l2-device.h>
+
 #include <media/v4l2-ctrls.h>
+#include <media/v4l2-device.h>
 #include <media/v4l2-event.h>
 #include <media/v4l2-ioctl.h>
 #include <media/v4l2-mem2mem.h>
 #include <media/videobuf2-dma-contig.h>
+
 #define REPHONE_M2M
-/* Aggregate wall time per phase in microseconds across completed jobs.
+
+/*
+ * Aggregate wall time per phase in microseconds across completed jobs.
  * The scheduler serializes process(), including when work migrates CPUs.
  */
 static ktime_t stamp;
@@ -39,8 +44,10 @@ PHASE(irq_wait);
 	us_##name += ktime_us_delta(now, stamp); \
 	stamp = now; \
 } while (0)
-/* Leave the IRQ armed across a missed deadline. Never relaunch or
- * synthesize an acknowledgement from a status read. The usual event,
+
+/*
+ * Leave the IRQ armed across a missed deadline. Never relaunch or
+ * synthesize an acknowledgment from a status read. The usual event,
  * bus, isolation and buffer checks still apply to a late completion.
  */
 static bool short_deadline;
@@ -344,7 +351,8 @@ static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 		if (vb2_is_busy(v4l2_m2m_get_src_vq(ctx)) || vb2_is_busy(v4l2_m2m_get_dst_vq(ctx)))
 			return -EBUSY;
 		ret = v4l2_ctrl_s_ctrl(level_control, g == &vga_picture ?
-				      V4L2_MPEG_VIDEO_H264_LEVEL_3_0 : V4L2_MPEG_VIDEO_H264_LEVEL_2_0);
+				       V4L2_MPEG_VIDEO_H264_LEVEL_3_0 :
+				       V4L2_MPEG_VIDEO_H264_LEVEL_2_0);
 		if (ret)
 			return ret;
 		select_geometry(g);
@@ -404,8 +412,8 @@ static const struct v4l2_ioctl_ops ioctls = {
 	.vidioc_streamoff = v4l2_m2m_ioctl_streamoff,
 };
 
-static int setup(struct vb2_queue *q, unsigned *count, unsigned *planes,
-		 unsigned lengths[], struct device *devs[])
+static int setup(struct vb2_queue *q, unsigned int *count, unsigned int *planes,
+		 unsigned int lengths[], struct device *devs[])
 {
 	if (*planes)
 		return *planes == 1 && lengths[0] >= frame_size(q->type) ? 0 : -EINVAL;
@@ -447,7 +455,7 @@ static void enqueue(struct vb2_buffer *b)
 	v4l2_m2m_buf_queue(handle.m2m_ctx, to_vb2_v4l2_buffer(b));
 }
 
-static int start(struct vb2_queue *q, unsigned count)
+static int start(struct vb2_queue *q, unsigned int count)
 {
 	v4l2_m2m_update_start_streaming_state(handle.m2m_ctx, q);
 	return 0;
@@ -473,7 +481,10 @@ static void stop(struct vb2_queue *q)
 }
 
 static const struct vb2_ops ops = {
-	.queue_setup = setup, .buf_prepare = prepare, .buf_queue = enqueue, .start_streaming = start,
+	.queue_setup = setup,
+	.buf_prepare = prepare,
+	.buf_queue = enqueue,
+	.start_streaming = start,
 	.stop_streaming = stop,
 };
 
@@ -536,7 +547,8 @@ static int encode(u8 *input, u8 *output)
 		abort_slot_changes = slot_changes;
 	} else {
 		if (!completed || mask_checks != 4 || !exported || exported != produced ||
-		    produced < 5 || memcmp(output + sizeof(small_headers), "\x00\x00\x00\x01\x65", 5))
+		    produced < 5 ||
+		    memcmp(output + sizeof(small_headers), "\x00\x00\x00\x01\x65", 5))
 			return -EIO;
 		memcpy(output, headers, sizeof(small_headers));
 	}
