@@ -492,11 +492,6 @@ int aw881xx_dsp_read(struct aw881xx *aw881xx,
 	return ret;
 }
 
-static int aw881xx_get_profile_count(struct aw881xx *aw881xx)
-{
-	return aw881xx->prof_info.count;
-}
-
 static char *aw881xx_get_profile_name(struct aw881xx *aw881xx, int index)
 {
 	int dev_profile_id;
@@ -515,33 +510,6 @@ static char *aw881xx_get_profile_name(struct aw881xx *aw881xx, int index)
 	dev_profile_id = aw881xx->prof_info.prof_desc[index].id;
 
 	return profile_name[dev_profile_id];
-}
-
-static int aw881xx_get_profile_index(struct aw881xx *aw881xx)
-{
-	return aw881xx->cur_prof;
-}
-
-static int aw881xx_check_profile_index(struct aw881xx *aw881xx, int index)
-{
-	if ((index >= aw881xx->prof_info.count) || (index < 0))
-		return -EINVAL;
-	else
-		return 0;
-}
-
-static int aw881xx_set_profile_index(struct aw881xx *aw881xx, int index)
-{
-	if ((index >= aw881xx->prof_info.count) || (index < 0)) {
-		return -EINVAL;
-	} else {
-		aw881xx->set_prof = index;
-
-		aw_dev_info(aw881xx->dev, "%s:set prof[%s]\n", __func__,
-			profile_name[aw881xx->prof_info.prof_desc[index].id]);
-	}
-
-	return 0;
 }
 
 static int aw881xx_get_profile_data(struct aw881xx *aw881xx, int index,
@@ -1807,201 +1775,124 @@ static int aw881xx_dynamic_create_volume_control(struct aw881xx *aw881xx)
 }
 
 static int aw881xx_profile_info(struct snd_kcontrol *kcontrol,
-			 struct snd_ctl_elem_info *uinfo)
+				struct snd_ctl_elem_info *uinfo)
 {
-	int count;
-	char *name = NULL;
-	const char *prof_name = NULL;
-	aw_snd_soc_codec_t *codec =
-		aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
+	const char *names[AW_PROFILE_MAX];
+	int i;
 
-	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
-	uinfo->count = 1;
+	guard(mutex)(&aw->lock);
+	if (aw->prof_info.count <= 0 || aw->prof_info.count > AW_PROFILE_MAX)
+		return -EINVAL;
 
-	count = aw881xx_get_profile_count(aw881xx);
-	if (count <= 0) {
-		uinfo->value.enumerated.items = 0;
-		aw_dev_err(aw881xx->dev, "%s:get count[%d] failed\n", __func__, count);
-		return 0;
+	for (i = 0; i < aw->prof_info.count; i++) {
+		names[i] = aw881xx_get_profile_name(aw, i);
+		if (!names[i])
+			return -EINVAL;
 	}
 
-	uinfo->value.enumerated.items = count;
-
-	if (uinfo->value.enumerated.item > count) {
-		uinfo->value.enumerated.item = count - 1;
-	}
-
-	name = uinfo->value.enumerated.name;
-	count = uinfo->value.enumerated.item;
-
-	prof_name = aw881xx_get_profile_name(aw881xx, count);
-	if (prof_name == NULL) {
-		strscpy(uinfo->value.enumerated.name, "null",
-			sizeof(uinfo->value.enumerated.name));
-		return 0;
-	}
-
-	strscpy(name, prof_name, sizeof(uinfo->value.enumerated.name));
-
-	return 0;
+	return snd_ctl_enum_info(uinfo, 1, aw->prof_info.count, names);
 }
 
 static int aw881xx_profile_get(struct snd_kcontrol *kcontrol,
-			struct snd_ctl_elem_value *ucontrol)
+			       struct snd_ctl_elem_value *ucontrol)
 {
-	aw_snd_soc_codec_t *codec =
-		aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 
-	ucontrol->value.integer.value[0] = aw881xx_get_profile_index(aw881xx);
-	aw_dev_dbg(codec->dev, "%s:profile index [%d]\n",
-			__func__, aw881xx_get_profile_index(aw881xx));
+	guard(mutex)(&aw->lock);
+	ucontrol->value.enumerated.item[0] = aw->set_prof;
 
 	return 0;
 }
 
 static int aw881xx_profile_set(struct snd_kcontrol *kcontrol,
-		struct snd_ctl_elem_value *ucontrol)
+			       struct snd_ctl_elem_value *ucontrol)
 {
-	aw_snd_soc_codec_t *codec =
-		aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
+	unsigned int index = ucontrol->value.enumerated.item[0];
+	unsigned int old;
 	int ret;
 
-	/* check value valid */
-	ret = aw881xx_check_profile_index(aw881xx, ucontrol->value.integer.value[0]);
-	if (ret) {
-		aw_dev_info(codec->dev, "%s:unsupported index %d\n", __func__,
-				(int)ucontrol->value.integer.value[0]);
+	guard(mutex)(&aw->lock);
+	if (index >= aw->prof_info.count)
+		return -EINVAL;
+	if (aw->io_error)
+		return aw->io_error;
+
+	old = aw->set_prof;
+	if (index == old)
 		return 0;
+
+	aw->set_prof = index;
+	ret = aw881xx_prof_update(aw);
+	if (ret < 0) {
+		aw->set_prof = old;
+		return ret;
 	}
 
-	if (aw881xx->set_prof == ucontrol->value.integer.value[0]) {
-		aw_dev_info(codec->dev, "%s:index no change\n", __func__);
-		return 0;
-	}
-
-	mutex_lock(&aw881xx->lock);
-	aw881xx_set_profile_index(aw881xx, ucontrol->value.integer.value[0]);
-	/*pstream = 1 no pcm just set status*/
-	if (aw881xx->pstream)
-		aw881xx_prof_update(aw881xx);
-
-	mutex_unlock(&aw881xx->lock);
-	aw_dev_info(codec->dev, "%s:prof id %d\n", __func__,
-			(int)ucontrol->value.integer.value[0]);
-	return 0;
+	return 1;
 }
 
 static int aw881xx_switch_info(struct snd_kcontrol *kcontrol,
-			 struct snd_ctl_elem_info *uinfo)
+			      struct snd_ctl_elem_info *uinfo)
 {
-	int count;
-
-	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
-	uinfo->count = 1;
-	count = ARRAY_SIZE(aw881xx_switch);
-
-	uinfo->value.enumerated.items = count;
-
-	if (uinfo->value.enumerated.item > count)
-		uinfo->value.enumerated.item = count - 1;
-
-
-	strscpy(uinfo->value.enumerated.name,
-		aw881xx_switch[uinfo->value.enumerated.item],
-		sizeof(uinfo->value.enumerated.name));
-
-	return 0;
+	return snd_ctl_enum_info(uinfo, 1, ARRAY_SIZE(aw881xx_switch), aw881xx_switch);
 }
 
 static int aw881xx_switch_get(struct snd_kcontrol *kcontrol,
-			struct snd_ctl_elem_value *ucontrol)
+			      struct snd_ctl_elem_value *ucontrol)
 {
-	aw_snd_soc_codec_t *codec =
-		aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 
-	ucontrol->value.integer.value[0] = aw881xx->allow_pw;
-	aw_dev_dbg(codec->dev, "%s:allow_pw %d\n",
-			__func__, aw881xx->allow_pw);
+	guard(mutex)(&aw->lock);
+	ucontrol->value.enumerated.item[0] = aw->allow_pw;
+
 	return 0;
-
 }
 
 static int aw881xx_switch_set(struct snd_kcontrol *kcontrol,
-		struct snd_ctl_elem_value *ucontrol)
+			      struct snd_ctl_elem_value *ucontrol)
 {
-	aw_snd_soc_codec_t *codec =
-		aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
+	unsigned int enable = ucontrol->value.enumerated.item[0];
 	int ret;
 
-	aw_dev_dbg(codec->dev, "%s:set %ld\n",
-		__func__, ucontrol->value.integer.value[0]);
+	if (enable >= ARRAY_SIZE(aw881xx_switch))
+		return -EINVAL;
 
-	if ((ucontrol->value.integer.value[0] == 0) &&
-		(aw881xx->allow_pw == false)) {
-		aw_dev_info(codec->dev, "%s:no change %ld\n",
-			__func__, ucontrol->value.integer.value[0]);
+	/* The startup worker checks the same gates under this lock. */
+	guard(mutex)(&aw->lock);
+	if (aw->allow_pw == enable)
 		return 0;
+
+	if (!enable) {
+		aw->allow_pw = false;
+		if (aw->status == AW881XX_PW_ON)
+			aw881xx_stop(aw);
+		return 1;
 	}
 
-	if (ucontrol->value.integer.value[0] &&
-		(aw881xx->allow_pw == true)) {
-		aw_dev_info(codec->dev, "%s:no change %ld\n",
-			__func__, ucontrol->value.integer.value[0]);
-		return 0;
-	}
-
-	if (aw881xx->pstream && aw881xx->dapm_powered) {
-		if (ucontrol->value.integer.value[0] == 0) {
-			cancel_delayed_work_sync(&aw881xx->start_work);
-			mutex_lock(&aw881xx->lock);
-			aw881xx_stop(aw881xx);
-			aw881xx->allow_pw = false;
-			mutex_unlock(&aw881xx->lock);
-			aw_dev_info(aw881xx->dev, "%s:stop pa\n", __func__);
-		} else {
-			/*if stream have open ,PA can power on*/
-			cancel_delayed_work_sync(&aw881xx->start_work);
-			if (aw881xx->fw_status == AW881XX_FW_OK) {
-				mutex_lock(&aw881xx->lock);
-				aw881xx->allow_pw = true;
-
-				if (aw881xx->cur_prof != aw881xx->set_prof) {
-					ret = aw881xx_fw_update(aw881xx, false);
-					if (ret < 0) {
-						aw_dev_err(aw881xx->dev, "%s:fw update failed\n", __func__);
-						mutex_unlock(&aw881xx->lock);
-						return ret;
-					}
-				}
-				ret = aw881xx_device_start(aw881xx);
-				if (ret < 0)
-					aw_dev_err(aw881xx->dev, "%s:start failed\n", __func__);
-				else
-					aw_dev_info(aw881xx->dev, "%s:start success\n", __func__);
-				mutex_unlock(&aw881xx->lock);
-			}
+	if (aw->io_error)
+		return aw->io_error;
+	if (aw->pstream && aw->dapm_powered) {
+		if (aw->cur_prof != aw->set_prof) {
+			ret = aw881xx_fw_update(aw, false);
+			if (ret < 0)
+				return ret;
 		}
-	} else {
-		mutex_lock(&aw881xx->lock);
-		if (ucontrol->value.integer.value[0]) {
-			aw881xx->allow_pw = true;
-		} else {
-			aw881xx->allow_pw = false;
-		}
-		mutex_unlock(&aw881xx->lock);
+
+		ret = aw881xx_device_start(aw);
+		if (ret < 0)
+			return ret;
 	}
 
-	return 0;
+	aw->allow_pw = true;
+	return 1;
 }
 
 static int aw881xx_dynamic_create_common_controls(struct aw881xx *aw881xx)
@@ -2694,8 +2585,8 @@ static int aw881xx_device_init(struct aw881xx *aw881xx, struct aw881xx_container
 		return -EINVAL;
 	}
 
-	aw881xx->cur_prof = aw881xx->prof_info.prof_desc[0].id;
-	aw881xx->set_prof = aw881xx->prof_info.prof_desc[0].id;
+	aw881xx->cur_prof = 0;
+	aw881xx->set_prof = 0;
 
 	ret = aw881xx_fw_update(aw881xx, true);
 	if (ret < 0) {
