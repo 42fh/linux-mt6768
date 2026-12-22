@@ -444,6 +444,7 @@ extern VOID mtk_wcn_wmt_exp_init(VOID);
 extern VOID mtk_wcn_wmt_exp_deinit(VOID);
 #endif
 extern INT8 mtk_wcn_wmt_co_clock_flag_get(VOID);
+void mtk_wcn_wmt_set_wifi_ver(u32 value);
 extern INT32 mtk_wcn_wmt_wifi_fem_cfg_report(PVOID pvInfoBuf);
 extern VOID mtk_wcn_wmt_dump_wmtd_backtrace(VOID);
 extern UINT32 mtk_wmt_get_gps_lna_pin_num(VOID);

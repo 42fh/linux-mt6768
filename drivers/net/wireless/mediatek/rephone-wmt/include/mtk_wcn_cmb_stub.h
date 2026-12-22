@@ -161,6 +161,7 @@ extern int mt_combo_plt_exit_deep_idle(enum COMBO_IF src);
  */
 extern void mtk_wcn_cmb_stub_func_ctrl(unsigned int type, unsigned int on);
 extern int mtk_wcn_cmb_stub_query_ctrl(void);
+int mtk_wcn_cmb_stub_do_reset(unsigned int type);
 extern int mtk_wcn_cmb_stub_trigger_assert(void);
 extern void mtk_wcn_cmb_stub_clock_fail_dump(void);
 extern int board_sdio_ctrl(unsigned int sdio_port_num, unsigned int on);

@@ -116,11 +116,6 @@ INT32 mtk_wcn_consys_sleep_info_restore(VOID)
  return -EOPNOTSUPP;
 }
 
-INT32 mtk_wcn_consys_hw_reg_ctrl(UINT32 on, UINT32 co_clock_type)
-{
- return native_power(on, co_clock_type);
-}
-
 INT32 mtk_wcn_consys_hw_bt_paldo_ctrl(UINT32 enable)
 {
  return enable && !session_on ? -ENOTCONN : 0;
@@ -166,12 +161,6 @@ struct pinctrl *mtk_wcn_consys_get_pinctrl(void)
  return NULL;
 }
 
-INT32 mtk_wcn_consys_hw_gpio_ctrl(UINT32 on)
-{
- /* Pins/reset/supplies are aggregated in the native runtime lease. */
- return on && !session_on ? -ENOTCONN : 0;
-}
-
 INT32 mtk_wcn_consys_hw_pwr_on(UINT32 co_clock_type)
 {
  return native_power(1, co_clock_type);
@@ -193,11 +182,6 @@ INT32 mtk_wcn_consys_hw_rst(UINT32 co_clock_type)
 INT32 mtk_wcn_consys_hw_state_show(VOID)
 {
  return session_fault ?: session_on;
-}
-
-INT32 mtk_wcn_consys_hw_restore(struct device *device)
-{
- return -EOPNOTSUPP;
 }
 
 INT32 mtk_wcn_consys_hw_init(VOID)
