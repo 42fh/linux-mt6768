@@ -1087,7 +1087,8 @@ static int mtk_crtc_native_disable(struct mtk_crtc *mtk_crtc,
 	mtk_drm_update_mm_opp(mtk_crtc->base.dev, mtk_crtc->mmsys_dev);
 	mtk_crtc_clear_bw(mtk_crtc);
 	mtk_crtc->enabled = false;
-	mtk_crtc_finish_events(mtk_crtc, state);
+	/* hw_fini sent any disable event. Keep active modesets for atomic_begin. */
+	mtk_crtc_finish_page_flip(mtk_crtc, false);
 	drm_atomic_commit_put(held);
 	ret = 1;
 	goto unlock;
