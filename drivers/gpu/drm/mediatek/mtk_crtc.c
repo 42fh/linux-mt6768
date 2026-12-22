@@ -114,15 +114,15 @@ static void mtk_crtc_finish_page_flip(struct mtk_crtc *mtk_crtc, bool cmdq)
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	unsigned long flags;
 
+	spin_lock_irqsave(&crtc->dev->event_lock, flags);
 	if (mtk_crtc->event) {
-		spin_lock_irqsave(&crtc->dev->event_lock, flags);
 		/*
 		 * MT6768 CMDQ waits for frame completion. Its IRQ can beat
 		 * OVL to event_lock. If the count hasn't advanced since
 		 * submission, hand the event and its reference to DRM for
 		 * that pending vblank. Otherwise report it immediately.
 		 */
-		if (cmdq && mtk_crtc->sync_cmdq_vblank &&
+		if (cmdq && mtk_crtc->sync_cmdq_vblank && !READ_ONCE(mtk_crtc->native_stopping) &&
 		    drm_crtc_vblank_count(crtc) == READ_ONCE(mtk_crtc->cmdq_submit_seq)) {
 			drm_crtc_arm_vblank_event(crtc, mtk_crtc->event);
 		} else {
@@ -130,8 +130,8 @@ static void mtk_crtc_finish_page_flip(struct mtk_crtc *mtk_crtc, bool cmdq)
 			drm_crtc_vblank_put(crtc);
 		}
 		mtk_crtc->event = NULL;
-		spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
 	}
+	spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
 }
 
 static void mtk_drm_finish_page_flip(struct mtk_crtc *mtk_crtc)
@@ -1212,11 +1212,9 @@ static int mtk_crtc_atomic_check(struct drm_crtc *crtc, struct drm_atomic_commit
 static void mtk_crtc_atomic_begin(struct drm_crtc *crtc,
 				  struct drm_atomic_commit *state)
 {
-	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state,
-									  crtc);
-	struct mtk_crtc_state *mtk_crtc_state = to_mtk_crtc_state(crtc_state);
+	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
-	struct drm_device *dev = mtk_crtc->base.dev;
+	struct drm_device *dev = crtc->dev;
 	unsigned long flags;
 
 	/* commit_tail_rpm enables the CRTC before committing planes. */
@@ -1224,25 +1222,29 @@ static void mtk_crtc_atomic_begin(struct drm_crtc *crtc,
 		mtk_crtc_finish_events(mtk_crtc, state);
 		return;
 	}
-	if (mtk_crtc->event && mtk_crtc_state->base.event)
+	if (!crtc_state->event)
+		return;
+
+	spin_lock_irqsave(&dev->event_lock, flags);
+	crtc_state->event->pipe = drm_crtc_index(crtc);
+	if (mtk_crtc->event) {
 		drm_err(dev, "new event while there is still a pending event\n");
-
-	if (mtk_crtc_state->base.event) {
-		mtk_crtc_state->base.event->pipe = drm_crtc_index(crtc);
-		WARN_ON(drm_crtc_vblank_get(crtc) != 0);
-
-		spin_lock_irqsave(&crtc->dev->event_lock, flags);
-		mtk_crtc->event = mtk_crtc_state->base.event;
-		spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
-
-		mtk_crtc_state->base.event = NULL;
+		drm_crtc_send_vblank_event(crtc, crtc_state->event);
+	} else if (drm_crtc_vblank_get(crtc)) {
+		drm_crtc_send_vblank_event(crtc, crtc_state->event);
+	} else {
+		mtk_crtc->event = crtc_state->event;
 	}
+	crtc_state->event = NULL;
+	spin_unlock_irqrestore(&dev->event_lock, flags);
 }
 
 static void mtk_crtc_atomic_flush(struct drm_crtc *crtc,
 				  struct drm_atomic_commit *state)
 {
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	unsigned long flags;
+	bool needs_vblank;
 	int i;
 
 	if (!mtk_crtc->enabled || READ_ONCE(mtk_crtc->native_stopping))
@@ -1255,7 +1257,10 @@ static void mtk_crtc_atomic_flush(struct drm_crtc *crtc,
 			mtk_ddp_ctm_set(mtk_crtc->ddp_comp[i], crtc->state);
 		}
 	mtk_crtc_update_bw(mtk_crtc, true);
-	mtk_crtc_update_config(mtk_crtc, !!mtk_crtc->event);
+	spin_lock_irqsave(&crtc->dev->event_lock, flags);
+	needs_vblank = !!mtk_crtc->event;
+	spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
+	mtk_crtc_update_config(mtk_crtc, needs_vblank);
 	mtk_crtc_update_bw(mtk_crtc, false);
 }
 
