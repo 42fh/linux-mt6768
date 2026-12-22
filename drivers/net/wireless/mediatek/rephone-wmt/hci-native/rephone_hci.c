@@ -167,8 +167,7 @@ static bool voice_send(struct rephone_hci *d, struct sk_buff *skb)
 		d->hdev->stat.sco_tx++;
 		d->hdev->stat.byte_tx += skb->len;
 		skb_pull(skb, HCI_SCO_HDR_SIZE);
-		if (skb->len == 60 && skb_headlen(skb) == 60 &&
-		    skb->data[0] == 1 && skb->data[2] == 0xad) {
+		if (skb->len == 60 && skb->data[0] == 1 && skb->data[2] == 0xad) {
 			if (skb_queue_len(&d->voice_tx) >= 12)
 				kfree_skb(__skb_dequeue(&d->voice_tx));
 			__skb_queue_tail(&d->voice_tx, skb);
@@ -333,6 +332,9 @@ static int send_frame(struct hci_dev *hdev, struct sk_buff *skb)
 
 	if (!READ_ONCE(d->opened))
 		return -ENETDOWN;
+	/* Both the voice bridge and STP consume one contiguous frame. */
+	if (skb_linearize(skb))
+		return -ENOMEM;
 	if (type == HCI_SCODATA_PKT) {
 		if (READ_ONCE(d->fault))
 			return -EIO;
