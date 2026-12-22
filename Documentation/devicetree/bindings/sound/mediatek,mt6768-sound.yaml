@@ -12,8 +12,13 @@ maintainers:
 properties:
   compatible:
     enum:
+      - gigaset,rephone-audio
       - mediatek,mt6768-sound
       - mediatek,mt6768-mt6358-sound
+
+  mediatek,accdet:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the MT6358 headphone insertion detector.
 
   mediatek,platform:
     $ref: /schemas/types.yaml#/definitions/phandle
@@ -32,6 +37,17 @@ required:
   - mediatek,platform
   - mediatek,audio-codec
 
+allOf:
+  - if:
+      properties:
+        compatible:
+          not:
+            contains:
+              const: gigaset,rephone-audio
+    then:
+      properties:
+        mediatek,accdet: false
+
 additionalProperties: false
 
 examples:
@@ -41,4 +57,13 @@ examples:
         mediatek,platform = <&afe>;
         mediatek,audio-codec = <&mt6358codec>;
         mediatek,speaker-codec = <&cs35l41>;
+    };
+
+  - |
+    sound-headphones {
+        compatible = "gigaset,rephone-audio";
+        mediatek,accdet = <&accdet>;
+        mediatek,audio-codec = <&mt6358codec>;
+        mediatek,platform = <&afe>;
+        mediatek,speaker-codec = <&aw881xx>;
     };
