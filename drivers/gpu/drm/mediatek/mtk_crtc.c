@@ -10,6 +10,7 @@
 #include <linux/interconnect.h>
 #include <linux/mailbox_controller.h>
 #include <linux/math64.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/pm_runtime.h>
 #include <linux/soc/mediatek/mtk-cmdq.h>
@@ -628,10 +629,90 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc,
 	}
 }
 
+/* hw_lock excludes other submissions while we inspect and flush the channel. */
+static int mtk_crtc_flush_cmdq(struct mtk_crtc *mtk_crtc, unsigned long timeout)
+{
+#if IS_REACHABLE(CONFIG_MTK_CMDQ)
+	struct mbox_chan *chan = mtk_crtc->cmdq_client.chan;
+	unsigned long flags;
+	unsigned int queued;
+	bool active;
+
+	if (!chan)
+		return 0;
+	/* mbox_flush() calls tx_tick() on error: it must have no next TX to send. */
+	spin_lock_irqsave(&chan->lock, flags);
+	queued = chan->msg_count;
+	active = chan->active_req != MBOX_NO_MSG;
+	spin_unlock_irqrestore(&chan->lock, flags);
+	if (queued || active) {
+		drm_err(mtk_crtc->base.dev,
+			"CMDQ client pending: queued=%u active=%u\n", queued, active);
+		return -EBUSY;
+	}
+	return mbox_flush(chan, timeout);
+#else
+	return 0;
+#endif
+}
+
+#if IS_REACHABLE(CONFIG_MTK_CMDQ)
+static int mtk_crtc_submit_cmdq(struct mtk_crtc *mtk_crtc, bool needs_vblank)
+{
+	struct mbox_chan *chan = mtk_crtc->cmdq_client.chan;
+	struct cmdq_pkt *pkt = &mtk_crtc->cmdq_handle;
+	struct drm_crtc *crtc = &mtk_crtc->base;
+	struct device *dev = chan->mbox->dev;
+	unsigned long flags;
+	int ret;
+
+	dma_sync_single_for_cpu(dev, pkt->pa_base, pkt->buf_size, DMA_TO_DEVICE);
+	pkt->cmd_buf_size = 0;
+	ret = cmdq_pkt_clear_event(pkt, mtk_crtc->cmdq_event);
+	if (ret)
+		return ret;
+	ret = cmdq_pkt_wfe(pkt, mtk_crtc->cmdq_event, false);
+	if (ret)
+		return ret;
+	mtk_crtc_ddp_config(crtc, pkt);
+	/* An overflow in a component also leaves no space for the final EOC. */
+	ret = cmdq_pkt_eoc(pkt);
+	if (ret)
+		return ret;
+
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret < 0)
+		return ret;
+	dma_sync_single_for_device(dev, pkt->pa_base, pkt->cmd_buf_size, DMA_TO_DEVICE);
+
+	/* A completion can arrive before mbox_send_message() returns. */
+	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+	mtk_crtc->cmdq_vblank_cnt = 3;
+	mtk_crtc->pending_needs_vblank |= needs_vblank;
+	mtk_crtc->config_updating = false;
+	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
+
+	if (mtk_crtc->sync_cmdq_vblank)
+		WRITE_ONCE(mtk_crtc->cmdq_submit_seq, drm_crtc_vblank_count(crtc));
+	ret = mbox_send_message(chan, pkt);
+	if (ret < 0) {
+		spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+		mtk_crtc->cmdq_vblank_cnt = 0;
+		spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
+		pm_runtime_put_autosuspend(dev);
+		wake_up(&mtk_crtc->cb_blocking_queue);
+		return ret;
+	}
+
+	mbox_client_txdone(chan, 0);
+	return 0;
+}
+#endif
+
 static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 {
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	struct cmdq_pkt *cmdq_handle = &mtk_crtc->cmdq_handle;
+	int ret;
 #endif
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
@@ -639,15 +720,21 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 	int i;
 	unsigned long flags;
 
-	mutex_lock(&mtk_crtc->hw_lock);
-	if (READ_ONCE(mtk_crtc->native_stopping)) {
-		mutex_unlock(&mtk_crtc->hw_lock);
+	guard(mutex)(&mtk_crtc->hw_lock);
+	if (READ_ONCE(mtk_crtc->native_stopping))
 		return;
-	}
 
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 	mtk_crtc->config_updating = true;
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
+
+#if IS_REACHABLE(CONFIG_MTK_CMDQ)
+	if (mtk_crtc->cmdq_client.chan) {
+		ret = mtk_crtc_flush_cmdq(mtk_crtc, 2000);
+		if (ret)
+			goto err_cmdq;
+	}
+#endif
 
 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
 		struct drm_plane *plane = &mtk_crtc->planes[i];
@@ -676,48 +763,29 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 	}
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 	if (mtk_crtc->cmdq_client.chan) {
-		mbox_flush(mtk_crtc->cmdq_client.chan, 2000);
-		cmdq_handle->cmd_buf_size = 0;
-		cmdq_pkt_clear_event(cmdq_handle, mtk_crtc->cmdq_event);
-		cmdq_pkt_wfe(cmdq_handle, mtk_crtc->cmdq_event, false);
-		mtk_crtc_ddp_config(crtc, cmdq_handle);
-		cmdq_pkt_eoc(cmdq_handle);
-		dma_sync_single_for_device(mtk_crtc->cmdq_client.chan->mbox->dev,
-					   cmdq_handle->pa_base,
-					   cmdq_handle->cmd_buf_size,
-					   DMA_TO_DEVICE);
-		/*
-		 * CMDQ command should execute in next 3 vblank.
-		 * One vblank interrupt before send message (occasionally)
-		 * and one vblank interrupt after cmdq done,
-		 * so it's timeout after 3 vblank interrupt.
-		 * If it fail to execute in next 3 vblank, timeout happen.
-		 */
-		spin_lock_irqsave(&mtk_crtc->config_lock, flags);
-		mtk_crtc->cmdq_vblank_cnt = 3;
-		mtk_crtc->pending_needs_vblank |= needs_vblank;
-		mtk_crtc->config_updating = false;
-		spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
-
-		if (pm_runtime_resume_and_get(mtk_crtc->cmdq_client.chan->mbox->dev) < 0)
-			goto update_config_out;
-
-		if (mtk_crtc->sync_cmdq_vblank)
-			WRITE_ONCE(mtk_crtc->cmdq_submit_seq, drm_crtc_vblank_count(crtc));
-		mbox_send_message(mtk_crtc->cmdq_client.chan, cmdq_handle);
-		mbox_client_txdone(mtk_crtc->cmdq_client.chan, 0);
-		goto update_config_out;
+		ret = mtk_crtc_submit_cmdq(mtk_crtc, needs_vblank);
+		if (ret)
+			goto err_cmdq;
+		return;
 	}
 #endif
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 	mtk_crtc->pending_needs_vblank |= needs_vblank;
 	mtk_crtc->config_updating = false;
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
+	return;
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-update_config_out:
+err_cmdq:
+	drm_err(crtc->dev, "Failed to submit display command: %d\n", ret);
+	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+	mtk_crtc->config_updating = false;
+	if (needs_vblank) {
+		mtk_crtc_finish_page_flip(mtk_crtc, false);
+		mtk_crtc->pending_needs_vblank = false;
+	}
+	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 #endif
-	mutex_unlock(&mtk_crtc->hw_lock);
 }
 
 static void mtk_crtc_ddp_irq(void *data)
@@ -959,33 +1027,6 @@ static void mtk_crtc_finish_events(struct mtk_crtc *mtk_crtc,
 	spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
 }
 
-/* No client may queue another packet while hw_lock and native_stopping are set. */
-static int mtk_crtc_native_flush_cmdq(struct mtk_crtc *mtk_crtc)
-{
-#if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	struct mbox_chan *chan = mtk_crtc->cmdq_client.chan;
-	unsigned long flags;
-	unsigned int queued;
-	bool active;
-
-	if (!chan)
-		return 0;
-	/* mbox_flush() calls tx_tick() on error: it must have no next TX to send. */
-	spin_lock_irqsave(&chan->lock, flags);
-	queued = chan->msg_count;
-	active = chan->active_req != MBOX_NO_MSG;
-	spin_unlock_irqrestore(&chan->lock, flags);
-	if (queued || active) {
-		drm_err(mtk_crtc->base.dev,
-			"Native CMDQ client pending: queued=%u active=%u\n", queued, active);
-		return -EBUSY;
-	}
-	return mbox_flush(chan, 100);
-#else
-	return 0;
-#endif
-}
-
 /* Vblank worker completion may need hw_lock; writers reject native_stopping. */
 static void mtk_crtc_native_vblank_off(struct mtk_crtc *mtk_crtc)
 {
@@ -1052,7 +1093,7 @@ static int mtk_crtc_native_disable(struct mtk_crtc *mtk_crtc,
 		goto fail;
 	stage = "cmdq-flush";
 	component = -1;
-	ret = mtk_crtc_native_flush_cmdq(mtk_crtc);
+	ret = mtk_crtc_flush_cmdq(mtk_crtc, 100);
 	if (ret)
 		goto fail;
 	/* Complete every in-flight IRQ callback before touching any fetcher. */
