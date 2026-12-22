@@ -639,9 +639,11 @@ config MSA311
 
 config MT6768_SCP_SENSORHUB
 	tristate "MediaTek MT6768 legacy SCP sensor hub"
-	depends on OF && HAS_IOMEM
+	depends on OF_RESERVED_MEM && HAS_IOMEM
+	select FW_LOADER
 	select IIO_BUFFER
 	select IIO_KFIFO_BUF
+	select MFD_SYSCON
 	help
 	  Boot the legacy MediaTek MT6768 sensor hub and expose its
 	  accelerometer, gyroscope and magnetometer through IIO direct
