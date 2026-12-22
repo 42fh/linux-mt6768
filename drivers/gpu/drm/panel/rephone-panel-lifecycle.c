@@ -32,7 +32,7 @@ static int rephone_td4321_disable_bias(struct rephone_td4321 *ctx)
 /* The reset descriptor must use GPIO_ACTIVE_LOW: logical 1 asserts reset. */
 int rephone_td4321_prepare(struct rephone_td4321 *ctx)
 {
-	int ret;
+	int ret, bias_ret;
 
 	if (ctx->prepared)
 		return 0;
@@ -50,23 +50,31 @@ int rephone_td4321_prepare(struct rephone_td4321 *ctx)
 		goto disable_bias;
 	ctx->vsn_enabled = true;
 	msleep(10);
-	gpiod_set_value_cansleep(ctx->reset, 0);
+	ret = gpiod_set_value_cansleep(ctx->reset, 0);
+	if (ret)
+		goto assert_reset;
 	msleep(10);
-	gpiod_set_value_cansleep(ctx->reset, 1);
+	ret = gpiod_set_value_cansleep(ctx->reset, 1);
+	if (ret)
+		goto assert_reset;
 	msleep(10);
-	gpiod_set_value_cansleep(ctx->reset, 0);
+	ret = gpiod_set_value_cansleep(ctx->reset, 0);
+	if (ret)
+		goto assert_reset;
 	msleep(60);
 
 	ret = rephone_td4321_init_commands(ctx->dsi);
-	if (ret) {
-		gpiod_set_value_cansleep(ctx->reset, 1);
-		goto disable_bias;
-	}
+	if (ret)
+		goto assert_reset;
 	ctx->prepared = true;
 	return 0;
 
+assert_reset:
+	ctx->cleanup_error = gpiod_set_value_cansleep(ctx->reset, 1);
 disable_bias:
-	ctx->cleanup_error = rephone_td4321_disable_bias(ctx);
+	bias_ret = rephone_td4321_disable_bias(ctx);
+	if (bias_ret)
+		ctx->cleanup_error = bias_ret;
 	return ret;
 }
 
@@ -74,7 +82,7 @@ EXPORT_SYMBOL_GPL(rephone_td4321_prepare);
 
 int rephone_td4321_unprepare(struct rephone_td4321 *ctx)
 {
-	int command_ret = 0;
+	int command_ret = 0, reset_ret;
 
 	if (!ctx->vsp_enabled && !ctx->vsn_enabled)
 		return 0;
@@ -84,7 +92,9 @@ int rephone_td4321_unprepare(struct rephone_td4321 *ctx)
 		command_ret = rephone_td4321_suspend_commands(ctx->dsi);
 	ctx->cleanup_error = rephone_td4321_disable_bias(ctx);
 	msleep(10);
-	gpiod_set_value_cansleep(ctx->reset, 1);
+	reset_ret = gpiod_set_value_cansleep(ctx->reset, 1);
+	if (!ctx->cleanup_error)
+		ctx->cleanup_error = reset_ret;
 	msleep(10);
 	ctx->prepared = false;
 	return command_ret ? command_ret : ctx->cleanup_error;
