@@ -45,10 +45,25 @@ static int add_to_rbuf(struct mbox_chan *chan, void *mssg)
 	return idx;
 }
 
+static int msg_submit_locked(struct mbox_chan *chan, void *data)
+{
+	int err;
+
+	lockdep_assert_held(&chan->lock);
+
+	if (chan->cl->tx_prepare)
+		chan->cl->tx_prepare(chan->cl, data);
+
+	err = chan->mbox->ops->send_data(chan, data);
+	if (!err)
+		chan->active_req = data;
+
+	return err;
+}
+
 static void msg_submit(struct mbox_chan *chan)
 {
 	unsigned count, idx;
-	void *data;
 	int err = -EBUSY;
 
 	scoped_guard(spinlock_irqsave, &chan->lock) {
@@ -62,16 +77,9 @@ static void msg_submit(struct mbox_chan *chan)
 		else
 			idx += MBOX_TX_QUEUE_LEN - count;
 
-		data = chan->msg_data[idx];
-
-		if (chan->cl->tx_prepare)
-			chan->cl->tx_prepare(chan->cl, data);
-		/* Try to submit a message to the MBOX controller */
-		err = chan->mbox->ops->send_data(chan, data);
-		if (!err) {
-			chan->active_req = data;
+		err = msg_submit_locked(chan, chan->msg_data[idx]);
+		if (!err)
 			chan->msg_count--;
-		}
 	}
 
 	if (!err && (chan->txdone_method & MBOX_TXDONE_BY_POLL)) {
@@ -307,6 +315,39 @@ int mbox_send_message(struct mbox_chan *chan, void *mssg)
 	return t;
 }
 EXPORT_SYMBOL_GPL(mbox_send_message);
+
+/**
+ * mbox_send_message_direct - Submit one message without queuing it
+ * @chan: Mailbox channel assigned to a non-blocking client using software ACKs
+ * @mssg: Client message
+ *
+ * Try to send on an idle channel. As with mbox_send_message(), the client's
+ * tx_prepare() callback runs before the controller attempts the transmission.
+ * On success the client must preserve the message and acknowledge it with
+ * mbox_client_txdone(). On error the mailbox does not retain the message
+ * or call tx_done(). The client can retry or release it immediately.
+ *
+ * Context: Any context.
+ * Return: 0 if accepted, -EBUSY if another request is active or queued,
+ * -EOPNOTSUPP for blocking clients or other completion methods, or a
+ * negative error code on failure.
+ */
+int mbox_send_message_direct(struct mbox_chan *chan, void *mssg)
+{
+	if (!chan || mssg == MBOX_NO_MSG)
+		return -EINVAL;
+
+	guard(spinlock_irqsave)(&chan->lock);
+	if (!chan->cl)
+		return -EINVAL;
+	if (chan->cl->tx_block || chan->txdone_method != MBOX_TXDONE_BY_ACK)
+		return -EOPNOTSUPP;
+	if (chan->msg_count || chan->active_req != MBOX_NO_MSG)
+		return -EBUSY;
+
+	return msg_submit_locked(chan, mssg);
+}
+EXPORT_SYMBOL_GPL(mbox_send_message_direct);
 
 /**
  * mbox_flush - flush a mailbox channel
