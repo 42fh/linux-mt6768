@@ -536,7 +536,7 @@ static int observe_pause(void __iomem *base, void __iomem *regs, int irq, bool r
 	post_status = readl(base + 0x5c);
 	post_bytes = readl(base + 0x98);
 	larb_end = busy(regs);
-	msleep(10);
+	usleep_range(10000, 11000);
 	pause_late = readl(base + 0x5c);
 	bytes_late = readl(base + 0x98);
 	pause_post = readl(base + 0xac);
@@ -566,7 +566,7 @@ static int observe_pause(void __iomem *base, void __iomem *regs, int irq, bool r
 	break_count = readl(base + 0x98);
 	break_ec = readl(base + 0xec);
 	quiet_window(regs);
-	msleep(10);
+	usleep_range(10000, 11000);
 	break_late = readl(base + 0x5c);
 	break_traffic = busy(regs);
 	break_mask = !check_mask(irq);
