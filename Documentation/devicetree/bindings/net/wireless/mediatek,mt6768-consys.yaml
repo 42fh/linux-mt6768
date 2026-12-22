@@ -156,8 +156,15 @@ allOf:
         memory-region:
           minItems: 2
     then:
+      properties:
+        memory-region-names:
+          minItems: 2
       required:
         - memory-region-names
+    else:
+      properties:
+        memory-region-names:
+          maxItems: 1
   - if:
       properties:
         reg-names:
