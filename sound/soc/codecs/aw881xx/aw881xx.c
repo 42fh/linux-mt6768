@@ -2346,29 +2346,33 @@ static int aw881xx_parse_raw_dsp_fw(struct aw881xx *aw881xx,
 	return 0;
 }
 
-static int aw881xx_parse_data_by_sec_type(struct aw881xx *aw881xx, struct aw_cfg_hdr *cfg_hdr,
-			struct aw_cfg_dde *cfg_dde, struct aw_prof_desc *scene_prof_desc)
+static int aw881xx_parse_data_by_sec_type(struct aw881xx *aw,
+					  struct aw_cfg_hdr *hdr,
+					  const struct aw_cfg_dde *entry,
+					  struct aw_all_prof_info *profiles)
 {
-	switch (cfg_dde->data_type) {
-	case ACF_SEC_TYPE_REG:
-		return aw881xx_parse_raw_reg(aw881xx,
-				(uint8_t *)cfg_hdr + cfg_dde->data_offset,
-				cfg_dde->data_size, scene_prof_desc);
-	case ACF_SEC_TYPE_DSP_CFG:
-		return aw881xx_parse_raw_dsp_cfg(aw881xx,
-				(uint8_t *)cfg_hdr + cfg_dde->data_offset,
-				cfg_dde->data_size, scene_prof_desc);
-	case ACF_SEC_TYPE_DSP_FW:
-		return aw881xx_parse_raw_dsp_fw(aw881xx,
-				(uint8_t *)cfg_hdr + cfg_dde->data_offset,
-				cfg_dde->data_size, scene_prof_desc);
-	case ACF_SEC_TYPE_MONITOR:
-		return aw_monitor_parse_fw(&aw881xx->monitor,
-				(uint8_t *)cfg_hdr + cfg_dde->data_offset,
-				cfg_dde->data_size);
-	}
+	u8 *data = (u8 *)hdr + entry->data_offset;
+	u32 size = entry->data_size;
+	struct aw_prof_desc *profile;
 
-	return 0;
+	/* The monitor section carries the sentinel profile ID 255. */
+	if (entry->data_type == ACF_SEC_TYPE_MONITOR)
+		return aw_monitor_parse_fw(&aw->monitor, data, size);
+
+	if (entry->dev_profile >= ARRAY_SIZE(profiles->prof_desc))
+		return -EINVAL;
+	profile = &profiles->prof_desc[entry->dev_profile];
+
+	switch (entry->data_type) {
+	case ACF_SEC_TYPE_REG:
+		return aw881xx_parse_raw_reg(aw, data, size, profile);
+	case ACF_SEC_TYPE_DSP_CFG:
+		return aw881xx_parse_raw_dsp_cfg(aw, data, size, profile);
+	case ACF_SEC_TYPE_DSP_FW:
+		return aw881xx_parse_raw_dsp_fw(aw, data, size, profile);
+	default:
+		return -EINVAL;
+	}
 }
 
 static int aw881xx_parse_dev_type(struct aw881xx *aw881xx,
@@ -2386,8 +2390,8 @@ static int aw881xx_parse_dev_type(struct aw881xx *aw881xx,
 		if ((aw881xx->i2c->adapter->nr == cfg_dde[i].dev_bus) &&
 			(aw881xx->i2c->addr == cfg_dde[i].dev_addr) &&
 			(cfg_dde[i].type == AW_DEV_TYPE_ID)) {
-			ret = aw881xx_parse_data_by_sec_type(aw881xx, prof_hdr, &cfg_dde[i],
-					&all_prof_info->prof_desc[cfg_dde[i].dev_profile]);
+			ret = aw881xx_parse_data_by_sec_type(aw881xx, prof_hdr,
+							     &cfg_dde[i], all_prof_info);
 			if (ret < 0) {
 				aw_dev_err(aw881xx->dev, "%s:parse dev type failed\n", __func__);
 				return ret;
@@ -2419,8 +2423,8 @@ static int aw881xx_parse_dev_default_type(struct aw881xx *aw881xx,
 	for (i = 0; i < prof_hdr->a_ddt_num; i++) {
 		if ((aw881xx->channel == cfg_dde[i].dev_index) &&
 			(cfg_dde[i].type == AW_DEV_DEFAULT_TYPE_ID)) {
-			ret = aw881xx_parse_data_by_sec_type(aw881xx, prof_hdr, &cfg_dde[i],
-					&all_prof_info->prof_desc[cfg_dde[i].dev_profile]);
+			ret = aw881xx_parse_data_by_sec_type(aw881xx, prof_hdr,
+							     &cfg_dde[i], all_prof_info);
 			if (ret < 0) {
 				aw_dev_err(aw881xx->dev, "%s: parse default type failed\n", __func__);
 				return ret;
