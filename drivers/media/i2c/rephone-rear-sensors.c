@@ -7,6 +7,7 @@
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/kref.h>
 #include <linux/module.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/pm_runtime.h>
@@ -62,6 +63,8 @@ struct rear_sensor {
 	struct media_pad pad;
 	struct v4l2_ctrl_handler controls;
 	struct mutex lock;
+	struct kref ref;
+	bool releasing;
 	bool streaming;
 };
 
@@ -444,6 +447,53 @@ static int rear_get_power(struct rear_sensor *sensor)
 	return PTR_ERR_OR_ZERO(sensor->digital_enable);
 }
 
+
+static void rear_free(struct kref *ref)
+{
+	struct rear_sensor *sensor = container_of(ref, struct rear_sensor, ref);
+
+	v4l2_ctrl_handler_free(&sensor->controls);
+	media_entity_cleanup(&sensor->sd.entity);
+	mutex_destroy(&sensor->lock);
+	kfree(sensor);
+}
+
+static void rear_put(void *data)
+{
+	struct rear_sensor *sensor = data;
+
+	kref_put(&sensor->ref, rear_free);
+}
+
+static int rear_registered(struct v4l2_subdev *sd)
+{
+	/* A file may still hold the previous bridge's subdevice node. */
+	return READ_ONCE(to_rear(sd)->releasing) ? -EBUSY : 0;
+}
+
+static void rear_unregistered(struct v4l2_subdev *sd)
+{
+	struct rear_sensor *sensor = to_rear(sd);
+
+	kref_get(&sensor->ref);
+	WRITE_ONCE(sensor->releasing, true);
+}
+
+static void rear_release(struct v4l2_subdev *sd)
+{
+	struct rear_sensor *sensor = to_rear(sd);
+
+	/* Registration error cleanup may also release a devnode. */
+	if (xchg(&sensor->releasing, false))
+		rear_put(sensor);
+}
+
+static const struct v4l2_subdev_internal_ops rear_internal_ops = {
+	.registered = rear_registered,
+	.unregistered = rear_unregistered,
+	.release = rear_release,
+};
+
 static int rear_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -463,16 +513,23 @@ static int rear_probe(struct i2c_client *client)
 	fwnode_handle_put(endpoint);
 	if (ret || ep.bus.mipi_csi2.num_data_lanes != 4)
 		return -EINVAL;
-	sensor = devm_kzalloc(dev, sizeof(*sensor), GFP_KERNEL);
+	sensor = kzalloc_obj(*sensor);
 	if (!sensor)
 		return -ENOMEM;
+
+	kref_init(&sensor->ref);
+	mutex_init(&sensor->lock);
+	ret = devm_add_action_or_reset(dev, rear_put, sensor);
+	if (ret)
+		return ret;
+
 	sensor->client = client;
 	sensor->mode = mode;
 	ret = rear_get_power(sensor);
 	if (ret)
 		return dev_err_probe(dev, ret, "Cannot get sensor power resources\n");
-	mutex_init(&sensor->lock);
 	v4l2_i2c_subdev_init(&sensor->sd, client, &rear_ops);
+	sensor->sd.internal_ops = &rear_internal_ops;
 	/* The common I2C driver has two model IDs. Expose the model to userspace. */
 	snprintf(sensor->sd.name, sizeof(sensor->sd.name), "%s %s",
 		 mode->id == OV64B40 ? "ov64b40" : "s5k4h7yx", dev_name(dev));
@@ -481,7 +538,7 @@ static int rear_probe(struct i2c_client *client)
 	sensor->pad.flags = MEDIA_PAD_FL_SOURCE;
 	ret = media_entity_pads_init(&sensor->sd.entity, 1, &sensor->pad);
 	if (ret)
-		goto destroy_lock;
+		return ret;
 	v4l2_ctrl_handler_init(&sensor->controls, 7);
 	sensor->controls.lock = &sensor->lock;
 	v4l2_ctrl_new_std(&sensor->controls, &rear_ctrl_ops, V4L2_CID_EXPOSURE,
@@ -495,19 +552,17 @@ static int rear_probe(struct i2c_client *client)
 	ret = v4l2_fwnode_device_parse(dev, &props);
 	if (!ret)
 		v4l2_ctrl_new_fwnode_properties(&sensor->controls, &rear_ctrl_ops, &props);
-	if (ret || sensor->controls.error) {
-		ret = ret ? ret : sensor->controls.error;
-		goto free_controls;
-	}
+	if (ret || sensor->controls.error)
+		return ret ?: sensor->controls.error;
 	sensor->sd.ctrl_handler = &sensor->controls;
 	ret = rear_power_on(dev);
 	if (ret)
-		goto free_controls;
+		return ret;
 	ret = rear_identify(sensor);
 	rear_power_off(dev);
 	if (ret) {
 		dev_err_probe(dev, ret, "Rear sensor identity read failed\n");
-		goto free_controls;
+		return ret;
 	}
 	pm_runtime_set_suspended(dev);
 	pm_runtime_enable(dev);
@@ -515,11 +570,6 @@ static int rear_probe(struct i2c_client *client)
 	if (!ret)
 		return 0;
 	rear_disable_pm(dev);
-free_controls:
-	v4l2_ctrl_handler_free(&sensor->controls);
-	media_entity_cleanup(&sensor->sd.entity);
-destroy_lock:
-	mutex_destroy(&sensor->lock);
 	return ret;
 }
 
@@ -530,9 +580,6 @@ static void rear_remove(struct i2c_client *client)
 	v4l2_async_unregister_subdev(&sensor->sd);
 	rear_s_stream(&sensor->sd, 0);
 	rear_disable_pm(&client->dev);
-	v4l2_ctrl_handler_free(&sensor->controls);
-	media_entity_cleanup(&sensor->sd.entity);
-	mutex_destroy(&sensor->lock);
 }
 
 static const struct dev_pm_ops rear_pm_ops = {

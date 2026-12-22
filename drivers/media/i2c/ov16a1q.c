@@ -8,6 +8,7 @@
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/kref.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
 #include <linux/pinctrl/consumer.h>
@@ -33,6 +34,8 @@ struct ov16a1q {
 	struct media_pad pad;
 	struct v4l2_ctrl_handler controls;
 	struct mutex lock;
+	struct kref ref;
+	bool releasing;
 	struct i2c_client *client;
 	struct clk *xclk;
 	struct regulator *dovdd, *avdd, *dvdd;
@@ -308,6 +311,53 @@ static const struct v4l2_subdev_ops ov16_ops = {
 	.video = &ov16_video_ops,
 	.pad = &ov16_pad_ops,
 };
+
+static void ov16_free(struct kref *ref)
+{
+	struct ov16a1q *ov = container_of(ref, struct ov16a1q, ref);
+
+	v4l2_ctrl_handler_free(&ov->controls);
+	media_entity_cleanup(&ov->sd.entity);
+	mutex_destroy(&ov->lock);
+	kfree(ov);
+}
+
+static void ov16_put(void *data)
+{
+	struct ov16a1q *ov = data;
+
+	kref_put(&ov->ref, ov16_free);
+}
+
+static int ov16_registered(struct v4l2_subdev *sd)
+{
+	/* A file may still hold the previous bridge's subdevice node. */
+	return READ_ONCE(to_ov16(sd)->releasing) ? -EBUSY : 0;
+}
+
+static void ov16_unregistered(struct v4l2_subdev *sd)
+{
+	struct ov16a1q *ov = to_ov16(sd);
+
+	kref_get(&ov->ref);
+	WRITE_ONCE(ov->releasing, true);
+}
+
+static void ov16_release(struct v4l2_subdev *sd)
+{
+	struct ov16a1q *ov = to_ov16(sd);
+
+	/* Registration error cleanup may also release a devnode. */
+	if (xchg(&ov->releasing, false))
+		ov16_put(ov);
+}
+
+static const struct v4l2_subdev_internal_ops ov16_internal_ops = {
+	.registered = ov16_registered,
+	.unregistered = ov16_unregistered,
+	.release = ov16_release,
+};
+
 static int ov16_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -322,9 +372,16 @@ static int ov16_probe(struct i2c_client *client)
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
 		return -EOPNOTSUPP;
 
-	ov = devm_kzalloc(dev, sizeof(*ov), GFP_KERNEL);
+	ov = kzalloc_obj(*ov);
 	if (!ov)
 		return -ENOMEM;
+
+	kref_init(&ov->ref);
+	mutex_init(&ov->lock);
+	ret = devm_add_action_or_reset(dev, ov16_put, ov);
+	if (ret)
+		return ret;
+
 	ov->client = client;
 	ov->xclk = devm_v4l2_sensor_clk_get(dev, "xclk");
 	if (IS_ERR(ov->xclk))
@@ -361,6 +418,7 @@ static int ov16_probe(struct i2c_client *client)
 	if (ret || ep.bus.mipi_csi2.num_data_lanes != 4)
 		return -EINVAL;
 	v4l2_i2c_subdev_init(&ov->sd, client, &ov16_ops);
+	ov->sd.internal_ops = &ov16_internal_ops;
 	ov->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE | V4L2_SUBDEV_FL_HAS_EVENTS;
 	ov->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
 	ov->pad.flags = MEDIA_PAD_FL_SOURCE;
@@ -368,7 +426,6 @@ static int ov16_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
-	mutex_init(&ov->lock);
 	v4l2_ctrl_handler_init(&ov->controls, 10);
 	ov->controls.lock = &ov->lock;
 	v4l2_ctrl_new_std(&ov->controls, &ov16_ctrl_ops, V4L2_CID_EXPOSURE,
@@ -393,28 +450,22 @@ static int ov16_probe(struct i2c_client *client)
 	ret = v4l2_fwnode_device_parse(dev, &props);
 	if (!ret)
 		v4l2_ctrl_new_fwnode_properties(&ov->controls, &ov16_ctrl_ops, &props);
-	if (ret || ov->controls.error) {
-		ret = ret ? ret : ov->controls.error;
-		goto free_controls;
-	}
+	if (ret || ov->controls.error)
+		return ret ?: ov->controls.error;
 	ov->sd.ctrl_handler = &ov->controls;
 	ret = ov16_power_on(dev);
 	if (ret)
-		goto free_controls;
+		return ret;
 	ret = ov16_read_id(ov);
 	ov16_power_off(dev);
 	if (ret)
-		goto free_controls;
+		return ret;
 	pm_runtime_set_suspended(dev);
 	pm_runtime_enable(dev);
 	ret = v4l2_async_register_subdev_sensor(&ov->sd);
 	if (!ret)
 		return 0;
 	ov16_disable_pm(dev);
-free_controls:
-	v4l2_ctrl_handler_free(&ov->controls);
-	media_entity_cleanup(&ov->sd.entity);
-	mutex_destroy(&ov->lock);
 	return ret;
 }
 static void ov16_remove(struct i2c_client *client)
@@ -424,9 +475,6 @@ static void ov16_remove(struct i2c_client *client)
 	v4l2_async_unregister_subdev(&ov->sd);
 	ov16_s_stream(&ov->sd, 0);
 	ov16_disable_pm(&client->dev);
-	v4l2_ctrl_handler_free(&ov->controls);
-	media_entity_cleanup(&ov->sd.entity);
-	mutex_destroy(&ov->lock);
 }
 static const struct dev_pm_ops ov16_pm_ops = {
 	SET_RUNTIME_PM_OPS(ov16_power_off, ov16_power_on, NULL)
