@@ -948,8 +948,8 @@ static void mtk_crtc_icc_put(void *data)
 	icc_put(data);
 }
 
-static void mtk_crtc_native_finish_events(struct mtk_crtc *mtk_crtc,
-					  struct drm_atomic_commit *state)
+static void mtk_crtc_finish_events(struct mtk_crtc *mtk_crtc,
+				   struct drm_atomic_commit *state)
 {
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	struct drm_crtc_state *crtc_state = drm_atomic_get_new_crtc_state(state, crtc);
@@ -1087,7 +1087,7 @@ static int mtk_crtc_native_disable(struct mtk_crtc *mtk_crtc,
 	mtk_drm_update_mm_opp(mtk_crtc->base.dev, mtk_crtc->mmsys_dev);
 	mtk_crtc_clear_bw(mtk_crtc);
 	mtk_crtc->enabled = false;
-	mtk_crtc_native_finish_events(mtk_crtc, state);
+	mtk_crtc_finish_events(mtk_crtc, state);
 	drm_atomic_commit_put(held);
 	ret = 1;
 	goto unlock;
@@ -1099,7 +1099,7 @@ fail:
 		"Native shutdown failed at %s component %d: %d; retaining DMA and power\n",
 		stage, component, ret);
 	mtk_crtc_native_vblank_off(mtk_crtc);
-	mtk_crtc_native_finish_events(mtk_crtc, state);
+	mtk_crtc_finish_events(mtk_crtc, state);
 	if (dsi->funcs && dsi->funcs->native_shutdown_abort)
 		dsi->funcs->native_shutdown_abort(dsi->dev);
 	else
@@ -1156,8 +1156,11 @@ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
 	int i;
 
 	drm_dbg_driver(dev, "%s %d\n", __func__, crtc->base.id);
-	if (!mtk_crtc->enabled)
+	if (!mtk_crtc->enabled) {
+		if (!crtc->state->active)
+			mtk_crtc_finish_events(mtk_crtc, state);
 		return;
+	}
 	if (mtk_crtc_native_disable(mtk_crtc, state))
 		return;
 
@@ -1216,8 +1219,9 @@ static void mtk_crtc_atomic_begin(struct drm_crtc *crtc,
 	struct drm_device *dev = mtk_crtc->base.dev;
 	unsigned long flags;
 
-	if (READ_ONCE(mtk_crtc->failed_commit)) {
-		mtk_crtc_native_finish_events(mtk_crtc, state);
+	/* commit_tail_rpm enables the CRTC before committing planes. */
+	if (!mtk_crtc->enabled || READ_ONCE(mtk_crtc->native_stopping)) {
+		mtk_crtc_finish_events(mtk_crtc, state);
 		return;
 	}
 	if (mtk_crtc->event && mtk_crtc_state->base.event)
@@ -1241,7 +1245,7 @@ static void mtk_crtc_atomic_flush(struct drm_crtc *crtc,
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	int i;
 
-	if (READ_ONCE(mtk_crtc->native_stopping))
+	if (!mtk_crtc->enabled || READ_ONCE(mtk_crtc->native_stopping))
 		return;
 	if (crtc->state->mode_changed)
 		mtk_drm_update_mm_opp(crtc->dev, mtk_crtc->mmsys_dev);
