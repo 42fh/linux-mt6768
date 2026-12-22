@@ -23,6 +23,11 @@ config COMMON_CLK_MT6358_XO_NFC
 	depends on MFD_MT6397
 	help
 	  Enable the software-controlled XO_NFC output of the MT6358 PMIC.
+	  This clock supplies the NFC controller on the Gigaset Rephone.
+	  If firmware already enabled XO_NFC, the driver keeps it running.
+
+	  To compile this driver as a module, choose M here. The module
+	  will be called clk-mt6358-xo-nfc.
 
 config COMMON_CLK_MT2701
 	tristate "Clock driver for MediaTek MT2701"
