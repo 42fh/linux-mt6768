@@ -248,8 +248,11 @@ static int rt9471_get_value_by_field_range(struct rt9471_chip *chip,
 	return 0;
 }
 
-/* Rephone vendor battery manager: stop below0C/at50C, recover at6C/below47C.
- * This is independent of the unverified RT9471 TS-pin wiring. */
+/*
+ * Follow the Rephone battery manager's thresholds. Stop charging below
+ * 0 C or at 50 C. Resume at 6 C after a cold reading or below 47 C
+ * after a hot one. The board's RT9471 TS pin wiring is unverified.
+ */
 static enum rt9471_battery_state
 rt9471_battery_next_state(enum rt9471_battery_state old, int temp, int error)
 {
@@ -883,16 +886,18 @@ static inline struct rt9471_chip *psy_device_to_chip(struct device *dev)
 static ssize_t battery_protection_show(struct device *dev,
 				       struct device_attribute *attr, char *buf)
 {
+	static const char format[] =
+		"state=%u temperature_mc=%d error=%d enabled=%u inhibit=%u paused=%u ce=%d\n";
 	struct rt9471_chip *chip = psy_device_to_chip(dev);
 	ssize_t ret;
 
 	if (!chip->rephone_policy)
 		return -ENODATA;
 	mutex_lock(&chip->var_lock);
-	ret = sysfs_emit(buf, "state=%u temperature_mc=%d error=%d enabled=%u inhibit=%u paused=%u ce=%d\n",
-		chip->battery_state, chip->battery_mc, chip->battery_error,
-		chip->charging_enabled, chip->user_inhibit, chip->battery_paused,
-		gpiod_get_value_cansleep(chip->ce_gpio));
+	ret = sysfs_emit(buf, format,
+			 chip->battery_state, chip->battery_mc, chip->battery_error,
+			 chip->charging_enabled, chip->user_inhibit, chip->battery_paused,
+			 gpiod_get_value_cansleep(chip->ce_gpio));
 	mutex_unlock(&chip->var_lock);
 	return ret;
 }
