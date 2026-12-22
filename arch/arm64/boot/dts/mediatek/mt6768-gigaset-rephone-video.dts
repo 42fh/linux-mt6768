@@ -7,7 +7,6 @@
 		compatible = "mediatek,mt6768-vcodec-dec";
 		reg = <0 0x16020000 0 0x10000>;
 		interrupts = <GIC_SPI 246 IRQ_TYPE_LEVEL_LOW>;
-		mediatek,vdecsys = <&vdecsys>;
 		power-domains = <&spm MT6768_POWER_DOMAIN_VDEC>;
 		iommus = <&iommu M4U_PORT_HW_VDEC_MC_EXT>,
 			 <&iommu M4U_PORT_HW_VDEC_PP_EXT>,
@@ -18,5 +17,6 @@
 			 <&iommu M4U_PORT_HW_VDEC_PRED_WR_EXT>,
 			 <&iommu M4U_PORT_HW_VDEC_PPWRAP_EXT>,
 			 <&iommu M4U_PORT_HW_VDEC_TILE_EXT>;
+		mediatek,vdecsys = <&vdecsys>;
 	};
 };
