@@ -541,81 +541,37 @@ static void WIFI_write_on(int32_t *retval, size_t count)
 	}
 }
 
-static void WIFI_write_test_mode_on(int32_t *retval, struct net_device *netdev, size_t count)
+static void wifi_write_test_mode_on(int *retval, size_t count)
 {
-	struct PARAM_CUSTOM_P2P_SET_STRUCT p2pmode;
-
-	/* wifi off -> wifi on by test mode */
-#if !IS_ENABLED(CFG_SUPPORT_CONNAC1X)
-	write_processing = WRITE_PROCESSING_ON;
-#endif
-
-	if (pf_set_wifi_test_mode_fwdl == NULL) {
-		WIFI_INFO_FUNC("Error set_wifi_test_mode_fwdl is not register\n");
+	if (!pf_set_wifi_test_mode_fwdl) {
+		*retval = -EOPNOTSUPP;
 		return;
 	}
 
-	if (powered == 1) {
-		/* below is same as wifi write 0, may combine to one function. */
-		netdev = dev_get_by_name(&init_net, ifname);
-		if (netdev == NULL)
-			WIFI_ERR_FUNC("Fail to get %s net device\n", ifname);
-		else {
-			if (pf_is_wifi_in_test_mode &&
-				pf_is_wifi_in_test_mode(netdev) == true) {
-				WIFI_INFO_FUNC("Skip: already in test mode\n");
+	if (powered && pf_is_wifi_in_test_mode) {
+		struct net_device *dev = dev_get_by_name(&init_net, ifname);
+
+		if (dev) {
+			bool active = pf_is_wifi_in_test_mode(dev);
+
+			dev_put(dev);
+			if (active) {
+				*retval = count;
 				return;
 			}
-			WIFI_INFO_FUNC("do wifi off for test mode on!\n");
-
-			p2pmode.u4Enable = 0;
-			p2pmode.u4Mode = 0;
-
-			if (pf_set_p2p_mode) {
-				if (pf_set_p2p_mode(netdev, p2pmode) != 0)
-					WIFI_ERR_FUNC("Turn off p2p/ap mode fail");
-				else {
-					WIFI_INFO_FUNC("Turn off p2p/ap mode");
-					wlan_mode = WLAN_MODE_HALT;
-				}
-			}
-			dev_put(netdev);
-			netdev = NULL;
 		}
-
-#if !IS_ENABLED(CFG_SUPPORT_CONNAC1X)
-		if (mtk_wcn_wlan_func_ctrl(WLAN_OPID_FUNC_OFF) == MTK_WCN_BOOL_FALSE) {
-#else
-		if (mtk_wcn_wmt_func_off(WMTDRV_TYPE_WIFI) == MTK_WCN_BOOL_FALSE) {
-#endif
-			WIFI_ERR_FUNC("WMT turn off WIFI fail!\n");
-		} else {
-			WIFI_INFO_FUNC("WMT turn off WIFI success!\n");
-			powered = 0;
-			*retval = count;
-			wlan_mode = WLAN_MODE_HALT;
-		}
-
-		/* wifi write 0 action done */
-	} else
-		WIFI_INFO_FUNC("WIFI is already power off, skip off action.\n");
-
-	WIFI_INFO_FUNC("Test Mode WIFI On\n");
-	pf_set_wifi_test_mode_fwdl(1);
-
-	/* below is same as wifi write 1, may combine to one function. */
-#if !IS_ENABLED(CFG_SUPPORT_CONNAC1X)
-	if (mtk_wcn_wlan_func_ctrl(WLAN_OPID_FUNC_ON) == MTK_WCN_BOOL_FALSE) {
-#else
-	if (mtk_wcn_wmt_func_on(WMTDRV_TYPE_WIFI) == MTK_WCN_BOOL_FALSE) {
-#endif
-		WIFI_ERR_FUNC("WMT turn on WIFI fail!\n");
-	} else {
-		powered = 1;
-		*retval = count;
-		WIFI_INFO_FUNC("WMT turn on WIFI success!\n");
-		wlan_mode = WLAN_MODE_HALT;
 	}
+
+	if (powered) {
+		WIFI_write_off(retval, NULL, count);
+		if (*retval < 0)
+			return;
+	}
+
+	/* A successful stop says nothing about the following start. */
+	*retval = -EIO;
+	pf_set_wifi_test_mode_fwdl(1);
+	WIFI_write_on(retval, count);
 	pf_set_wifi_test_mode_fwdl(0);
 }
 
@@ -697,7 +653,7 @@ ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t count, loff
 		} else if (local[0] == '1') {
 			WIFI_write_on(&retval, count);
 		} else if (local[0] == '2') {
-			WIFI_write_test_mode_on(&retval, netdev, count);
+			wifi_write_test_mode_on(&retval, count);
 		} else if (!strncmp(local, "WR-BUF:", 7)) {
 			retval = wifi_write_buffer(local, buf, count);
 		} else if (!strncmp(local, "RM-BUF:", 7)) {
