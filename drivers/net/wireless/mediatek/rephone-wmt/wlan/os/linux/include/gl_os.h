@@ -1299,7 +1299,7 @@ static __KAL_INLINE__ void glPacketDataTypeCheck(void)
  */
 #if WLAN_INCLUDE_PROC
 int32_t procCreateFsEntry(struct GLUE_INFO *prGlueInfo);
-int32_t procRemoveProcfs(void);
+void wlan_procfs_detach(void);
 
 
 int wlan_procfs_init(void);
@@ -1317,7 +1317,7 @@ int wlan_fw_log_init(void);
 void wlan_fw_log_exit(void);
 #endif
 int32_t sysCreateFsEntry(struct GLUE_INFO *prGlueInfo);
-int32_t sysRemoveSysfs(void);
+void wlan_sysfs_detach(void);
 int wlan_sysfs_init(void);
 void wlan_sysfs_exit(void);
 void sysMacAddrOverride(uint8_t *prMacAddr);

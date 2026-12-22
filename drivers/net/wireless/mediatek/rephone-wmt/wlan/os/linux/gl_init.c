@@ -6491,6 +6491,12 @@ static int32_t wlanProbe(void *pvData, void *pvDriverData)
 			kalMetRemoveProcfs();
 			kal_fallthrough;
 		case PROC_INIT_FAIL:
+#if WLAN_INCLUDE_SYS
+			wlan_sysfs_detach();
+#endif
+#if WLAN_INCLUDE_PROC
+			wlan_procfs_detach();
+#endif
 			wlanNetUnregister(prWdev);
 			/* Unregister notifier callback */
 			wlanUnregisterInetAddrNotifier();
@@ -6692,10 +6698,10 @@ static void wlanRemove(void)
 	/* p2pStop/wlanStop.						 */
 
 #if WLAN_INCLUDE_PROC
-	procRemoveProcfs();
+	wlan_procfs_detach();
 #endif /* WLAN_INCLUDE_PROC */
 #if WLAN_INCLUDE_SYS
-	sysRemoveSysfs();
+	wlan_sysfs_detach();
 #endif /* WLAN_INCLUDE_SYS */
 
 	prAdapter = prGlueInfo->prAdapter;

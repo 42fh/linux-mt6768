@@ -54,6 +54,8 @@
  *******************************************************************************
  */
 
+/* Exclude adapter teardown while sysfs is applying a power setting. */
+static DEFINE_MUTEX(adapter_lock);
 static struct GLUE_INFO *g_prGlueInfo;
 static struct kobject *wifi_kobj;
 static uint8_t aucMacAddrOverride[] = "FF:FF:FF:FF:FF:FF";
@@ -119,6 +121,7 @@ static ssize_t pm_store(
 {
 	int32_t i4Ret = 0;
 
+	guard(mutex)(&adapter_lock);
 	i4Ret = kstrtoint(buf, 10, &g_i4PM);
 
 	if (i4Ret)
@@ -627,6 +630,7 @@ void sysInitWifiVer(void)
 	if (i4Ret)
 		DBGLOG(INIT, ERROR, "Unable to create wifiver entry\n");
 
+	guard(mutex)(&adapter_lock);
 	sysCreateWifiVer();
 }
 
@@ -953,6 +957,7 @@ int32_t sysCreateFsEntry(struct GLUE_INFO *prGlueInfo)
 {
 	DBGLOG(INIT, INFO, "[%s]\n", __func__);
 
+	guard(mutex)(&adapter_lock);
 	g_prGlueInfo = prGlueInfo;
 
 	sysCreateMacAddr();
@@ -964,11 +969,10 @@ int32_t sysCreateFsEntry(struct GLUE_INFO *prGlueInfo)
 	return 0;
 }
 
-int32_t sysRemoveSysfs(void)
+void wlan_sysfs_detach(void)
 {
+	guard(mutex)(&adapter_lock);
 	g_prGlueInfo = NULL;
-
-	return 0;
 }
 
 int wlan_sysfs_init(void)

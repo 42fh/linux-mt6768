@@ -1488,103 +1488,63 @@ void wlan_procfs_exit(void)
 	remove_proc_subtree(PROC_ROOT_NAME, init_net.proc_net);
 }
 
-/*----------------------------------------------------------------------------*/
-/*!
- * \brief This function clean up a PROC fs created by procInitProcfs().
- *
- * \param[in] prDev      Pointer to the struct net_device.
- * \param[in] pucDevName Pointer to the name of net_device.
- *
- * \return N/A
- */
-/*----------------------------------------------------------------------------*/
-int32_t procRemoveProcfs(void)
-{
-	remove_proc_entry(PROC_MCR_ACCESS, gprProcRoot);
-	remove_proc_entry(PROC_DRIVER_CMD, gprProcRoot);
-	remove_proc_entry(PROC_CFG, gprProcRoot);
-	remove_proc_entry(PROC_EFUSE_DUMP, gprProcRoot);
-	remove_proc_entry(PROC_PKT_DELAY_DBG, gprProcRoot);
+/* These files follow the adapter, unlike the module-wide debug controls. */
+struct wlan_proc_file {
+	const char *name;
+	const struct proc_ops *ops;
+	bool shell;
+};
+
+static const struct wlan_proc_file adapter_files[] = {
+	{ PROC_MCR_ACCESS, &mcr_ops },
+	{ PROC_PKT_DELAY_DBG, &proc_pkt_delay_dbg_ops, true },
 #if CFG_SUPPORT_SET_CAM_BY_PROC
-	remove_proc_entry(PROC_SET_CAM, gprProcRoot);
+	{ PROC_SET_CAM, &proc_set_cam_ops, true },
 #endif
 #if CFG_SUPPORT_DEBUG_FS
-	remove_proc_entry(PROC_ROAM_PARAM, gprProcRoot);
+	{ PROC_ROAM_PARAM, &roam_ops },
 #endif
-	remove_proc_entry(PROC_COUNTRY, gprProcRoot);
-	return 0;
-} /* end of procRemoveProcfs() */
+	{ PROC_COUNTRY, &country_ops },
+#if CFG_SUPPORT_EASY_DEBUG
+	{ PROC_DRIVER_CMD, &drivercmd_ops },
+	{ PROC_CFG, &cfg_ops },
+	{ PROC_EFUSE_DUMP, &efusedump_ops },
+#endif
+};
 
-int32_t procCreateFsEntry(struct GLUE_INFO *prGlueInfo)
+static struct proc_dir_entry *adapter_entries[ARRAY_SIZE(adapter_files)];
+
+void wlan_procfs_detach(void)
 {
-	struct proc_dir_entry *prEntry;
+	unsigned int i;
 
-	DBGLOG(INIT, TRACE, "[%s]\n", __func__);
-	g_prGlueInfo_proc = prGlueInfo;
-
-	prEntry = proc_create(PROC_MCR_ACCESS, 0664, gprProcRoot, &mcr_ops);
-	if (prEntry == NULL) {
-		DBGLOG(INIT, ERROR, "Unable to create /proc entry mcr\n\r");
-		return -1;
+	for (i = 0; i < ARRAY_SIZE(adapter_entries); i++) {
+		proc_remove(adapter_entries[i]);
+		adapter_entries[i] = NULL;
 	}
 
-	prEntry =
-	    proc_create(PROC_PKT_DELAY_DBG, 0664, gprProcRoot,
-			&proc_pkt_delay_dbg_ops);
-	if (prEntry == NULL) {
-		DBGLOG(INIT, ERROR,
-		       "Unable to create /proc entry pktDelay\n\r");
-		return -1;
-	}
-	proc_set_user(prEntry, KUIDT_INIT(PROC_UID_SHELL),
-		      KGIDT_INIT(PROC_GID_WIFI));
+	/* proc_remove() has drained callbacks using the adapter. */
+	g_prGlueInfo_proc = NULL;
+}
 
-#if CFG_SUPPORT_SET_CAM_BY_PROC
-	prEntry =
-	    proc_create(PROC_SET_CAM, 0664, gprProcRoot, &proc_set_cam_ops);
-	if (prEntry == NULL) {
-		DBGLOG(INIT, ERROR, "Unable to create /proc entry SetCAM\n\r");
-		return -1;
-	}
-	proc_set_user(prEntry, KUIDT_INIT(PROC_UID_SHELL),
-		      KGIDT_INIT(PROC_GID_WIFI));
-#endif
-#if CFG_SUPPORT_DEBUG_FS
-	prEntry = proc_create(PROC_ROAM_PARAM, 0664, gprProcRoot, &roam_ops);
-	if (prEntry == NULL) {
-		DBGLOG(INIT, ERROR,
-		       "Unable to create /proc entry roam_param\n\r");
-		return -1;
-	}
-#endif
-	prEntry = proc_create(PROC_COUNTRY, 0664, gprProcRoot, &country_ops);
-	if (prEntry == NULL) {
-		DBGLOG(INIT, ERROR, "Unable to create /proc entry country\n\r");
-		return -1;
-	}
+int32_t procCreateFsEntry(struct GLUE_INFO *glue)
+{
+	unsigned int i;
 
-#if	CFG_SUPPORT_EASY_DEBUG
+	g_prGlueInfo_proc = glue;
+	for (i = 0; i < ARRAY_SIZE(adapter_files); i++) {
+		const struct wlan_proc_file *file = &adapter_files[i];
 
-	prEntry =
-		proc_create(PROC_DRIVER_CMD, 0664, gprProcRoot, &drivercmd_ops);
-	if (prEntry == NULL) {
-		pr_err("Unable to create /proc entry for driver command\n\r");
-		return -1;
+		adapter_entries[i] = proc_create(file->name, 0664, gprProcRoot,
+						 file->ops);
+		if (!adapter_entries[i]) {
+			wlan_procfs_detach();
+			return -ENOMEM;
+		}
+		if (file->shell)
+			proc_set_user(adapter_entries[i], KUIDT_INIT(PROC_UID_SHELL),
+				      KGIDT_INIT(PROC_GID_WIFI));
 	}
-
-	prEntry = proc_create(PROC_CFG, 0664, gprProcRoot, &cfg_ops);
-	if (prEntry == NULL) {
-		pr_err("Unable to create /proc entry for driver cfg\n\r");
-		return -1;
-	}
-
-	prEntry =
-		proc_create(PROC_EFUSE_DUMP, 0664, gprProcRoot, &efusedump_ops);
-	if (prEntry == NULL) {
-		pr_err("Unable to create /proc entry efuse\n\r");
-		return -1;
-	}
-#endif
 
 	return 0;
 }
