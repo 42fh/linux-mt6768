@@ -7,15 +7,14 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 title: MediaTek MT6768 CONSYS resource controller
 
 maintainers:
-  - Rephone bring-up <rephone@example.invalid>
+  - Linux MediaTek mailing list <linux-mediatek@lists.infradead.org>
 
 description: |
   The CONSYS controller owns shared MCU power/reset, radio supplies, interface
   pins and the firmware-memory remapping fields in infracfg. Its reserved firmware
   window is 4 MiB, aligned to 16 MiB, and separate from WLAN host DMA memory.
-  Local bring-up tests bounded MCU startup; this binding does not claim
-  working firmware, WLAN DMA or radio operation. The external PMIC clock buffer
-  remains firmware-controlled; reference specifies the 26 MHz input clock.
+  The external PMIC clock buffer remains firmware-controlled. The reference
+  clock is the 26 MHz input.
 
 properties:
   compatible:

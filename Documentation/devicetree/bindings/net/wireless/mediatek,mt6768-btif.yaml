@@ -7,12 +7,12 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 title: MediaTek MT6768 AP connectivity transport interface
 
 maintainers:
-  - Rephone bring-up <rephone@example.invalid>
+  - Linux MediaTek mailing list <linux-mediatek@lists.infradead.org>
 
 description: |
   AP-side BTIF FIFO and interrupt interface to the shared connectivity MCU.
-  The AP clock is independent of CONSYS power/reset. This description covers
-  PIO transport, not the distinct AP DMA channels or a UART/serdev interface.
+  The AP clock is independent of CONSYS power and reset. The FIFO is
+  accessed using programmed I/O.
 
 properties:
   compatible:

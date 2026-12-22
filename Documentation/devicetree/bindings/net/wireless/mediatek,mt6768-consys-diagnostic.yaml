@@ -7,15 +7,13 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 title: Experimental MediaTek MT6768 CONSYS identity diagnostic
 
 maintainers:
-  - Rephone bring-up <rephone@example.invalid>
+  - Linux MediaTek mailing list <linux-mediatek@lists.infradead.org>
 
 description: |
-  Local development binding for a bounded identity diagnostic, not a proposed
-  production Wi-Fi binding. The MCU remains in reset, no firmware is executed,
-  and only the MCU identity and TOP_MISC_OFF IP version registers are read while
-  the CONN domain is held active. Firmware memory is reserved but not accessed.
-  The external 26MHz clock buffer remains firmware-owned; the reference clock
-  describes the rate, not independent validation of that buffer's state.
+  The MCU identity and TOP_MISC_OFF IP version registers can be read
+  with the CONN power domain active and the MCU held in reset. Firmware
+  memory remains reserved. The reference clock describes the input
+  frequency of the firmware-controlled external clock buffer.
 
 properties:
   compatible:
