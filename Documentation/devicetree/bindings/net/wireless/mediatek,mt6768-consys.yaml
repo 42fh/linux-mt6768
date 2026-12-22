@@ -173,3 +173,48 @@ allOf:
           minItems: 4
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/power/mediatek,mt6768-power-controller.h>
+    #include <dt-bindings/reset/mediatek,mt6768-wdt.h>
+
+    consys: connectivity@18000000 {
+        compatible = "mediatek,mt6768-consys";
+        reg = <0x18000000 0x100000>;
+        reg-names = "conn";
+        clocks = <&clk26m>;
+        clock-names = "reference";
+        memory-region = <&conn_firmware>, <&wlan_dma>;
+        memory-region-names = "firmware", "wlan-dma";
+        pinctrl-0 = <&conn_active>;
+        pinctrl-1 = <&conn_sleep>;
+        pinctrl-names = "active", "sleep";
+        power-domains = <&spm MT6768_POWER_DOMAIN_CONN>;
+        resets = <&watchdog MT6768_TOPRGU_CONN_MCU_RST>;
+        reset-names = "mcu";
+        vcn18-supply = <&mt6358_vcn18_reg>;
+        vcn28-supply = <&mt6358_vcn28_reg>;
+        vcn33-supply = <&mt6358_vcn33_reg>;
+        mediatek,infracfg = <&infracfg_ao>;
+
+        fm {
+            compatible = "mediatek,mt6768-fm";
+            lna-enable-gpios = <&pio 29 GPIO_ACTIVE_HIGH>;
+        };
+
+        gnss {
+            compatible = "mediatek,mt6768-gnss";
+            lna-enable-gpios = <&pio 151 GPIO_ACTIVE_HIGH>;
+        };
+
+        wifi {
+            compatible = "mediatek,mt6768-wifi", "mediatek,wifi";
+            interrupts = <GIC_SPI 285 IRQ_TYPE_LEVEL_LOW>;
+            memory-region = <&wlan_dma>;
+            memory-region-names = "wlan-dma";
+            mediatek,consys = <&consys>;
+        };
+    };

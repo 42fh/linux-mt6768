@@ -34,3 +34,16 @@ required:
   - clock-names
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6768-infracfg-ao.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    btif@1100c000 {
+        compatible = "mediatek,mt6768-btif";
+        reg = <0x1100c000 0x1000>;
+        interrupts = <GIC_SPI 133 IRQ_TYPE_LEVEL_LOW>;
+        clocks = <&infracfg_ao CLK_INFRA_BTIF>;
+        clock-names = "btif";
+    };
