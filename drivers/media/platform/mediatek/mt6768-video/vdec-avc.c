@@ -3877,8 +3877,7 @@ static void process(struct work_struct *work)
 		big_jobs++;
 	if (src && dst && src->vb2_buf.req_obj.req) {
 		src->sequence = dst->sequence = c->ctx.sequence_id++;
-		dst->field = V4L2_FIELD_NONE;
-		dst->vb2_buf.timestamp = src->vb2_buf.timestamp;
+		v4l2_m2m_buf_copy_metadata(src, dst);
 		ret = v4l2_ctrl_request_setup(src->vb2_buf.req_obj.req,
 					      &c->ctx.controls);
 		if (!ret) {
