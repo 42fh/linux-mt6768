@@ -932,7 +932,7 @@ static int mt6768_afe_runtime_suspend(struct device *dev)
 	struct mtk_base_afe *afe = dev_get_drvdata(dev);
 	struct mt6768_afe_private *afe_priv = afe->platform_priv;
 	unsigned int value;
-	int ret;
+	int ret, restore;
 
 	if (!afe->regmap || afe_priv->pm_runtime_bypass_reg_ctl)
 		goto skip_regmap;
@@ -945,12 +945,15 @@ static int mt6768_afe_runtime_suspend(struct device *dev)
 	ret = regmap_read_poll_timeout(afe->regmap, AFE_DAC_MON, value,
 				      !(value & AFE_ON_RETM_MASK_SFT),
 				      20, 1000000);
-	if (ret)
-		return ret;
+	if (ret) {
+		if (ret == -ETIMEDOUT)
+			ret = -EBUSY;
+		goto restore_afe;
+	}
 
 	ret = regmap_write(afe->regmap, AFE_IRQ_MCU_CLR, 0xffff);
 	if (ret)
-		return ret;
+		goto restore_afe;
 
 	regcache_cache_only(afe->regmap, true);
 	regcache_mark_dirty(afe->regmap);
@@ -958,6 +961,11 @@ static int mt6768_afe_runtime_suspend(struct device *dev)
 skip_regmap:
 	mt6768_afe_disable_clock(afe);
 	return 0;
+
+restore_afe:
+	/* A failed suspend leaves the AFE active from runtime PM's perspective. */
+	restore = regmap_update_bits(afe->regmap, AFE_DAC_CON0, BIT(0), BIT(0));
+	return restore ? restore : ret;
 }
 
 static int mt6768_afe_runtime_resume(struct device *dev)
