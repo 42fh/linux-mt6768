@@ -5,11 +5,15 @@
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
+
+#define MT5725_SETTLE_MS	100
+#define MT5725_REFRESH_MS	5000
 
 #define MT5725_CHIP_ID		0x5725
 #define MT5725_REG_CHIP_ID	0x0000
@@ -21,6 +25,8 @@ struct mt5725 {
 	struct gpio_desc *status;
 	struct power_supply *supply;
 	struct delayed_work sample;
+	struct mutex lock; /* Serialize cache updates and status changes. */
+	unsigned int generation;
 	int voltage_uv;
 	int current_ua;
 };
@@ -73,19 +79,42 @@ static int mt5725_get_property(struct power_supply *supply,
 static void mt5725_sample(struct work_struct *work)
 {
 	struct mt5725 *rx = container_of(to_delayed_work(work), struct mt5725, sample);
+	int voltage_uv = -1, current_ua = -1;
 	u16 id, voltage, current_ma;
+	unsigned int generation;
+	bool changed;
+	int online;
 
-	if (gpiod_get_value_cansleep(rx->status) != 1)
-		return;
+	mutex_lock(&rx->lock);
+	generation = rx->generation;
+	mutex_unlock(&rx->lock);
 
-	if (!mt5725_read_word(rx, MT5725_REG_CHIP_ID, &id) &&
+	online = gpiod_get_value_cansleep(rx->status);
+	if (online > 0 &&
+	    !mt5725_read_word(rx, MT5725_REG_CHIP_ID, &id) &&
 	    id == MT5725_CHIP_ID &&
 	    !mt5725_read_word(rx, MT5725_REG_VOUT, &voltage) &&
 	    !mt5725_read_word(rx, MT5725_REG_IOUT, &current_ma)) {
-		WRITE_ONCE(rx->voltage_uv, voltage * 1000);
-		WRITE_ONCE(rx->current_ua, current_ma * 1000);
-		power_supply_changed(rx->supply);
+		voltage_uv = voltage * 1000;
+		current_ua = current_ma * 1000;
 	}
+
+	mutex_lock(&rx->lock);
+	/* An edge during I2C has already queued a new sample. */
+	if (generation != rx->generation) {
+		mutex_unlock(&rx->lock);
+		return;
+	}
+	changed = rx->voltage_uv != voltage_uv || rx->current_ua != current_ua;
+	WRITE_ONCE(rx->voltage_uv, voltage_uv);
+	WRITE_ONCE(rx->current_ua, current_ua);
+	/* Retry transient GPIO errors, but stop polling once offline. */
+	if (online)
+		queue_delayed_work(system_freezable_wq, &rx->sample,
+				   msecs_to_jiffies(MT5725_REFRESH_MS));
+	mutex_unlock(&rx->lock);
+	if (changed)
+		power_supply_changed(rx->supply);
 }
 
 static void mt5725_cancel_sample(void *data)
@@ -113,11 +142,14 @@ static irqreturn_t mt5725_status_irq(int irq, void *data)
 {
 	struct mt5725 *rx = data;
 
-	cancel_delayed_work_sync(&rx->sample);
+	mutex_lock(&rx->lock);
+	rx->generation++;
 	WRITE_ONCE(rx->voltage_uv, -1);
 	WRITE_ONCE(rx->current_ua, -1);
+	mod_delayed_work(system_freezable_wq, &rx->sample,
+			 msecs_to_jiffies(MT5725_SETTLE_MS));
+	mutex_unlock(&rx->lock);
 	power_supply_changed(rx->supply);
-	schedule_delayed_work(&rx->sample, msecs_to_jiffies(100));
 	return IRQ_HANDLED;
 }
 
@@ -132,6 +164,7 @@ static int mt5725_probe(struct i2c_client *client)
 	if (!rx)
 		return -ENOMEM;
 
+	mutex_init(&rx->lock);
 	rx->voltage_uv = -1;
 	rx->current_ua = -1;
 	INIT_DELAYED_WORK(&rx->sample, mt5725_sample);
@@ -162,7 +195,8 @@ static int mt5725_probe(struct i2c_client *client)
 					IRQF_ONESHOT | IRQF_TRIGGER_RISING |
 					IRQF_TRIGGER_FALLING, dev_name(dev), rx);
 	if (!ret)
-		schedule_delayed_work(&rx->sample, msecs_to_jiffies(100));
+		queue_delayed_work(system_freezable_wq, &rx->sample,
+				   msecs_to_jiffies(MT5725_SETTLE_MS));
 	return ret;
 }
 
