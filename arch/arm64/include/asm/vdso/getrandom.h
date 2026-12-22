@@ -8,6 +8,9 @@
 #include <asm/unistd.h>
 #include <vdso/datapage.h>
 
+ssize_t __kernel_getrandom(void *buffer, size_t len, unsigned int flags,
+			   void *opaque_state, size_t opaque_len);
+
 /**
  * getrandom_syscall - Invoke the getrandom() syscall.
  * @buffer:	Destination buffer to fill with random bytes.
