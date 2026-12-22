@@ -238,15 +238,23 @@ int mtk_wcn_btif_write(unsigned long id, const unsigned char *bytes, unsigned in
 EXPORT_SYMBOL_GPL(mtk_wcn_btif_write);
 int mtk_wcn_btif_rx_cb_register(unsigned long id, MTK_WCN_BTIF_RX_CB callback)
 {
- struct btif *d = READ_ONCE(port);
- if (!d || id != READ_ONCE(d->id))
-  return -ENODEV;
- mutex_lock(&d->rx_lock);
- if (!d->open) { mutex_unlock(&d->rx_lock); return -ENODEV; }
- WRITE_ONCE(d->callback, callback);
- mutex_unlock(&d->rx_lock);
- wake_up(&d->rx_wait);
- return 0;
+	struct btif *d = READ_ONCE(port);
+
+	if (!d)
+		return -ENODEV;
+
+	/* Match the receive thread's lock order. Close can finish and
+	 * another client can open the port while we wait for rx_lock.
+	 */
+	guard(mutex)(&d->rx_lock);
+	scoped_guard(spinlock_irqsave, &d->lock) {
+		if (!d->open || id != d->id)
+			return -ENODEV;
+		WRITE_ONCE(d->callback, callback);
+	}
+	wake_up(&d->rx_wait);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(mtk_wcn_btif_rx_cb_register);
 int mtk_wcn_btif_wakeup_consys(unsigned long id)
@@ -271,60 +279,88 @@ out:
 EXPORT_SYMBOL_GPL(mtk_wcn_btif_wakeup_consys);
 int mtk_wcn_btif_dpidle_ctrl(unsigned long id, enum _ENUM_BTIF_DPIDLE_ flag)
 {
- struct btif *d = READ_ONCE(port);
- return d && d->open && id == READ_ONCE(d->id) && flag == BTIF_DPIDLE_DISABLE ? 0 : -EOPNOTSUPP;
+	struct btif *d = READ_ONCE(port);
+
+	if (!d || flag != BTIF_DPIDLE_DISABLE)
+		return -EOPNOTSUPP;
+
+	guard(spinlock_irqsave)(&d->lock);
+	return d->open && id == d->id ? 0 : -EOPNOTSUPP;
 }
 EXPORT_SYMBOL_GPL(mtk_wcn_btif_dpidle_ctrl);
 int mtk_wcn_btif_loopback_ctrl(unsigned long id, enum _ENUM_BTIF_LPBK_MODE_ flag)
 {
- struct btif *d = READ_ONCE(port);
- unsigned long flags;
- int ret = -ENODEV;
- if (!d || id != READ_ONCE(d->id) || flag >= BTIF_LPBK_MAX) return -EINVAL;
- spin_lock_irqsave(&d->lock, flags);
- if (d->open) { update(d, TRIGGER, BIT(7), flag == BTIF_LPBK_ENABLE ? BIT(7) : 0); ret = 0; }
- spin_unlock_irqrestore(&d->lock, flags);
- return ret;
+	struct btif *d = READ_ONCE(port);
+
+	if (!d || flag >= BTIF_LPBK_MAX)
+		return -EINVAL;
+
+	guard(spinlock_irqsave)(&d->lock);
+	if (!d->open || id != d->id)
+		return -ENODEV;
+	update(d, TRIGGER, BIT(7), flag == BTIF_LPBK_ENABLE ? BIT(7) : 0);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(mtk_wcn_btif_loopback_ctrl);
 int mtk_btif_exp_rx_has_pending_data(unsigned long id)
 {
- struct btif *d = READ_ONCE(port);
- return d && id == READ_ONCE(d->id) && d->open && !kfifo_is_empty(&d->rx);
+	struct btif *d = READ_ONCE(port);
+
+	if (!d)
+		return 0;
+
+	guard(spinlock_irqsave)(&d->lock);
+	return d->open && id == d->id && !kfifo_is_empty(&d->rx);
 }
 EXPORT_SYMBOL_GPL(mtk_btif_exp_rx_has_pending_data);
 int mtk_btif_exp_tx_has_pending_data(unsigned long id)
 {
- struct btif *d = READ_ONCE(port);
- unsigned long flags;
- int ret = 0;
- if (!d || id != READ_ONCE(d->id)) return 0;
- spin_lock_irqsave(&d->lock, flags);
- if (d->open) ret = work_busy(&d->tx_work) || !kfifo_is_empty(&d->tx) || !(readl(d->regs + LSR) & TX_EMPTY);
- spin_unlock_irqrestore(&d->lock, flags);
- return ret;
+	struct btif *d = READ_ONCE(port);
+
+	if (!d)
+		return 0;
+
+	guard(spinlock_irqsave)(&d->lock);
+	if (!d->open || id != d->id)
+		return 0;
+
+	return work_busy(&d->tx_work) || !kfifo_is_empty(&d->tx) ||
+	       !(readl(d->regs + LSR) & TX_EMPTY);
 }
 EXPORT_SYMBOL_GPL(mtk_btif_exp_tx_has_pending_data);
 int mtk_btif_is_tx_complete(unsigned long id) { return !mtk_btif_exp_tx_has_pending_data(id); }
 EXPORT_SYMBOL_GPL(mtk_btif_is_tx_complete);
 struct task_struct *mtk_btif_exp_rx_thread_get(unsigned long id)
 {
- struct btif *d = READ_ONCE(port);
- return d && id == READ_ONCE(d->id) && d->open ? d->rx_thread : NULL;
+	struct btif *d = READ_ONCE(port);
+
+	if (!d)
+		return NULL;
+
+	guard(spinlock_irqsave)(&d->lock);
+	return d->open && id == d->id ? d->rx_thread : NULL;
 }
 EXPORT_SYMBOL_GPL(mtk_btif_exp_rx_thread_get);
 bool mtk_wcn_btif_parser_wmt_evt(unsigned long id, const char *bytes, unsigned int n)
 {
- struct btif *d = READ_ONCE(port);
- unsigned long flags;
- unsigned int i;
- bool found = false;
- if (!d || id != READ_ONCE(d->id) || !bytes || !n) return false;
- spin_lock_irqsave(&d->lock, flags);
- for (i = 0; d->open && i + n <= d->history_size; i++)
-  if (!memcmp(d->history + i, bytes, n)) { found = true; d->history_size = 0; break; }
- spin_unlock_irqrestore(&d->lock, flags);
- return found;
+	struct btif *d = READ_ONCE(port);
+	unsigned int i;
+
+	if (!d || !bytes || !n)
+		return false;
+
+	guard(spinlock_irqsave)(&d->lock);
+	if (!d->open || id != d->id)
+		return false;
+
+	for (i = 0; i + n <= d->history_size; i++) {
+		if (!memcmp(d->history + i, bytes, n)) {
+			d->history_size = 0;
+			return true;
+		}
+	}
+	return false;
 }
 EXPORT_SYMBOL_GPL(mtk_wcn_btif_parser_wmt_evt);
 int mtk_wcn_btif_dbg_ctrl(unsigned long id, enum _ENUM_BTIF_DBG_ID_ flag)
