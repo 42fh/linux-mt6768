@@ -279,8 +279,9 @@ static int cw_get_soc(struct cw_battery *cw_bat)
 	}
 	cw_bat->read_errors = 0;
 
-	/* Reset gauge if stuck while charging */
-	if (cw_bat->status == POWER_SUPPLY_STATUS_CHARGING && soc == cw_bat->soc) {
+	/* The gauge can reach 100% before the charger terminates. */
+	if (cw_bat->status == POWER_SUPPLY_STATUS_CHARGING &&
+	    soc < 100 && soc == cw_bat->soc) {
 		int max_stuck_cycles =
 			CW2015_BAT_CHARGING_STUCK_MS / cw_bat->poll_interval_ms;
 
