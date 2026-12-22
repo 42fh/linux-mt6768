@@ -650,6 +650,50 @@ static int32_t wifi_conv_to_printable_str(uint32_t size, int8_t *src, int8_t *de
 	return write_byte;
 }
 
+/* wr_mtx protects both the callback and its context. */
+static ssize_t wifi_write_buffer(const char *command, const char __user *buf, size_t count)
+{
+	static const char * const names[] = {
+		[BUF_TYPE_NVRAM] = "WR-BUF:NVRAM",
+		[BUF_TYPE_DRV_CFG] = "WR-BUF:DRVCFG",
+		[BUF_TYPE_FW_CFG] = "WR-BUF:FWCFG",
+		[BUF_TYPE_XONV] = "WR-BUF:XONV",
+	};
+	unsigned int type, attempt;
+	size_t prefix;
+
+	for (type = 0; type < ARRAY_SIZE(names); type++) {
+		prefix = strlen(names[type]);
+		if (count >= prefix && !memcmp(command, names[type], prefix))
+			break;
+	}
+	if (type == ARRAY_SIZE(names))
+		return -EOPNOTSUPP;
+
+	/* The legacy callbacks take a 16-bit payload length. */
+	if (count - prefix > U16_MAX)
+		return -EMSGSIZE;
+
+	if (type == BUF_TYPE_NVRAM || type == BUF_TYPE_XONV) {
+		for (attempt = 0; !buf_handler[type] && attempt < 2000; attempt++) {
+			unsigned long remaining;
+
+			mutex_unlock(&wr_mtx);
+			remaining = msleep_interruptible(100);
+			mutex_lock(&wr_mtx);
+			if (remaining)
+				return -ERESTARTSYS;
+		}
+	}
+
+	if (!buf_handler[type])
+		return -EOPNOTSUPP;
+	if (buf_handler[type](buf_handler_ctx[type], buf + prefix, count - prefix))
+		return -EINVAL;
+
+	return count;
+}
+
 ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
 {
 	int32_t retval = -EIO;
@@ -695,67 +739,7 @@ ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t count, loff
 		} else if (local[0] == '2') {
 			WIFI_write_test_mode_on(&retval, netdev, count);
 		} else if (!strncmp(local, "WR-BUF:", 7)) {
-			file_buf_handler handler = NULL;
-			void *ctx = NULL;
-
-			if (!strncmp(&local[7], "NVRAM", 5)) {
-				copy_size = count - 12;
-				buf += 12;
-				wait_cnt = 0;
-				while (wait_cnt < 2000) {
-					handler = buf_handler[BUF_TYPE_NVRAM];
-					ctx = buf_handler_ctx[BUF_TYPE_NVRAM];
-					if (handler)
-						break;
-					if (wait_cnt % 20 == 0)
-						WIFI_ERR_FUNC("Wi-Fi driver is not ready for 2s\n");
-					mutex_unlock(&wr_mtx);
-					msleep(100);
-					mutex_lock(&wr_mtx);
-					wait_cnt++;
-				}
-
-				if (!handler) {
-					WIFI_ERR_FUNC("Wi-Fi driver is not ready for write NVRAM\n");
-				} else
-					WIFI_INFO_FUNC("Wi-Fi handler = %p\n", handler);
-			} else if (!strncmp(&local[7], "DRVCFG", 6)) {
-				copy_size = count - 13;
-				buf += 13;
-				handler = buf_handler[BUF_TYPE_DRV_CFG];
-				ctx = buf_handler_ctx[BUF_TYPE_DRV_CFG];
-			} else if (!strncmp(&local[7], "FWCFG", 5)) {
-				copy_size = count - 12;
-				buf += 12;
-				handler = buf_handler[BUF_TYPE_FW_CFG];
-				ctx = buf_handler_ctx[BUF_TYPE_FW_CFG];
-			} else if (!strncmp(&local[7], "XONV", 4)) {
-				copy_size = count - 11;
-				buf += 11;
-
-				wait_cnt = 0;
-				while (wait_cnt < 2000) {
-					handler = buf_handler[BUF_TYPE_XONV];
-					ctx = buf_handler_ctx[BUF_TYPE_XONV];
-					if (handler)
-						break;
-					if (wait_cnt % 20 == 0)
-						WIFI_ERR_FUNC("Wi-Fi driver is not ready for 2s\n");
-					mutex_unlock(&wr_mtx);
-					msleep(100);
-					mutex_lock(&wr_mtx);
-					wait_cnt++;
-				}
-
-				if (!handler)
-					WIFI_ERR_FUNC("Wi-Fi driver is not ready for write XO NVRAM\n");
-				else
-					WIFI_INFO_FUNC("Wi-Fi XO NVRAM handler = %p\n", handler);
-			}
-			if (handler && !handler(ctx, buf, (uint16_t)copy_size))
-				retval = count;
-			else
-				retval = -ENOTSUPP;
+			retval = wifi_write_buffer(local, buf, count);
 		} else if (!strncmp(local, "RM-BUF:", 7)) {
 			file_buf_handler handler = NULL;
 			void *ctx = NULL;
