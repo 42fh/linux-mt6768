@@ -313,4 +313,6 @@ extern INT32 _mtk_wcn_stp_register_rx_thread_get(ENUM_STP_TX_IF_TYPE stp_if, MTK
 
 #endif /* MTK_WCN_WMT_STP_EXP_SYMBOL_ABSTRACT */
 
+int mtk_wcn_stp_sdio_wake_up_ctrl(unsigned long ctx);
+
 #endif /* _STP_EXP_H_ */

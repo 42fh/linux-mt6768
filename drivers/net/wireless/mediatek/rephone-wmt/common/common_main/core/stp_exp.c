@@ -359,10 +359,12 @@ VOID stp_drv_exit(VOID)
 #endif
 }
 
-INT32 mtk_wcn_stp_sdio_wake_up_ctrl(MTK_WCN_HIF_SDIO_CLTCTX ctx)
+int mtk_wcn_stp_sdio_wake_up_ctrl(unsigned long ctx)
 {
-	stp_sdio_wake_up_ctrl(ctx);
-	return 0;
+	if (ctx != (u32)ctx)
+		return -EINVAL;
+
+	return stp_sdio_wake_up_ctrl(ctx);
 }
 EXPORT_SYMBOL(mtk_wcn_stp_sdio_wake_up_ctrl);
 
