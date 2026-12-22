@@ -10,7 +10,9 @@ maintainers:
   - 42fh <telefax-coeval-2m@icloud.com>
 
 description: |
-  Four-lane CSI-2 Bayer image sensor. The Rephone module uses GPIO-controlled analog and digital supplies.
+  The OV64B40 is a 64-megapixel Bayer image sensor with a four-lane
+  CSI-2 D-PHY output. The analog and digital supplies of this module
+  are controlled by separate enable pins.
 
 allOf:
   - $ref: /schemas/media/video-interface-devices.yaml#
@@ -18,43 +20,56 @@ allOf:
 properties:
   compatible:
     const: ovti,ov64b40
+
   reg:
     maxItems: 1
+
   clocks:
     items:
       - description: Sensor input clock
-      - description: Parent selected while the sensor is powered
+      - description: Clock source for the shared sensor input mux
+
   clock-names:
     items:
       - const: xclk
       - const: xclk-parent
+
   dovdd-supply:
     description: 1.8 V interface supply
+
   analog-enable-gpios:
     maxItems: 1
     description: Analog supply enable
+
   digital-enable-gpios:
     maxItems: 1
     description: Digital supply enable
+
   reset-gpios:
     maxItems: 1
     description: Active low reset
+
   powerdown-gpios:
     maxItems: 1
     description: Sensor powerdown control
+
   port:
     $ref: /schemas/graph.yaml#/$defs/port-base
-    unevaluatedProperties: false
+    additionalProperties: false
     properties:
       endpoint:
         $ref: /schemas/media/video-interfaces.yaml#
         unevaluatedProperties: false
         properties:
+          bus-type:
+            const: 4
           data-lanes:
             minItems: 4
             maxItems: 4
         required:
           - data-lanes
+    required:
+      - endpoint
 
 required:
   - compatible
@@ -69,3 +84,35 @@ required:
   - port
 
 unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6768-topckgen.h>
+    #include <dt-bindings/gpio/gpio.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        camera@36 {
+            compatible = "ovti,ov64b40";
+            reg = <0x36>;
+            clocks = <&topckgen CLK_TOP_CAMTG_SEL>,
+                     <&topckgen CLK_TOP_UNIVPLL_192M_D16>;
+            clock-names = "xclk", "xclk-parent";
+            dovdd-supply = <&dovdd>;
+            analog-enable-gpios = <&gpio 79 GPIO_ACTIVE_HIGH>;
+            digital-enable-gpios = <&gpio 80 GPIO_ACTIVE_HIGH>;
+            reset-gpios = <&gpio 109 GPIO_ACTIVE_LOW>;
+            powerdown-gpios = <&gpio 107 GPIO_ACTIVE_LOW>;
+
+            port {
+                endpoint {
+                    remote-endpoint = <&csi_in>;
+                    clock-lanes = <2>;
+                    data-lanes = <1 3 0 4>;
+                };
+            };
+        };
+    };
+...

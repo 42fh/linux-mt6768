@@ -10,7 +10,8 @@ maintainers:
   - 42fh <telefax-coeval-2m@icloud.com>
 
 description: |
-  Four-lane CSI-2 Bayer image sensor. The Rephone module uses separate analog, digital and interface supplies.
+  The S5K4H7YX is an 8-megapixel Bayer image sensor with a four-lane
+  CSI-2 D-PHY output and separate analog, digital and interface supplies.
 
 allOf:
   - $ref: /schemas/media/video-interface-devices.yaml#
@@ -18,41 +19,54 @@ allOf:
 properties:
   compatible:
     const: samsung,s5k4h7yx
+
   reg:
     maxItems: 1
+
   clocks:
     items:
       - description: Sensor input clock
-      - description: Parent selected while the sensor is powered
+      - description: Clock source for the shared sensor input mux
+
   clock-names:
     items:
       - const: xclk
       - const: xclk-parent
+
   dovdd-supply:
     description: 1.8 V interface supply
+
   avdd-supply:
     description: Analog supply
+
   dvdd-supply:
     description: Digital supply
+
   reset-gpios:
     maxItems: 1
     description: Active low reset
+
   powerdown-gpios:
     maxItems: 1
     description: Sensor powerdown control
+
   port:
     $ref: /schemas/graph.yaml#/$defs/port-base
-    unevaluatedProperties: false
+    additionalProperties: false
     properties:
       endpoint:
         $ref: /schemas/media/video-interfaces.yaml#
         unevaluatedProperties: false
         properties:
+          bus-type:
+            const: 4
           data-lanes:
             minItems: 4
             maxItems: 4
         required:
           - data-lanes
+    required:
+      - endpoint
 
 required:
   - compatible
@@ -67,3 +81,35 @@ required:
   - port
 
 unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6768-topckgen.h>
+    #include <dt-bindings/gpio/gpio.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        camera@2d {
+            compatible = "samsung,s5k4h7yx";
+            reg = <0x2d>;
+            clocks = <&topckgen CLK_TOP_CAMTG_SEL>,
+                     <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+            clock-names = "xclk", "xclk-parent";
+            avdd-supply = <&avdd>;
+            dovdd-supply = <&dovdd>;
+            dvdd-supply = <&dvdd>;
+            reset-gpios = <&gpio 16 GPIO_ACTIVE_LOW>;
+            powerdown-gpios = <&gpio 14 GPIO_ACTIVE_HIGH>;
+
+            port {
+                endpoint {
+                    remote-endpoint = <&csi_in>;
+                    clock-lanes = <2>;
+                    data-lanes = <1 3 0 4>;
+                };
+            };
+        };
+    };
+...
