@@ -1386,17 +1386,17 @@ static void mtk_spi_remove(struct platform_device *pdev)
 
 static int mtk_spi_suspend(struct device *dev)
 {
-	int ret;
 	struct spi_controller *host = dev_get_drvdata(dev);
-	struct mtk_spi *mdata = spi_controller_get_devdata(host);
+	int ret;
 
 	ret = spi_controller_suspend(host);
 	if (ret)
 		return ret;
 
-	if (!pm_runtime_suspended(dev)) {
-		clk_disable_unprepare(mdata->spi_clk);
-		clk_disable_unprepare(mdata->spi_hclk);
+	ret = pm_runtime_force_suspend(dev);
+	if (ret) {
+		spi_controller_resume(host);
+		return ret;
 	}
 
 	pinctrl_pm_select_sleep_state(dev);
@@ -1406,34 +1406,16 @@ static int mtk_spi_suspend(struct device *dev)
 
 static int mtk_spi_resume(struct device *dev)
 {
-	int ret;
 	struct spi_controller *host = dev_get_drvdata(dev);
-	struct mtk_spi *mdata = spi_controller_get_devdata(host);
+	int ret;
 
 	pinctrl_pm_select_default_state(dev);
 
-	if (!pm_runtime_suspended(dev)) {
-		ret = clk_prepare_enable(mdata->spi_clk);
-		if (ret < 0) {
-			dev_err(dev, "failed to enable spi_clk (%d)\n", ret);
-			return ret;
-		}
+	ret = pm_runtime_force_resume(dev);
+	if (ret)
+		return ret;
 
-		ret = clk_prepare_enable(mdata->spi_hclk);
-		if (ret < 0) {
-			dev_err(dev, "failed to enable spi_hclk (%d)\n", ret);
-			clk_disable_unprepare(mdata->spi_clk);
-			return ret;
-		}
-	}
-
-	ret = spi_controller_resume(host);
-	if (ret < 0) {
-		clk_disable_unprepare(mdata->spi_clk);
-		clk_disable_unprepare(mdata->spi_hclk);
-	}
-
-	return ret;
+	return spi_controller_resume(host);
 }
 
 static int mtk_spi_runtime_suspend(struct device *dev)
