@@ -166,7 +166,7 @@ error_unregister:
 #endif
 error_module:
 	if (!sd->owner_v4l2_dev)
-		module_put(sd->owner);
+		module_put(module);
 	sd->v4l2_dev = NULL;
 	return err;
 }
