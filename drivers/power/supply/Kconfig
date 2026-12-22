@@ -1062,7 +1062,7 @@ config CHARGER_RT9467
 
 config CHARGER_RT9471
 	tristate "Richtek RT9471 battery charger driver"
-	depends on I2C && GPIOLIB && REGULATOR && IIO
+	depends on I2C && GPIOLIB && REGULATOR
 	select REGMAP_I2C
 	select REGMAP_IRQ
 	select LINEAR_RANGES
@@ -1072,6 +1072,9 @@ config CHARGER_RT9471
 	  patch manageable device for single cell Li-Ion and Li-polymer battery.
 	  It can support BC12 detection on DPDM, and current and voltage
 	  regulation on both charging and boost mode.
+
+	  The Rephone battery thermometer also requires IIO. Build IIO
+	  into the kernel if the charger is built in on that board.
 
 	  This driver can also be built as a module. If so, the module will be
 	  called rt9471.

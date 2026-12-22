@@ -1165,6 +1165,10 @@ static int rt9471_probe(struct i2c_client *i2c)
 	if (chip->rephone_policy) {
 		enum iio_chan_type type;
 
+		if (!IS_REACHABLE(CONFIG_IIO))
+			return dev_err_probe(dev, -EOPNOTSUPP,
+					     "Rephone battery monitoring requires IIO\n");
+
 		chip->battery_temp = devm_iio_channel_get(dev, "battery-temperature");
 		if (IS_ERR(chip->battery_temp))
 			return dev_err_probe(dev, PTR_ERR(chip->battery_temp),
