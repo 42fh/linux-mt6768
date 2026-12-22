@@ -3,8 +3,10 @@
 #include <linux/errno.h>
 #include <linux/init.h>
 #include <linux/libfdt.h>
+#include <linux/of.h>
 #include <linux/types.h>
 
+#include "of_private.h"
 #include "rephone-bootfb.h"
 
 static bool __init rephone_unique_handle(const void *fdt, u32 handle)
@@ -18,6 +20,20 @@ static bool __init rephone_unique_handle(const void *fdt, u32 handle)
 		if (fdt_get_phandle(fdt, node) == handle)
 			matches++;
 	return node == -FDT_ERR_NOTFOUND && matches == 1;
+}
+
+static bool __init rephone_fb_cells(const void *fdt, int node)
+{
+	const fdt32_t *prop;
+	int len;
+
+	/* libfdt defaults to two address cells even when the property is absent. */
+	prop = fdt_getprop(fdt, node, "#address-cells", &len);
+	if (!prop || len != sizeof(*prop) || fdt32_to_cpu(*prop) != 2)
+		return false;
+
+	prop = fdt_getprop(fdt, node, "#size-cells", &len);
+	return prop && len == sizeof(*prop) && fdt32_to_cpu(*prop) == 2;
 }
 
 static int __init rephone_fb_range(const void *fdt, int node, u32 *base, u32 *size)
@@ -65,9 +81,9 @@ int __init of_rephone_annotate_bootfb(void *fdt)
 		return 0;
 	if (len)
 		return -EINVAL;
+	/* Match the cell counts required by the early reservation scan. */
 	reserved = fdt_path_offset(fdt, "/reserved-memory");
-	if (reserved < 0 || fdt_address_cells(fdt, reserved) != 2 ||
-	    fdt_size_cells(fdt, reserved) != 2)
+	if (reserved < 0 || !rephone_fb_cells(fdt, 0) || !rephone_fb_cells(fdt, reserved))
 		return -EINVAL;
 	prop = fdt_getprop(fdt, reserved, "ranges", &len);
 	if (!prop || len)
@@ -79,7 +95,8 @@ int __init of_rephone_annotate_bootfb(void *fdt)
 			return -EINVAL;
 		found = node;
 	}
-	if (found < 0 || rephone_fb_range(fdt, found, &base, &size) ||
+	if (found < 0 || !of_fdt_device_is_available(fdt, found) ||
+	    rephone_fb_range(fdt, found, &base, &size) ||
 	    ((base | size) & 0xfff) || !fdt_getprop(fdt, found, "no-map", &len) || len ||
 	    fdt_getprop(fdt, found, "iommu-addresses", NULL) ||
 	    fdt_getprop(fdt, found, "reusable", NULL))
