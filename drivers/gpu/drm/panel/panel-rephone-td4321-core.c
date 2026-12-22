@@ -88,7 +88,13 @@ static int rephone_panel_unprepare(struct drm_panel *panel)
 		dev_err(panel->dev, "Panel unprepare failed: %d, cleanup: %d\n",
 			ret, ctx->lifecycle.cleanup_error);
 	mutex_unlock(&ctx->lock);
-	return ret;
+
+	/*
+	 * The panel needs reinitialization even if sleep or rail release
+	 * failed. Let DRM clear prepared so the next prepare can retry any
+	 * outstanding regulator releases before running the reset sequence.
+	 */
+	return 0;
 }
 
 static int rephone_panel_get_modes(struct drm_panel *panel,
