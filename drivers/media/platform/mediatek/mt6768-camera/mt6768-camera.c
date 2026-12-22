@@ -170,7 +170,7 @@ static void cam_configure(struct mt6768_camera *cam, dma_addr_t initial)
 	writel(0, cam->sen + sen_reg(cam, 0x2600));
 	writel(1, cam->sen + sen_reg(cam, 0x2604));
 	writel(1, cam->sen + sen_reg(cam, 0x2614));
-	/* Clock lane 2, data lanes 1,3,0,4; skip the clock in the lane selector. */
+	/* Program the data-lane order supplied by this receiver endpoint. */
 	sen_update(cam, 0x2824, 0xff000000, cam->inputs[cam->selected].lane_mux);
 	sen_update(cam, 0x2200, BIT(0) | GENMASK(14, 12) | GENMASK(30, 28), 1);
 	sen_update(cam, 0x2204, BIT(1) | BIT(5) | BIT(6), BIT(6));
@@ -695,11 +695,90 @@ static void cam_video_release(struct video_device *vdev)
 	mutex_destroy(&cam->mutex);
 	kfree(cam);
 }
+
+static int cam_lane_mux(const struct v4l2_mbus_config_mipi_csi2 *bus, u32 *mux)
+{
+	unsigned int i, lanes = BIT(2);
+	u32 value = 0;
+
+	if (bus->num_data_lanes != 4 || bus->clock_lane != 2 || bus->lane_polarities[0])
+		return -EINVAL;
+
+	for (i = 0; i < bus->num_data_lanes; i++) {
+		u32 lane = bus->data_lanes[i];
+
+		if (lane > 4 || (lanes & BIT(lane)) || bus->lane_polarities[i + 1])
+			return -EINVAL;
+
+		lanes |= BIT(lane);
+		/* The two-bit selector skips the physical clock lane. */
+		if (lane > bus->clock_lane)
+			lane--;
+		value |= lane << (24 + i * 2);
+	}
+
+	*mux = value;
+	return 0;
+}
+
+static int cam_parse_inputs(struct mt6768_camera *cam)
+{
+	static const char * const phy_names[] = { "csi", "csi0", "csi2" };
+	struct device *dev = cam->dev;
+	struct fwnode_handle *endpoint;
+	int ret;
+
+	fwnode_graph_for_each_endpoint(dev_fwnode(dev), endpoint) {
+		struct v4l2_fwnode_endpoint ep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
+		struct mt6768_connection *conn;
+		struct mt6768_input *input;
+		unsigned int index;
+
+		ret = v4l2_fwnode_endpoint_parse(endpoint, &ep);
+		if (ret)
+			goto put_endpoint;
+
+		index = ep.base.port;
+		if (index >= CAM_INPUTS || cam->inputs[index].phy) {
+			ret = -EINVAL;
+			goto put_endpoint;
+		}
+
+		input = &cam->inputs[index];
+		ret = cam_lane_mux(&ep.bus.mipi_csi2, &input->lane_mux);
+		if (ret)
+			goto put_endpoint;
+
+		input->phy = devm_phy_get(dev, phy_names[index]);
+		if (IS_ERR(input->phy)) {
+			ret = PTR_ERR(input->phy);
+			goto put_endpoint;
+		}
+
+		conn = v4l2_async_nf_add_fwnode_remote(&cam->notifier, endpoint,
+						       struct mt6768_connection);
+		if (IS_ERR(conn)) {
+			ret = PTR_ERR(conn);
+			goto put_endpoint;
+		}
+		conn->index = index;
+		cam->num_inputs++;
+	}
+
+	if (!cam->inputs[0].phy || (cam->num_inputs != 1 && cam->num_inputs != CAM_INPUTS))
+		return -EINVAL;
+
+	return 0;
+
+put_endpoint:
+	fwnode_handle_put(endpoint);
+	return ret;
+}
+
 static int cam_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	unsigned int i;
-	struct fwnode_handle *endpoint;
 	struct mt6768_camera *cam;
 	int ret;
 
@@ -803,57 +882,21 @@ static int cam_probe(struct platform_device *pdev)
 	if (ret)
 		goto unregister_bridge;
 	video_set_drvdata(&cam->video, cam);
+	v4l2_async_nf_init(&cam->notifier, &cam->v4l2);
+	cam->notifier.ops = &cam_notify_ops;
+	ret = cam_parse_inputs(cam);
+	if (ret)
+		goto cleanup_notifier;
+
 	ret = video_register_device(&cam->video, VFL_TYPE_VIDEO, -1);
 	if (ret)
-		goto cleanup_video;
+		goto cleanup_notifier;
 	/* Hold a reference across registration failure unwind. */
 	get_device(&cam->video.dev);
 	ret = media_create_pad_link(&cam->bridge.entity, 1, &cam->video.entity, 0,
 				   MEDIA_LNK_FL_ENABLED | MEDIA_LNK_FL_IMMUTABLE);
 	if (ret)
 		goto unregister_video;
-	v4l2_async_nf_init(&cam->notifier, &cam->v4l2);
-	cam->notifier.ops = &cam_notify_ops;
-	fwnode_graph_for_each_endpoint(dev_fwnode(dev), endpoint) {
-		struct mt6768_connection *conn;
-		struct v4l2_fwnode_endpoint ep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
-		struct mt6768_input *input;
-		unsigned int index;
-		u32 lane;
-		static const char * const phy_names[] = { "csi", "csi0", "csi2" };
-
-		ret = v4l2_fwnode_endpoint_parse(endpoint, &ep);
-		index = ep.base.port;
-		if (ret || index >= CAM_INPUTS || ep.bus.mipi_csi2.num_data_lanes != 4 ||
-		    ep.bus.mipi_csi2.clock_lane != 2 || cam->inputs[index].phy) {
-			ret = -EINVAL;
-			goto put_endpoint;
-		}
-		input = &cam->inputs[index];
-		input->phy = devm_phy_get(dev, phy_names[index]);
-		if (IS_ERR(input->phy)) {
-			ret = PTR_ERR(input->phy);
-			goto put_endpoint;
-		}
-		for (i = 0; i < 4; i++) {
-			lane = ep.bus.mipi_csi2.data_lanes[i];
-			if (lane > 2)
-				lane--;
-			input->lane_mux |= lane << (24 + i * 2);
-		}
-		conn = v4l2_async_nf_add_fwnode_remote(&cam->notifier, endpoint,
-						      struct mt6768_connection);
-		if (IS_ERR(conn)) {
-			ret = PTR_ERR(conn);
-			goto put_endpoint;
-		}
-		conn->index = index;
-		cam->num_inputs++;
-	}
-	if (!cam->inputs[0].phy) {
-		ret = -EINVAL;
-		goto cleanup_notifier;
-	}
 	pm_runtime_enable(dev);
 	ret = v4l2_async_nf_register(&cam->notifier);
 	if (!ret) {
@@ -861,12 +904,8 @@ static int cam_probe(struct platform_device *pdev)
 		return 0;
 	}
 	pm_runtime_disable(dev);
-	goto cleanup_notifier;
-put_endpoint:
-	fwnode_handle_put(endpoint);
-cleanup_notifier:
-	v4l2_async_nf_cleanup(&cam->notifier);
 unregister_video:
+	v4l2_async_nf_cleanup(&cam->notifier);
 	devm_free_irq(dev, cam->irq, cam);
 	cam->irq_registered = false;
 	video_unregister_device(&cam->video);
@@ -876,7 +915,8 @@ unregister_video:
 	media_device_cleanup(&cam->media);
 	put_device(&cam->video.dev);
 	return ret;
-cleanup_video:
+cleanup_notifier:
+	v4l2_async_nf_cleanup(&cam->notifier);
 	media_entity_cleanup(&cam->video.entity);
 unregister_bridge:
 	v4l2_device_unregister_subdev(&cam->bridge);
