@@ -56,8 +56,8 @@
 		interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_LOW>,
 			     <GIC_SPI 165 IRQ_TYPE_LEVEL_LOW>;
 		interrupt-names = "ccif0", "ccif1";
-		pinctrl-names = "default";
 		pinctrl-0 = <&md1_rf_bsi>;
+		pinctrl-names = "default";
 		vmodem-supply = <&mt6358_vmodem_reg>;
 	};
 };

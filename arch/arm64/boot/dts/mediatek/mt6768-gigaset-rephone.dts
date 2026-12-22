@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /dts-v1/;
 
-#include <dt-bindings/leds/common.h>
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/leds/common.h>
 /* Keep EMI bandwidth voting off until the DVFSRC providers are qualified. */
 #define MT6768_SKIP_EMI_BANDWIDTH
 #include "mt6768.dtsi"
@@ -15,29 +15,12 @@
 	chassis-type = "handset";
 
 	aliases {
-		serial0 = &uart0;
 		i2c2 = &rear_camera_i2c;
+		serial0 = &uart0;
 	};
 
 	chosen {
 		stdout-path = "serial0:921600n8";
-	};
-
-	/* Keep the two rates qualified at fixed voltage on Rephone. */
-	rephone_gpu_opps: opp-table-rephone {
-		compatible = "operating-points-v2";
-
-		opp-299000000 {
-			opp-hz = /bits/ 64 <299000000>;
-			opp-microvolt = <800000>;
-			opp-supported-hw = <0x7fe>;
-		};
-
-		opp-315000000 {
-			opp-hz = /bits/ 64 <315000000>;
-			opp-microvolt = <800000>;
-			opp-supported-hw = <0x7fe>;
-		};
 	};
 
 	haptics {
@@ -47,53 +30,12 @@
 		max-microvolt = <2800000>;
 	};
 
-	reserved-memory {
-		#address-cells = <2>;
-		#size-cells = <2>;
-		ranges;
-
-		scp_shared: sensorhub-shared@88000000 {
-			reg = <0 0x88000000 0 0x300000>;
-			no-map;
-		};
-
-		scp_staging: sensorhub-staging@9f900000 {
-			reg = <0 0x9f900000 0 0x600000>;
-			no-map;
-		};
-
-		ramoops@4d010000 {
-			compatible = "ramoops";
-			reg = <0 0x4d010000 0 0xe0000>;
-			no-map;
-			record-size = <0x20000>;
-			console-size = <0x20000>;
-			pmsg-size = <0x20000>;
-			ecc-size = <16>;
-		};
-	};
-
-	sensorhub: remoteproc@10500000 {
-		compatible = "mediatek,mt6768-scp-sensorhub";
-		reg = <0 0x10500000 0 0x80000>,
-		      <0 0x105c0000 0 0x3000>,
-		      <0 0x105c4000 0 0x1000>;
-		reg-names = "tcm", "cfg", "clocks";
-		interrupts = <GIC_SPI 205 IRQ_TYPE_LEVEL_HIGH>;
-		clocks = <&infracfg_ao CLK_INFRA_SCP_CORE>;
-		mediatek,infracfg = <&infracfg_ao>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&sensorhub_pins>;
-		memory-region = <&scp_staging>, <&scp_shared>;
-		memory-region-names = "staging", "shared";
-	};
-
 	rear_camera_i2c: i2c-rear {
 		compatible = "i2c-gpio";
 		#address-cells = <1>;
 		#size-cells = <0>;
-		pinctrl-names = "default";
 		pinctrl-0 = <&rear_camera_pins>;
+		pinctrl-names = "default";
 		sda-gpios = <&pio 104 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
 		scl-gpios = <&pio 103 (GPIO_OPEN_DRAIN | GPIO_PULL_UP)>;
 		i2c-gpio,delay-us = <10>;
@@ -153,15 +95,122 @@
 		reg = <0 0x40000000 0 0>;
 	};
 
+	/* Keep the two rates qualified at fixed voltage on Rephone. */
+	rephone_gpu_opps: opp-table-rephone {
+		compatible = "operating-points-v2";
+
+		opp-299000000 {
+			opp-hz = /bits/ 64 <299000000>;
+			opp-microvolt = <800000>;
+			opp-supported-hw = <0x7fe>;
+		};
+
+		opp-315000000 {
+			opp-hz = /bits/ 64 <315000000>;
+			opp-microvolt = <800000>;
+			opp-supported-hw = <0x7fe>;
+		};
+	};
+
+	regulator_front_dvdd: regulator-front-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "front-camera-dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		gpio = <&pio 31 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	sensorhub: remoteproc@10500000 {
+		compatible = "mediatek,mt6768-scp-sensorhub";
+		reg = <0 0x10500000 0 0x80000>,
+		      <0 0x105c0000 0 0x3000>,
+		      <0 0x105c4000 0 0x1000>;
+		reg-names = "tcm", "cfg", "clocks";
+		interrupts = <GIC_SPI 205 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&infracfg_ao CLK_INFRA_SCP_CORE>;
+		pinctrl-0 = <&sensorhub_pins>;
+		pinctrl-names = "default";
+		memory-region = <&scp_staging>, <&scp_shared>;
+		memory-region-names = "staging", "shared";
+		mediatek,infracfg = <&infracfg_ao>;
+	};
+
 	reserved-memory {
+		ranges;
 		#address-cells = <2>;
 		#size-cells = <2>;
-		ranges;
 
 		/* ARM Trusted Firmware */
 		secmon@4ce00000 {
 			reg = <0 0x4ce00000 0 0x60000>;
 			no-map;
+		};
+
+		ramoops@4d010000 {
+			compatible = "ramoops";
+			reg = <0 0x4d010000 0 0xe0000>;
+			no-map;
+			record-size = <0x20000>;
+			console-size = <0x20000>;
+			pmsg-size = <0x20000>;
+			ecc-size = <16>;
+		};
+
+		scp_shared: sensorhub-shared@88000000 {
+			reg = <0 0x88000000 0 0x300000>;
+			no-map;
+		};
+
+		scp_staging: sensorhub-staging@9f900000 {
+			reg = <0 0x9f900000 0 0x600000>;
+			no-map;
+		};
+	};
+};
+
+&camsv0 {
+	reg = <0 0x1a050000 0 0x1000>, <0 0x1a040000 0 0x8000>;
+	phys = <&csi1_dphy>, <&csi0_dphy>, <&csi2_dphy>;
+	phy-names = "csi", "csi0", "csi2";
+
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			front_camera_in: endpoint {
+				remote-endpoint = <&front_camera_out>;
+				bus-type = <4>;
+				clock-lanes = <2>;
+				data-lanes = <1 3 0 4>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+
+			main_camera_in: endpoint {
+				remote-endpoint = <&main_camera_out>;
+				bus-type = <4>;
+				clock-lanes = <2>;
+				data-lanes = <1 3 0 4>;
+			};
+		};
+
+		port@2 {
+			reg = <2>;
+
+			macro_camera_in: endpoint {
+				remote-endpoint = <&macro_camera_out>;
+				bus-type = <4>;
+				clock-lanes = <2>;
+				data-lanes = <1 3 0 4>;
+			};
 		};
 	};
 };
@@ -202,6 +251,146 @@
 	proc-supply = <&mt6358_vproc11_reg>;
 };
 
+&csi0_dphy {
+	status = "okay";
+};
+
+&csi1_dphy {
+	status = "okay";
+};
+
+&csi2_dphy {
+	status = "okay";
+};
+
+&gpu {
+	/* Start at the low rate while USB enumerates. */
+	assigned-clocks = <&mfgcfg CLK_MFG_BG3D>;
+	assigned-clock-rates = <299000000>;
+	mali-supply = <&mt6358_vgpu_reg>;
+	operating-points-v2 = <&rephone_gpu_opps>;
+
+	status = "okay";
+};
+
+&gpu_target {
+	temperature = <65000>;
+};
+
+&gpu_thermal {
+	/delete-property/ sustainable-power;
+	polling-delay = <1000>;
+	polling-delay-passive = <250>;
+
+	cooling-maps {
+		map0 {
+			cooling-device = <&gpu 0 1>;
+		};
+	};
+
+	trips {
+		/delete-node/ gpu-trip-point0;
+	};
+};
+
+&i2c0 {
+	status = "okay";
+
+	led-controller@63 {
+		compatible = "awinic,aw36518";
+		reg = <0x63>;
+
+		led {
+			color = <LED_COLOR_ID_WHITE>;
+			function = LED_FUNCTION_TORCH;
+			led-max-microamp = <25000>;
+		};
+	};
+
+	led-controller@64 {
+		compatible = "awinic,aw2016";
+		reg = <0x64>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		led@0 {
+			reg = <0>;
+			function-enumerator = <0>;
+			function = LED_FUNCTION_STATUS;
+		};
+
+		led@1 {
+			reg = <1>;
+			function-enumerator = <1>;
+			function = LED_FUNCTION_STATUS;
+		};
+	};
+};
+
+&i2c3 {
+	clock-frequency = <400000>;
+	pinctrl-0 = <&rephone_i2c3_pins>;
+	pinctrl-names = "default";
+	mediatek,ap-channel = <1>;
+
+	status = "okay";
+
+	nfc@8 {
+		compatible = "gigaset,rephone-nfc";
+		reg = <0x08>;
+		interrupt-parent = <&pio>;
+		interrupts = <9 IRQ_TYPE_LEVEL_HIGH>;
+		reset-gpios = <&pio 159 GPIO_ACTIVE_LOW>;
+		clocks = <&xo_nfc>;
+	};
+
+	charger@2b {
+		compatible = "maxic,mt5725";
+		reg = <0x2b>;
+		status-gpios = <&pio 0 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&i2c4 {
+	clock-frequency = <100000>;
+	pinctrl-0 = <&front_camera_i2c>;
+	pinctrl-names = "default";
+	mediatek,ap-channel = <1>;
+
+	status = "okay";
+
+	front_camera: camera@10 {
+		compatible = "ovti,ov16a1q";
+		reg = <0x10>;
+		clocks = <&topckgen CLK_TOP_CAMTG1_SEL>;
+		clock-names = "xclk";
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG1_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		avdd-supply = <&mt6358_vcama2_reg>;
+		dovdd-supply = <&mt6358_vcamio_reg>;
+		dvdd-supply = <&regulator_front_dvdd>;
+		reset-gpios = <&pio 102 GPIO_ACTIVE_LOW>;
+		powerdown-gpios = <&pio 98 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&front_camera_mclk>;
+		pinctrl-1 = <&front_camera_mclk_idle>;
+		pinctrl-names = "default", "sleep";
+		orientation = <0>;
+		rotation = <90>;
+
+		port {
+			front_camera_out: endpoint {
+				remote-endpoint = <&front_camera_in>;
+				clock-lanes = <2>;
+				data-lanes = <1 3 0 4>;
+			};
+		};
+	};
+};
+
+&mfg {
+	domain-supply = <&mt6358_vgpu_reg>;
+};
+
 &mmc0 {
 	pinctrl-0 = <&mmc0_default_pins>;
 	pinctrl-1 = <&mmc0_default_pins>;
@@ -218,7 +407,59 @@
 	status = "okay";
 };
 
+/* Display OPPs require the same unqualified DVFSRC VCORE regulator. */
+&mmsys {
+	/delete-property/ clocks;
+	/delete-property/ operating-points-v2;
+	/delete-property/ vcore-supply;
+};
+
+&mt6358_vdram2_reg {
+	regulator-always-on;
+};
+
+&mt6358_vgpu_reg {
+	regulator-always-on;
+	regulator-boot-on;
+	regulator-max-microvolt = <950000>;
+	regulator-coupled-with = <&mt6358_vsram_gpu_reg>;
+	regulator-coupled-max-spread = <100000>;
+};
+
+&mt6358_vsram_gpu_reg {
+	regulator-always-on;
+	regulator-boot-on;
+	regulator-min-microvolt = <850000>;
+	regulator-max-microvolt = <1050000>;
+	regulator-coupled-with = <&mt6358_vgpu_reg>;
+	regulator-coupled-max-spread = <100000>;
+};
+
 &pio {
+	front_camera_i2c: front-camera-i2c-pins {
+		pins {
+			pinmux = <PINMUX_GPIO105__FUNC_SCL4>, <PINMUX_GPIO106__FUNC_SDA4>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
+	front_camera_mclk_idle: front-camera-mclk-idle-pins {
+		pins {
+			pinmux = <PINMUX_GPIO100__FUNC_GPIO100>;
+			output-low;
+			bias-disable;
+		};
+	};
+
+	front_camera_mclk: front-camera-mclk-pins {
+		pins {
+			pinmux = <PINMUX_GPIO100__FUNC_CMMCLK1>;
+			drive-strength = <4>;
+			bias-disable;
+		};
+	};
+
 	rephone_i2c3_pins: i2c3-pins {
 		pins {
 			pinmux = <PINMUX_GPIO50__FUNC_SCL3>,
@@ -262,80 +503,6 @@
 		};
 	};
 
-	uart0_pins: uart0-pins {
-		pins-rx {
-			pinmux = <PINMUX_GPIO95__FUNC_URXD0>;
-			input-enable;
-			bias-pull-up;
-		};
-
-		pins-tx {
-			pinmux = <PINMUX_GPIO96__FUNC_UTXD0>;
-		};
-	};
-};
-
-/* Display OPPs require the same unqualified DVFSRC VCORE regulator. */
-&mmsys {
-	/delete-property/ clocks;
-	/delete-property/ operating-points-v2;
-	/delete-property/ vcore-supply;
-};
-
-&pmic {
-	interrupts-extended = <&pio 144 IRQ_TYPE_LEVEL_HIGH>;
-
-	xo_nfc: nfc-clock {
-		compatible = "mediatek,mt6358-xo-nfc";
-		#clock-cells = <0>;
-		clocks = <&clk26m>;
-	};
-};
-
-&uart0 {
-	/delete-property/ dmas;
-	/delete-property/ dma-names;
-	pinctrl-0 = <&uart0_pins>;
-	pinctrl-names = "default";
-	status = "okay";
-};
-
-&mt6358_vdram2_reg {
-	regulator-always-on;
-};
-
-&u2phy {
-	status = "okay";
-};
-
-&usb {
-	dr_mode = "peripheral";
-	status = "okay";
-};
-
-/ {
-	regulator_front_dvdd: regulator-front-dvdd {
-		compatible = "regulator-fixed";
-		regulator-name = "front-camera-dvdd";
-		regulator-min-microvolt = <1200000>;
-		regulator-max-microvolt = <1200000>;
-		gpio = <&pio 31 GPIO_ACTIVE_HIGH>;
-		enable-active-high;
-	};
-};
-
-&pio {
-	sensorhub_pins: sensorhub-pins {
-		pins {
-			pinmux = <PINMUX_GPIO81__FUNC_SCP_SDA0>,
-				 <PINMUX_GPIO84__FUNC_SCP_SCL0>,
-				 <PINMUX_GPIO85__FUNC_SCP_SPI1_MI>,
-				 <PINMUX_GPIO86__FUNC_SCP_SPI1_CS>,
-				 <PINMUX_GPIO87__FUNC_SCP_SPI1_MO>,
-				 <PINMUX_GPIO88__FUNC_SCP_SPI1_CK>;
-		};
-	};
-
 	rear_camera_pins: rear-camera-bus-pins {
 		pins-bus {
 			pinmux = <PINMUX_GPIO103__FUNC_GPIO103>, <PINMUX_GPIO104__FUNC_GPIO104>;
@@ -349,224 +516,55 @@
 		};
 	};
 
-	front_camera_i2c: front-camera-i2c-pins {
+	sensorhub_pins: sensorhub-pins {
 		pins {
-			pinmux = <PINMUX_GPIO105__FUNC_SCL4>, <PINMUX_GPIO106__FUNC_SDA4>;
-			bias-pull-up;
+			pinmux = <PINMUX_GPIO81__FUNC_SCP_SDA0>,
+				 <PINMUX_GPIO84__FUNC_SCP_SCL0>,
+				 <PINMUX_GPIO85__FUNC_SCP_SPI1_MI>,
+				 <PINMUX_GPIO86__FUNC_SCP_SPI1_CS>,
+				 <PINMUX_GPIO87__FUNC_SCP_SPI1_MO>,
+				 <PINMUX_GPIO88__FUNC_SCP_SPI1_CK>;
+		};
+	};
+
+	uart0_pins: uart0-pins {
+		pins-rx {
+			pinmux = <PINMUX_GPIO95__FUNC_URXD0>;
 			input-enable;
+			bias-pull-up;
 		};
-	};
-	front_camera_mclk: front-camera-mclk-pins {
-		pins {
-			pinmux = <PINMUX_GPIO100__FUNC_CMMCLK1>;
-			drive-strength = <4>;
-			bias-disable;
-		};
-	};
-	front_camera_mclk_idle: front-camera-mclk-idle-pins {
-		pins {
-			pinmux = <PINMUX_GPIO100__FUNC_GPIO100>;
-			output-low;
-			bias-disable;
+
+		pins-tx {
+			pinmux = <PINMUX_GPIO96__FUNC_UTXD0>;
 		};
 	};
 };
 
-&i2c0 {
+&pmic {
+	interrupts-extended = <&pio 144 IRQ_TYPE_LEVEL_HIGH>;
+
+	xo_nfc: nfc-clock {
+		compatible = "mediatek,mt6358-xo-nfc";
+		#clock-cells = <0>;
+		clocks = <&clk26m>;
+	};
+};
+
+&u2phy {
 	status = "okay";
-
-	led-controller@63 {
-		compatible = "awinic,aw36518";
-		reg = <0x63>;
-
-		led {
-			color = <LED_COLOR_ID_WHITE>;
-			function = LED_FUNCTION_TORCH;
-			led-max-microamp = <25000>;
-		};
-	};
-
-	led-controller@64 {
-		compatible = "awinic,aw2016";
-		reg = <0x64>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		led@0 {
-			reg = <0>;
-			function-enumerator = <0>;
-			function = LED_FUNCTION_STATUS;
-		};
-
-		led@1 {
-			reg = <1>;
-			function-enumerator = <1>;
-			function = LED_FUNCTION_STATUS;
-		};
-	};
 };
 
-&i2c3 {
-	clock-frequency = <400000>;
-	mediatek,ap-channel = <1>;
+&uart0 {
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+	pinctrl-0 = <&uart0_pins>;
 	pinctrl-names = "default";
-	pinctrl-0 = <&rephone_i2c3_pins>;
-	status = "okay";
 
-	nfc@8 {
-		compatible = "gigaset,rephone-nfc";
-		reg = <0x08>;
-		interrupt-parent = <&pio>;
-		interrupts = <9 IRQ_TYPE_LEVEL_HIGH>;
-		reset-gpios = <&pio 159 GPIO_ACTIVE_LOW>;
-		clocks = <&xo_nfc>;
-	};
-
-	charger@2b {
-		compatible = "maxic,mt5725";
-		reg = <0x2b>;
-		status-gpios = <&pio 0 GPIO_ACTIVE_HIGH>;
-	};
-};
-
-&i2c4 {
-	status = "okay";
-	clock-frequency = <100000>;
-	mediatek,ap-channel = <1>;
-	pinctrl-names = "default";
-	pinctrl-0 = <&front_camera_i2c>;
-
-	front_camera: camera@10 {
-		compatible = "ovti,ov16a1q";
-		reg = <0x10>;
-		clocks = <&topckgen CLK_TOP_CAMTG1_SEL>;
-		clock-names = "xclk";
-		assigned-clocks = <&topckgen CLK_TOP_CAMTG1_SEL>;
-		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
-		avdd-supply = <&mt6358_vcama2_reg>;
-		dovdd-supply = <&mt6358_vcamio_reg>;
-		dvdd-supply = <&regulator_front_dvdd>;
-		reset-gpios = <&pio 102 GPIO_ACTIVE_LOW>;
-		powerdown-gpios = <&pio 98 GPIO_ACTIVE_LOW>;
-		pinctrl-names = "default", "sleep";
-		pinctrl-0 = <&front_camera_mclk>;
-		pinctrl-1 = <&front_camera_mclk_idle>;
-		orientation = <0>;
-		rotation = <90>;
-
-		port {
-			front_camera_out: endpoint {
-				remote-endpoint = <&front_camera_in>;
-				clock-lanes = <2>;
-				data-lanes = <1 3 0 4>;
-			};
-		};
-	};
-};
-
-&csi1_dphy {
 	status = "okay";
 };
 
-&csi0_dphy {
+&usb {
+	dr_mode = "peripheral";
+
 	status = "okay";
-};
-
-&csi2_dphy {
-	status = "okay";
-};
-
-&camsv0 {
-	reg = <0 0x1a050000 0 0x1000>, <0 0x1a040000 0 0x8000>;
-	phys = <&csi1_dphy>, <&csi0_dphy>, <&csi2_dphy>;
-	phy-names = "csi", "csi0", "csi2";
-	status = "okay";
-
-	ports {
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		port@0 {
-			reg = <0>;
-
-			front_camera_in: endpoint {
-				remote-endpoint = <&front_camera_out>;
-				bus-type = <4>;
-				clock-lanes = <2>;
-				data-lanes = <1 3 0 4>;
-			};
-		};
-
-		port@1 {
-			reg = <1>;
-
-			main_camera_in: endpoint {
-				remote-endpoint = <&main_camera_out>;
-				bus-type = <4>;
-				clock-lanes = <2>;
-				data-lanes = <1 3 0 4>;
-			};
-		};
-
-		port@2 {
-			reg = <2>;
-
-			macro_camera_in: endpoint {
-				remote-endpoint = <&macro_camera_out>;
-				bus-type = <4>;
-				clock-lanes = <2>;
-				data-lanes = <1 3 0 4>;
-			};
-		};
-	};
-};
-
-&gpu {
-	/* Start at the low rate while USB enumerates. */
-	assigned-clocks = <&mfgcfg CLK_MFG_BG3D>;
-	assigned-clock-rates = <299000000>;
-	mali-supply = <&mt6358_vgpu_reg>;
-	operating-points-v2 = <&rephone_gpu_opps>;
-	status = "okay";
-};
-
-&gpu_thermal {
-	/delete-property/ sustainable-power;
-	polling-delay = <1000>;
-	polling-delay-passive = <250>;
-
-	cooling-maps {
-		map0 {
-			cooling-device = <&gpu 0 1>;
-		};
-	};
-
-	trips {
-		/delete-node/ gpu-trip-point0;
-	};
-};
-
-&gpu_target {
-	temperature = <65000>;
-};
-
-&mfg {
-	domain-supply = <&mt6358_vgpu_reg>;
-};
-
-&mt6358_vgpu_reg {
-	regulator-always-on;
-	regulator-boot-on;
-	regulator-max-microvolt = <950000>;
-	regulator-coupled-with = <&mt6358_vsram_gpu_reg>;
-	regulator-coupled-max-spread = <100000>;
-};
-
-&mt6358_vsram_gpu_reg {
-	regulator-always-on;
-	regulator-boot-on;
-	regulator-min-microvolt = <850000>;
-	regulator-max-microvolt = <1050000>;
-	regulator-coupled-with = <&mt6358_vgpu_reg>;
-	regulator-coupled-max-spread = <100000>;
 };
