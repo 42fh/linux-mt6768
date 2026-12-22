@@ -1,23 +1,43 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* UART handset RAM trial only. Per-file controls and reference history.
- * The queue buffers never serve as encoder DMA targets. The private bounce
- * allocation stays pinned on an uncertain stop, even if the client exits.
+/*
+ * MT6768 V4L2 encoder with per-file controls and reference history.
+ * The private DMA allocation and any direct input attachment stay
+ * pinned on an uncertain stop, even if the client exits.
  * Queue API reference: drivers/media/test-drivers/vim2m.c at 31c010ac7f47.
  */
 #include <linux/arch_topology.h>
+#include <linux/cacheflush.h>
 #include <linux/clk.h>
-#include <linux/regulator/consumer.h>
-#include <linux/dma-buf.h>
-MODULE_IMPORT_NS("DMA_BUF");
-#include <linux/suspend.h>
 #include <linux/completion.h>
+#include <linux/crc32.h>
 #include <linux/delay.h>
-#include <media/v4l2-device.h>
+#include <linux/dma-buf.h>
+#include <linux/dma-mapping.h>
+#include <linux/fs.h>
+#include <linux/highmem.h>
+#include <linux/interrupt.h>
+#include <linux/iommu.h>
+#include <linux/irq.h>
+#include <linux/mfd/syscon.h>
+#include <linux/module.h>
+#include <linux/of_platform.h>
+#include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
+#include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
+#include <linux/suspend.h>
+#include <linux/vmalloc.h>
+
 #include <media/v4l2-ctrls.h>
+#include <media/v4l2-device.h>
 #include <media/v4l2-event.h>
 #include <media/v4l2-ioctl.h>
 #include <media/v4l2-mem2mem.h>
 #include <media/videobuf2-dma-contig.h>
+
+#include "codec-dma.h"
+#include "codec-owner.h"
+
 /* Aggregate wall time per phase in microseconds across completed jobs.
  * The scheduler serializes process(), including when work migrates CPUs.
  */
@@ -120,9 +140,6 @@ static bool job_hevc;
 static atomic_t allocated = ATOMIC_INIT(0);
 #define MAX_ENCODERS 2
 
-/* Bound the feedback to half a second. Charge headers as part of the stream.
- * At a scene cut the first frame uses the preceding scene's estimate.
- */
 /* Account for whole groups including parameter sets. Decay the debt to
  * avoid turning a scene change into a long excursion at the QP limits.
  * The encoder advertises a 30 Hz source interval.
@@ -165,6 +182,7 @@ static void hevc_account(struct encoder_client *ec, unsigned int bytes)
 	ec->rate_qp = clamp(ec->rate_qp, 18, 23);
 }
 
+/* H.264 feedback tracks up to half a second of excess bits. */
 static void account_frame(struct encoder_client *ec, unsigned int bytes)
 {
 	s64 goal, diff, correction;
@@ -198,25 +216,6 @@ static void account_frame(struct encoder_client *ec, unsigned int bytes)
 		ec->rate_qp--;
 	ec->rate_qp = clamp(ec->rate_qp, 12, 42);
 }
-/* MT6768 Rephone temporary I420 staging. Guards 16–18 encode synthetic IDRs.
- * Offset provenance and branch selection in codec-work.md.
- */
-#include <crypto/sha2.h>
-#include <linux/fs.h>
-#include <linux/crc32.h>
-#include <linux/dma-mapping.h>
-#include <linux/highmem.h>
-#include <linux/vmalloc.h>
-#include <asm/cacheflush.h>
-#include <linux/iommu.h>
-#include <linux/interrupt.h>
-#include <linux/irq.h>
-#include <linux/mfd/syscon.h>
-#include <linux/module.h>
-#include <linux/of_platform.h>
-#include <linux/platform_device.h>
-#include <linux/pm_runtime.h>
-#include <linux/regmap.h>
 
 static const struct kernel_param_ops read_count = {
 	.get = param_get_uint,
@@ -1451,9 +1450,6 @@ static int verify_stop(struct device *larb, struct iommu_domain *dom,
 	return 0;
 }
 
-#include "codec-owner.h"
-#include "codec-dma.h"
-
 /*
  * The DMA allocator may reuse an IOVA as soon as unmap returns. VB2
  * allocates MMAP planes outside codec_lock, including during another
@@ -2446,7 +2442,6 @@ static u32 visible_bytes(const struct picture_mode *m)
 	return m->g->width * m->visible * 3 / 2;
 }
 
-/* The RAM device is unbound. Skip v4l2_device_register driver-name lookup. */
 static struct v4l2_device video = { .name = "rephone-venc" };
 static struct v4l2_m2m_dev *scheduler;
 static DEFINE_MUTEX(queue_lock);
@@ -2492,7 +2487,7 @@ REPORT(pm_at_launch);
 REPORT(pm_drained);
 REPORT(pm_pages);
 REPORT(pm_wait_us);
-/* The temporary device has no bound driver's system PM callbacks.
+/*
  * Protect the context pointer cached by v4l2_m2m_suspend() against
  * concurrent release. job_finish() never takes this mutex.
  */
@@ -3830,4 +3825,5 @@ static struct platform_driver codec_driver = {
 };
 module_platform_driver_probe(codec_driver, register_encoder);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Temporary UART handset fixed-format V4L2 H.264 encoder trial");
+MODULE_DESCRIPTION("Experimental MT6768 V4L2 H.264 and HEVC encoder");
+MODULE_IMPORT_NS("DMA_BUF");
