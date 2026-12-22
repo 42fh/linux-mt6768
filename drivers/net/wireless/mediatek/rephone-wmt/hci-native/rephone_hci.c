@@ -245,39 +245,44 @@ static void rx_ready(void)
  struct rephone_hci *d = READ_ONCE(controller);
  if (d && READ_ONCE(d->opened)) schedule_work(&d->rx_work);
 }
+
 static void transmit(struct work_struct *work)
 {
- struct rephone_hci *d = container_of(work, struct rephone_hci, tx_work);
- struct sk_buff *skb;
- int n = 0, tries;
- while (READ_ONCE(d->opened) && (skb = skb_dequeue(&d->txq))) {
-  n = 0;
-  for (tries = 0; tries < 100 && READ_ONCE(d->opened); tries++) {
-   n = mtk_wcn_stp_send_data(skb->data, skb->len, BT_TASK_INDX);
-   if (n) break;
-   usleep_range(1000, 1500);
-  }
-  /* close_controller() deliberately cancels a zero-progress retry. No H4
-   * bytes entered STP, so this is cancellation rather than transport damage.
-   * A short/error send remains a fault even if close raced with its return.
-   */
-  if (!n && !READ_ONCE(d->opened)) {
-   kfree_skb(skb);
-   skb_queue_purge(&d->txq);
-   break;
-  }
-  if (tries == 100 || n != skb->len) {
-   d->fault = -EIO;
-   d->hdev->stat.err_tx++;
-   bt_dev_err(d->hdev, "STP transmit failed; close controller");
-   kfree_skb(skb);
-   skb_queue_purge(&d->txq);
-   break;
-  }
-  d->hdev->stat.byte_tx += n;
-  kfree_skb(skb);
- }
+	struct rephone_hci *d = container_of(work, struct rephone_hci, tx_work);
+	struct sk_buff *skb;
+	int n, tries;
+
+	while (READ_ONCE(d->opened) && (skb = skb_dequeue(&d->txq))) {
+		n = 0;
+		for (tries = 0; tries < 100 && READ_ONCE(d->opened); tries++) {
+			n = mtk_wcn_stp_send_data(skb->data, skb->len, BT_TASK_INDX);
+			if (n)
+				break;
+			usleep_range(1000, 1500);
+		}
+
+		/* Close cancels a zero-progress retry. A short or failed
+		 * transfer remains a fault even if close raced with it.
+		 */
+		if (!n && !READ_ONCE(d->opened)) {
+			kfree_skb(skb);
+			skb_queue_purge(&d->txq);
+			break;
+		}
+		if (n != skb->len) {
+			scoped_guard(spinlock_irqsave, &d->txq.lock)
+				WRITE_ONCE(d->fault, -EIO);
+			d->hdev->stat.err_tx++;
+			bt_dev_err(d->hdev, "STP transmit failed, close controller");
+			kfree_skb(skb);
+			skb_queue_purge(&d->txq);
+			break;
+		}
+		d->hdev->stat.byte_tx += n;
+		kfree_skb(skb);
+	}
 }
+
 static int open_controller(struct hci_dev *hdev)
 {
  struct rephone_hci *d = hci_get_drvdata(hdev);
@@ -320,28 +325,55 @@ static int close_controller(struct hci_dev *hdev)
  if (d->pinned) { d->pinned = false;module_put(THIS_MODULE); }
  return 0;
 }
+
 static int send_frame(struct hci_dev *hdev, struct sk_buff *skb)
 {
- struct rephone_hci *d = hci_get_drvdata(hdev);
- u8 type = hci_skb_pkt_type(skb);
- if (!READ_ONCE(d->opened)) return -ENETDOWN;
- if (d->fault) return d->fault;
- if (type == HCI_SCODATA_PKT && voice_send(d, skb))
-  return 0;
- if (skb_queue_len(&d->txq) >= 128) return -ENOBUFS;
- if (skb_cow_head(skb, 1)) return -ENOMEM;
- switch (type) {
- case HCI_COMMAND_PKT:hdev->stat.cmd_tx++;break;
- case HCI_ACLDATA_PKT:hdev->stat.acl_tx++;break;
- case HCI_SCODATA_PKT:hdev->stat.sco_tx++;break;
- case HCI_ISODATA_PKT:break;
- default:return -EINVAL;
- }
- *(u8 *)skb_push(skb, 1) = type;
- skb_queue_tail(&d->txq, skb);
- schedule_work(&d->tx_work);
- return 0;
+	struct rephone_hci *d = hci_get_drvdata(hdev);
+	u8 type = hci_skb_pkt_type(skb);
+
+	if (!READ_ONCE(d->opened))
+		return -ENETDOWN;
+	if (type == HCI_SCODATA_PKT) {
+		if (READ_ONCE(d->fault))
+			return -EIO;
+		if (voice_send(d, skb))
+			return 0;
+	}
+	if (skb_cow_head(skb, 1))
+		return -ENOMEM;
+
+	/* Check for failure under the lock used to publish the fault.
+	 * A frame queued before the purge will be discarded by it.
+	 */
+	guard(spinlock_irqsave)(&d->txq.lock);
+	if (READ_ONCE(d->fault))
+		return -EIO;
+	if (skb_queue_len(&d->txq) >= 128)
+		return -ENOBUFS;
+
+	switch (type) {
+	case HCI_COMMAND_PKT:
+		hdev->stat.cmd_tx++;
+		break;
+	case HCI_ACLDATA_PKT:
+		hdev->stat.acl_tx++;
+		break;
+	case HCI_SCODATA_PKT:
+		hdev->stat.sco_tx++;
+		break;
+	case HCI_ISODATA_PKT:
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	*(u8 *)skb_push(skb, 1) = type;
+	__skb_queue_tail(&d->txq, skb);
+	schedule_work(&d->tx_work);
+
+	return 0;
 }
+
 /* Stock libbluetooth_mtk.so (saved UART handset vendor image) reads the first6 bytes
  * of its438-byte NVRAM payload in display order and reverses them for FC1A.
  * Keep the original440-byte record and verify its marker/checksum before use.
