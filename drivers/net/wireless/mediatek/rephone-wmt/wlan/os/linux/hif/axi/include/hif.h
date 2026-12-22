@@ -409,6 +409,7 @@ struct MTK_WCN_WLAN_CB_INFO {
  */
 uint32_t glRegisterBus(probe_card pfProbe, remove_card pfRemove);
 
+int hifAxiRemove(void);
 void glUnregisterBus(remove_card pfRemove);
 
 void glSetHifInfo(struct GLUE_INFO *prGlueInfo, unsigned long ulCookie);

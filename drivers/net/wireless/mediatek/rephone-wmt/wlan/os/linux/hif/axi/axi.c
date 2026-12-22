@@ -1445,11 +1445,6 @@ void glBusFreeIrq(void *pvData, void *pvCookie)
 #endif
 }
 
-u_int8_t glIsReadClearReg(uint32_t u4Address)
-{
-	return TRUE;
-}
-
 void glSetPowerState(IN struct GLUE_INFO *prGlueInfo, IN uint32_t ePowerMode)
 {
 }
