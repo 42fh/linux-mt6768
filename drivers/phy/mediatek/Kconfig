@@ -114,7 +114,7 @@ config PHY_MTK_DP
 config PHY_MTK_MT6768_CSI
 	tristate "MediaTek MT6768 camera D-PHY"
 	depends on ARCH_MEDIATEK || COMPILE_TEST
-	depends on OF
+	depends on OF && COMMON_CLK
 	select GENERIC_PHY
 	select MFD_SYSCON
 	help

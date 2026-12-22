@@ -24,16 +24,19 @@ struct mt6768_csi_phy {
 	struct clk *shared_csr;
 	u32 saved[2][8], global40;
 	int error;
-	bool powered, combo;
+	bool powered, combo, restore_pending;
 };
 static const u32 mt6768_csi_offsets[] = {0, 0x18, 0x1c, 0x20, 0x24, 0x40, 0x80, 0xa8};
 static void mt6768_csi_update(struct mt6768_csi_phy *csi, u32 offset, u32 mask, u32 value)
 {
 	int ret;
 
-	ret = regmap_update_bits(csi->maps[offset / 0x1000], offset % 0x1000,
+	if (csi->error)
+		return;
+
+	ret = regmap_update_bits(csi->maps[offset / CSIXB_OFFSET], offset % CSIXB_OFFSET,
 				 mask, (value << __ffs(mask)) & mask);
-	if (ret && !csi->error)
+	if (ret)
 		csi->error = ret;
 }
 
@@ -99,6 +102,10 @@ static int mt6768_csi_restore(struct mt6768_csi_phy *csi)
 	ret = regmap_read(csi->global, 0x40, &value);
 	if (ret || value != csi->global40)
 		error = ret ? ret : -EIO;
+
+	csi->restore_pending = !!error;
+	if (error)
+		dev_err(csi->dev, "failed to restore CSI analog registers: %d\n", error);
 	return error;
 }
 
@@ -138,6 +145,8 @@ static void mtk_phy_csi_dphy_ana_eq_tune(struct mt6768_csi_phy *base)
 
 static int mt6768_csi_enable_analog(struct mt6768_csi_phy *base)
 {
+	int ret;
+
 	if (base->combo) {
 		mt6768_csi_update(base, MIPI_RX_ANA00_CSIXA, RG_CSI0A_CPHY_EN, 0);
 		mt6768_csi_update(base, CSIXB_OFFSET + MIPI_RX_ANA00_CSIXA, RG_CSI0A_CPHY_EN, 0);
@@ -187,9 +196,12 @@ static int mt6768_csi_enable_analog(struct mt6768_csi_phy *base)
 	else
 		mtk_phy_csi_dphy_ana_eq_tune(base);
 
-	/* End ANA EQ tuning */
-	if (regmap_update_bits(base->global, 0x40, 0x90, 0x90))
-		base->error = -EIO;
+	if (base->error)
+		return base->error;
+
+	ret = regmap_update_bits(base->global, 0x40, 0x90, 0x90);
+	if (ret)
+		return ret;
 
 	mt6768_csi_update(base, MIPI_RX_ANA24_CSIXA, RG_CSIXA_RESERVE, 0x40);
 	mt6768_csi_update(base, CSIXB_OFFSET + MIPI_RX_ANA24_CSIXA, RG_CSIXA_RESERVE, 0x40);
@@ -219,6 +231,14 @@ static int mt6768_csi_power_on(struct phy *phy)
 	ret = clk_prepare_enable(csi->shared_csr);
 	if (ret)
 		goto disable_clocks;
+
+	/* Never overwrite the saved state after a failed restore. */
+	if (csi->restore_pending) {
+		ret = mt6768_csi_restore(csi);
+		if (ret)
+			goto disable_shared;
+	}
+
 	ret = mt6768_csi_snapshot(csi);
 	if (ret)
 		goto disable_shared;
@@ -236,19 +256,27 @@ disable_clocks:
 	clk_bulk_disable_unprepare(ARRAY_SIZE(csi->clocks), csi->clocks);
 	return ret;
 }
+
 static int mt6768_csi_power_off(struct phy *phy)
 {
 	struct mt6768_csi_phy *csi = phy_get_drvdata(phy);
-	int ret;
 
 	if (!csi->powered)
 		return 0;
-	ret = mt6768_csi_restore(csi);
+
+	mt6768_csi_restore(csi);
 	clk_disable_unprepare(csi->shared_csr);
 	clk_bulk_disable_unprepare(ARRAY_SIZE(csi->clocks), csi->clocks);
 	csi->powered = false;
-	return ret;
+
+	/*
+	 * The clocks are off. Returning an error would keep the PHY core's
+	 * power count elevated, bypassing power_on() and its restore check
+	 * on the next stream.
+	 */
+	return 0;
 }
+
 static const struct phy_ops mt6768_csi_ops = {
 	.power_on = mt6768_csi_power_on,
 	.power_off = mt6768_csi_power_off,
