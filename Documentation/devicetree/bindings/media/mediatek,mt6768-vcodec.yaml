@@ -10,13 +10,12 @@ maintainers:
   - 42fh <telefax-coeval-2m@icloud.com>
 
 description: |
-  Local description of the direct register interfaces used on Rephone.
-  Encoder and decoder have separate register windows, completion
-  interrupts and power domains. Each interface uses nine translated
-  ports. Power domains and memory controllers own the clock
-  gate votes. The encoder can switch its input mux while idle.
-  The decoder also samples frame completion in VDECSYS and
-  restores the two bits that hardware clears on completion.
+  The MT6768 video encoder and decoder have separate register windows,
+  completion interrupts and power domains. Each engine uses nine IOMMU
+  ports. The power domains and local memory arbiters control the clock
+  gates. The encoder can switch its input clock while idle. The decoder
+  shares two gates in VDECSYS with LARB1 and clears them at the end of
+  a frame.
 
 properties:
   compatible:
@@ -87,4 +86,49 @@ dependencies:
   vcore-supply: [clocks]
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6768-topckgen.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/memory/mediatek,mt6768-memory-port.h>
+    #include <dt-bindings/power/mediatek,mt6768-power-controller.h>
+
+    video-codec@16020000 {
+        compatible = "mediatek,mt6768-vcodec-dec";
+        reg = <0x16020000 0x10000>;
+        interrupts = <GIC_SPI 246 IRQ_TYPE_LEVEL_LOW>;
+        power-domains = <&spm MT6768_POWER_DOMAIN_VDEC>;
+        iommus = <&iommu M4U_PORT_HW_VDEC_MC_EXT>,
+                 <&iommu M4U_PORT_HW_VDEC_PP_EXT>,
+                 <&iommu M4U_PORT_HW_VDEC_VLD_EXT>,
+                 <&iommu M4U_PORT_HW_VDEC_VLD2_EXT>,
+                 <&iommu M4U_PORT_HW_VDEC_AVC_MV_EXT>,
+                 <&iommu M4U_PORT_HW_VDEC_PRED_RD_EXT>,
+                 <&iommu M4U_PORT_HW_VDEC_PRED_WR_EXT>,
+                 <&iommu M4U_PORT_HW_VDEC_PPWRAP_EXT>,
+                 <&iommu M4U_PORT_HW_VDEC_TILE_EXT>;
+        mediatek,vdecsys = <&vdecsys>;
+    };
+
+    video-codec@17020000 {
+        compatible = "mediatek,mt6768-vcodec-enc";
+        reg = <0x17020000 0x10000>;
+        interrupts = <GIC_SPI 243 IRQ_TYPE_LEVEL_LOW>;
+        power-domains = <&spm MT6768_POWER_DOMAIN_VENC>;
+        clocks = <&topckgen CLK_TOP_VENC_SEL>,
+                 <&topckgen CLK_TOP_SYSPLL1_D2>,
+                 <&topckgen CLK_TOP_UNIVPLL_D3>;
+        clock-names = "venc", "normal", "fast";
+        iommus = <&iommu M4U_PORT_VENC_RCPU>,
+                 <&iommu M4U_PORT_VENC_REC>,
+                 <&iommu M4U_PORT_VENC_BSDMA>,
+                 <&iommu M4U_PORT_VENC_SV_COMV>,
+                 <&iommu M4U_PORT_VENC_RD_COMV>,
+                 <&iommu M4U_PORT_VENC_CUR_LUMA>,
+                 <&iommu M4U_PORT_VENC_CUR_CHROMA>,
+                 <&iommu M4U_PORT_VENC_REF_LUMA>,
+                 <&iommu M4U_PORT_VENC_REF_CHROMA>;
+        vcore-supply = <&vcore>;
+    };
 ...
