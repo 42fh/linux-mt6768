@@ -26,3 +26,18 @@ required:
   - status-gpios
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        charger@2b {
+            compatible = "maxic,mt5725";
+            reg = <0x2b>;
+            status-gpios = <&pio 0 GPIO_ACTIVE_HIGH>;
+        };
+    };
