@@ -370,6 +370,8 @@ static int td4321_run_commands(struct mipi_dsi_device *dsi,
 		}
 		if (ret < 0)
 			return ret;
+		if (ret != command->count + 1)
+			return -EIO;
 	}
 	return 0;
 }
