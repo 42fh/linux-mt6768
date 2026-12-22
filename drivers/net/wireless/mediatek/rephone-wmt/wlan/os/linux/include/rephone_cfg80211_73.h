@@ -51,11 +51,17 @@ static int mtk73_start_radar_detection(struct wiphy *w, struct net_device *d,
  return mtk_cfg_start_radar_detection(w,d,ch,ms); }
 #endif
 #if (CFG_ENABLE_WIFI_DIRECT_CFG_80211 != 0)
-static int mtk73_change_beacon(struct wiphy *w, struct net_device *d,
- struct cfg80211_ap_update *p)
-{ if (p->fils_discovery.update || p->unsol_bcast_probe_resp.update ||
-      p->s1g_short_beacon.update) return -EOPNOTSUPP;
- return mtk_cfg_change_beacon(w,d,&p->beacon); }
+static int mtk73_change_beacon(struct wiphy *wiphy, struct net_device *dev,
+			       struct cfg80211_ap_update *params)
+{
+	if (params->fils_discovery.update ||
+	    params->unsol_bcast_probe_resp.update ||
+	    params->s1g_short_beacon.update || params->he_obss_pd.enable)
+		return -EOPNOTSUPP;
+
+	return mtk_cfg_change_beacon(wiphy, dev, &params->beacon);
+}
+
 static int mtk73_set_wiphy_params(struct wiphy *w, int radio, u32 changed)
 { if (radio > 0) return -EOPNOTSUPP;
  return mtk_cfg_set_wiphy_params(w,changed); }
