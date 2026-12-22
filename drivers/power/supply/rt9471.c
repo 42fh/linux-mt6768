@@ -163,6 +163,7 @@ struct rt9471_chip {
 	struct iio_channel *battery_temp;
 	struct delayed_work battery_work;
 	enum rt9471_battery_state battery_state;
+	enum rt9471_battery_state last_valid_state;
 	int battery_mc, battery_error;
 	bool user_inhibit, charging_enabled, battery_paused;
 	struct device *dev;
@@ -308,7 +309,10 @@ static void rt9471_battery_work(struct work_struct *work)
 	chip->battery_error = ret;
 	if (!ret)
 		chip->battery_mc = temp;
-	chip->battery_state = rt9471_battery_next_state(old, temp, ret);
+	/* A failed sample must not clear the hot or cold recovery threshold. */
+	chip->battery_state = rt9471_battery_next_state(chip->last_valid_state, temp, ret);
+	if (chip->battery_state != RT9471_BAT_UNKNOWN)
+		chip->last_valid_state = chip->battery_state;
 	ret = rt9471_apply_battery_gate(chip);
 	if (ret) {
 		chip->battery_error = ret;
