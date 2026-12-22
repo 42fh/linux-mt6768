@@ -2,15 +2,9 @@
 /*
  * Copyright (c) 2019 MediaTek Inc.
  */
-#include "operation.h"
+#include "test_engine.h"
 
 #define CFG_WAIT_TSSI_READY 0
-extern s_int32 mt_engine_calc_phy(
-	struct test_ru_info *ru_info,
-	u_int32 apep_length,
-	u_int8 stbc,
-	u_int8 ltf_gi,
-	u_int8 max_tpe);
 
 union hetb_rx_cmm {
 	struct {

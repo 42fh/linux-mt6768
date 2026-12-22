@@ -1615,6 +1615,10 @@ struct test_tmr_info {
 /*****************************************************************************
  *	Function declaration
  *****************************************************************************/
+struct service_test *net_ad_wrap_service(void *adapter);
+void net_ad_thread_proceed_tx(struct test_wlan_info *info, u_char band);
+void net_ad_thread_stop_tx(struct test_wlan_info *info);
+
 s_int32 net_ad_init_thread(
 	struct test_wlan_info *winfos,
 	struct test_configuration *configs,
