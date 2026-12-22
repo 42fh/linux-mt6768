@@ -3350,7 +3350,8 @@ void kalOidClearance(IN struct GLUE_INFO *prGlueInfo)
 
 }
 
-void kalGetLocalTime(unsigned long long *sec, unsigned long *nsec)
+#ifdef CONFIG_SCHEDSTATS
+static void kalGetLocalTime(unsigned long long *sec, unsigned long *nsec)
 {
 	if (sec != NULL && nsec != NULL) {
 		*sec = local_clock();
@@ -3359,6 +3360,7 @@ void kalGetLocalTime(unsigned long long *sec, unsigned long *nsec)
 		DBGLOG(INIT, ERROR,
 			"The input parameters error when get local time\n");
 }
+#endif
 
 /*
  * kalThreadSchedRetrieve

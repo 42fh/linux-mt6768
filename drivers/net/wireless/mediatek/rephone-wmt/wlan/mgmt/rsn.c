@@ -1085,10 +1085,9 @@ static u8 rsnIsKeyMgmtForWpa3(struct ADAPTER *ad, u32 u4AkmSuite, u8 bssidx, str
 		return (fgIsOWE || fgIsSAE);
 }
 
-uint8_t rsnIsKeyMgmtFor6g(struct ADAPTER *ad,
-	uint32_t u4AkmSuite,
-	uint8_t bssidx,
-	struct BSS_DESC *prBss)
+#if CFG_SUPPORT_WIFI_6G
+static u8 rsnIsKeyMgmtFor6g(struct ADAPTER *ad, u32 u4AkmSuite, u8 bssidx,
+			    struct BSS_DESC *prBss)
 {
 	if (rsnIsKeyMgmtIeee8021x(u4AkmSuite)) {
 		DBGLOG(RSN, INFO,
@@ -1118,6 +1117,7 @@ uint8_t rsnIsKeyMgmtFor6g(struct ADAPTER *ad,
 
 	return FALSE;
 }
+#endif
 
 uint8_t rsnIsKeyMgmtForEht(struct ADAPTER *ad,
 	struct BSS_DESC *prBss, uint8_t bssidx)
@@ -3387,6 +3387,7 @@ void rsnSaQueryAction(IN struct ADAPTER *prAdapter, IN struct SW_RFB *prSwRfb)
 }
 #endif
 
+#if CFG_SUPPORT_DETECT_SECURITY_MODE_CHANGE
 static u_int8_t rsnCheckWpaRsnInfo(struct BSS_INFO *prBss,
 				   struct BSS_DESC *prBssDesc,
 				   struct RSN_INFO *prWpaRsnInfo)
@@ -3498,6 +3499,7 @@ u_int8_t rsnCheckSecurityModeChanged(
 	}
 	return FALSE;
 }
+#endif
 
 #if CFG_SUPPORT_AAA
 #define WPS_DEV_OUI_WFA                 0x0050f204

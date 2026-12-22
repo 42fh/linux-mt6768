@@ -227,24 +227,12 @@ int glGetRstReason(void)
 	return eResetReason;
 }
 
-/*----------------------------------------------------------------------------*/
-/*!
- * @brief This routine is called for checking if connectivity chip is
- *        reset on ended
- * @param   None
- *
- * @retval  TRUE
- *          FALSE
- */
-/*----------------------------------------------------------------------------*/
-u_int8_t kalIsResetOnEnd(void)
+#if CFG_CHIP_RESET_SUPPORT && CFG_WMT_RESET_API_SUPPORT && CFG_SUPPORT_CONNINFRA
+static bool kalIsResetOnEnd(void)
 {
-#if CFG_CHIP_RESET_SUPPORT
 	return fgIsResetOnEnd;
-#else
-	return FALSE;
-#endif
 }
+#endif
 
 static void glResetOnEndUpdateFlag(u8 reset_on_end)
 {

@@ -3972,7 +3972,7 @@ int mtk_cfg80211_assoc(struct wiphy *wiphy,
 	return 0;
 }
 
-#if CFG_SUPPORT_NFC_BEAM_PLUS
+#if CFG_SUPPORT_NFC_BEAM_PLUS && defined(CONFIG_NL80211_TESTMODE)
 
 int mtk_cfg80211_testmode_get_scan_done(IN struct wiphy
 					*wiphy, IN void *data, IN int len,
@@ -3980,7 +3980,6 @@ int mtk_cfg80211_testmode_get_scan_done(IN struct wiphy
 {
 	int32_t i4Status = -EINVAL;
 
-#ifdef CONFIG_NL80211_TESTMODE
 #define NL80211_TESTMODE_P2P_SCANDONE_INVALID 0
 #define NL80211_TESTMODE_P2P_SCANDONE_STATUS 1
 
@@ -4035,9 +4034,6 @@ int mtk_cfg80211_testmode_get_scan_done(IN struct wiphy
 	}
 
 	i4Status = cfg80211_testmode_reply(skb);
-#else
-	DBGLOG(QM, WARN, "CONFIG_NL80211_TESTMODE not enabled\n");
-#endif
 	return i4Status;
 }
 

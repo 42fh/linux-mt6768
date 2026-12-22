@@ -1844,10 +1844,9 @@ void nicCmdEventBatchScanResult(IN struct ADAPTER
 }
 #endif
 
-void nicEventHifCtrlv2(IN struct ADAPTER *prAdapter,
-		     IN struct WIFI_EVENT *prEvent)
-{
 #if defined(_HIF_USB)
+static void nicEventHifCtrlv2(struct ADAPTER *prAdapter, struct WIFI_EVENT *prEvent)
+{
 	struct EVENT_HIF_CTRL *prEventHifCtrl;
 	struct GL_HIF_INFO *prHifInfo;
 
@@ -1872,8 +1871,8 @@ void nicEventHifCtrlv2(IN struct ADAPTER *prAdapter,
 		prHifInfo = &prAdapter->prGlueInfo->rHifInfo;
 		glUsbSetState(prHifInfo, USB_STATE_LINK_UP);
 	}
-#endif
 }
+#endif
 
 void nicEventHifCtrl(IN struct ADAPTER *prAdapter,
 		     IN struct WIFI_EVENT *prEvent)
