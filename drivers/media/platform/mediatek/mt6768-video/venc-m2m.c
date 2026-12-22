@@ -1390,12 +1390,6 @@ out:
 
 REPORT(retained);
 module_param_cb(retained, &read_count, &retained, 0400);
-static const bool encoder = true;
-/* Shared by the two single-engine temporary diagnostics. */
-/* Direct LARB PM mode. Keep common powered to read its clamp while
- * the codec is off. No protection or power register writes in this monitor.
- */
-static bool isolate;
 REPORT(power_initial);
 REPORT(power_active);
 REPORT(power_stop);
@@ -1404,21 +1398,22 @@ REPORT(live_pages);
 REPORT(isolated);
 static struct regmap *spm_map, *infra_map, *smi_map;
 
+/* SMI common remains powered to read its clamp while VENC is off. */
 static int power_sample(u32 *out)
 {
 	u32 ctl, sta, sta2, ack, clamp;
 
-	if (regmap_read(spm_map, encoder ? 0x304 : 0x370, &ctl) ||
+	if (regmap_read(spm_map, 0x304, &ctl) ||
 	    regmap_read(spm_map, 0x180, &sta) ||
 	    regmap_read(spm_map, 0x184, &sta2) ||
 	    regmap_read(infra_map, 0x258, &ack) ||
 	    regmap_read(smi_map, 0x3c0, &clamp))
 		return -EIO;
 	*out = (ctl & 0x111f) |
-	       ((sta & (encoder ? BIT(9) : BIT(8))) ? BIT(16) : 0) |
-	       ((sta2 & (encoder ? BIT(9) : BIT(8))) ? BIT(17) : 0) |
-	       ((ack & (encoder ? BIT(31) : BIT(30))) ? BIT(18) : 0) |
-	       ((clamp & (encoder ? BIT(4) : BIT(1))) ? BIT(19) : 0);
+	       ((sta & BIT(9)) ? BIT(16) : 0) |
+	       ((sta2 & BIT(9)) ? BIT(17) : 0) |
+	       ((ack & BIT(31)) ? BIT(18) : 0) |
+	       ((clamp & BIT(4)) ? BIT(19) : 0);
 	return 0;
 }
 
@@ -1639,8 +1634,7 @@ static int isolated_probe(int (*probe)(struct platform_device *))
 static int guarded_probe(int (*probe)(struct platform_device *))
 {
 	struct device_node *np __free(device_node) =
-		of_find_node_by_path(encoder ? "/soc/video-codec@17020000" :
-					       "/soc/video-codec@16020000");
+		of_find_node_by_path("/soc/video-codec@17020000");
 	struct device_node *sp __free(device_node) =
 		of_find_node_by_path("/soc/smi@14002000");
 	struct platform_device *pdev, *common;
@@ -1648,9 +1642,7 @@ static int guarded_probe(int (*probe)(struct platform_device *))
 	int ret = -ENODEV;
 
 	if (!np || !sp ||
-	    !of_device_is_compatible(np,
-				     encoder ? "mediatek,mt6768-vcodec-enc" :
-					       "mediatek,mt6768-vcodec-dec") ||
+	    !of_device_is_compatible(np, "mediatek,mt6768-vcodec-enc") ||
 	    !of_device_is_compatible(sp, "mediatek,mt6768-smi-common"))
 		return -EINVAL;
 	pdev = of_find_device_by_node(np);
@@ -1921,21 +1913,19 @@ static int with_power(void __iomem *base, const u32 *addr, int irq,
 	larb = np ? of_find_device_by_node(np) : NULL;
 	if (!larb)
 		return -ENODEV;
-	/* mtk_iommu adds a PM link. The bus holds the supplier across probe. */
+	/* The IOMMU device link resumes LARB4 together with VENC. */
 	supplier_users = atomic_read(&larb->dev.power.usage_count);
 	if (!larb->dev.driver ||
 	    strcmp(larb->dev.driver->name, "mtk-smi-larb") ||
-	    (isolate ? (supplier_users || !pm_runtime_suspended(&larb->dev)) :
-		       (supplier_users != 1 || !pm_runtime_active(&larb->dev))))
+	    supplier_users || !pm_runtime_suspended(&larb->dev))
 		goto out;
-	if (isolate &&
-	    (power_sample(&power_initial) || power_initial != 0xc1112))
+	if (power_sample(&power_initial) || power_initial != 0xc1112)
 		goto out;
 	ret = codec_resume(&larb->dev);
 	if (ret < 0)
 		goto out;
 	ret = regmap_read(gates, 0, &gate);
-	if (isolate && (power_sample(&power_active) || power_active != 0x3000d))
+	if (power_sample(&power_active) || power_active != 0x3000d)
 		ret = -EIO;
 	if (!ret && !(gate & BIT(4)))
 		ret = -EIO;
@@ -1967,9 +1957,7 @@ static int with_power(void __iomem *base, const u32 *addr, int irq,
 	}
 	LAP(stage);
 	put = codec_suspend(&larb->dev);
-	if (!ret && put < 0)
-		ret = put;
-	if (isolate && (put < 0 || verify_stop(&larb->dev, dom, dma, size))) {
+	if (put < 0 || verify_stop(&larb->dev, dom, dma, size)) {
 		retained = 1;
 		__module_get(THIS_MODULE);
 		return -EIO;
@@ -3252,7 +3240,6 @@ static int encode_padded(struct encoder_client *ec, u8 *input, u8 *output)
 	power_late = 0;
 	live_pages = 0;
 	isolated = 0;
-	isolate = true;
 	guarded = 16;
 	control = 10;
 	reinit_completion(&idle_irq);
