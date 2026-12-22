@@ -771,6 +771,8 @@ static int mtk_smi_larb_parse_reset(struct mtk_smi_larb *larb)
 }
 
 #ifdef CONFIG_DRM_REPHONE_SCANOUT_CYCLE
+static struct platform_driver mtk_smi_larb_driver;
+
 /* Private builtin diagnostic backend; status is not a complete DMA drain proof. */
 int mtk_smi_rephone_larb_status(struct device *dev, u32 *status)
 {
@@ -779,7 +781,13 @@ int mtk_smi_rephone_larb_status(struct device *dev, u32 *status)
 	unsigned int i;
 	int ret;
 
-	if (!status || !dev->driver || strcmp(dev->driver->name, "mtk-smi-larb") ||
+	/* A device reference alone does not pin the bound driver's data. */
+	ACQUIRE(device_try, devlock)(dev);
+	ret = ACQUIRE_ERR(device_try, &devlock);
+	if (ret)
+		return ret;
+
+	if (!status || dev->driver != &mtk_smi_larb_driver.driver ||
 	    !of_machine_is_compatible("gigaset,rephone") ||
 	    !of_device_is_compatible(dev->of_node, "mediatek,mt6768-smi-larb") ||
 	    !of_property_read_bool(dev->of_node, "gigaset,translation-cycle-status"))
