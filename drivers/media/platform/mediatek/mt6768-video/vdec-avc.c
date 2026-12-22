@@ -4069,13 +4069,20 @@ static int pm_event(struct notifier_block *nb, unsigned long event,
 	int ret = NOTIFY_OK;
 
 	mutex_lock(&client_lock);
-	if (event == PM_SUSPEND_PREPARE || event == PM_HIBERNATION_PREPARE) {
+	switch (event) {
+	case PM_SUSPEND_PREPARE:
+	case PM_HIBERNATION_PREPARE:
+	case PM_RESTORE_PREPARE:
 		if (opened || vdec_retained)
 			ret = NOTIFY_BAD;
 		else
 			sleeping = true;
-	} else if (event == PM_POST_SUSPEND || event == PM_POST_HIBERNATION) {
+		break;
+	case PM_POST_SUSPEND:
+	case PM_POST_HIBERNATION:
+	case PM_POST_RESTORE:
 		sleeping = false;
+		break;
 	}
 	mutex_unlock(&client_lock);
 	return ret;
