@@ -365,7 +365,7 @@ static const struct snd_soc_ops rephone_headphone_ops = {
 };
 
 static int rephone_speaker_hw_params(struct snd_pcm_substream *substream,
-                                     struct snd_pcm_hw_params *params)
+				     struct snd_pcm_hw_params *params)
 {
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 
@@ -374,7 +374,7 @@ static int rephone_speaker_hw_params(struct snd_pcm_substream *substream,
 }
 
 static int rephone_speaker_fixup(struct snd_soc_pcm_runtime *rtd,
-                               struct snd_pcm_hw_params *params)
+				 struct snd_pcm_hw_params *params)
 {
 	snd_mask_none(hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT));
 	params_set_format(params, SNDRV_PCM_FORMAT_S32_LE);

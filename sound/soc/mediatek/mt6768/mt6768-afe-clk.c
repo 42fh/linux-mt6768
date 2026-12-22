@@ -183,7 +183,7 @@ void mt6768_afe_disable_clock(struct mtk_base_afe *afe)
 }
 
 static int mt6768_apll_enable(struct mtk_base_afe *afe, unsigned long rate,
-                              int gate, unsigned int engine_mask)
+			      int gate, unsigned int engine_mask)
 {
 	struct mt6768_afe_private *priv = afe->platform_priv;
 	int ret;
@@ -230,7 +230,7 @@ err_mux:
 }
 
 static void mt6768_apll_disable(struct mtk_base_afe *afe, int gate,
-                               unsigned int engine_mask)
+				unsigned int engine_mask)
 {
 	struct mt6768_afe_private *priv = afe->platform_priv;
 
