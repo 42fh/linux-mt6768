@@ -230,6 +230,7 @@ struct mtk_dsi {
 	unsigned int lanes;
 	struct videomode vm;
 	struct mtk_phy_timing phy_timing;
+	int irq;
 	int refcount;
 	struct rephone_native_handoff *rephone_handoff;
 	bool bridge_powered;
@@ -873,6 +874,7 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	if (ret)
 		goto err_disable_controller;
 	mtk_dsi_set_interrupt_enable(dsi);
+	enable_irq(dsi->irq);
 
 	return 0;
 err_disable_controller:
@@ -950,6 +952,9 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 		mtk_dsi_stop(dsi);
 		mtk_dsi_switch_to_cmd_mode(dsi, VM_DONE_INT_FLAG, 500);
 	}
+	/* Drain any handler still reading status or RX before gating DSI. */
+	disable_irq(dsi->irq);
+	writel(0, dsi->regs + DSI_INTEN);
 	dsi->refcount--;
 	mtk_dsi_reset_engine(dsi);
 	mtk_dsi_lane0_ulp_mode_enter(dsi);
@@ -1533,7 +1538,6 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 {
 	struct mtk_dsi *dsi;
 	struct device *dev = &pdev->dev;
-	int irq_num;
 	int ret;
 
 	dsi = devm_drm_bridge_alloc(dev, struct mtk_dsi, bridge,
@@ -1582,9 +1586,9 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to retain inherited scanout\n");
 
-	irq_num = platform_get_irq(pdev, 0);
-	if (irq_num < 0)
-		return irq_num;
+	dsi->irq = platform_get_irq(pdev, 0);
+	if (dsi->irq < 0)
+		return dsi->irq;
 
 	mutex_init(&dsi->transfer_lock);
 	spin_lock_init(&dsi->irq_lock);
@@ -1592,8 +1596,8 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, dsi);
 
-	ret = devm_request_irq(&pdev->dev, irq_num, mtk_dsi_irq,
-			       IRQF_TRIGGER_NONE, dev_name(&pdev->dev), dsi);
+	ret = devm_request_irq(dev, dsi->irq, mtk_dsi_irq, IRQF_NO_AUTOEN,
+			       dev_name(dev), dsi);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "Failed to request DSI irq\n");
 
