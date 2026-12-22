@@ -39,3 +39,22 @@ required:
   - clocks
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        nfc@8 {
+            compatible = "gigaset,rephone-nfc";
+            reg = <0x8>;
+            interrupt-parent = <&pio>;
+            interrupts = <9 IRQ_TYPE_LEVEL_HIGH>;
+            reset-gpios = <&pio 159 GPIO_ACTIVE_LOW>;
+            clocks = <&xo_nfc>;
+        };
+    };
