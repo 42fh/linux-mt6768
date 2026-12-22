@@ -50,6 +50,7 @@
  *
  *****************************************************************************/
 #include "precomp.h"
+#include "p2p_dev_state.h"
 
 u_int8_t
 p2pDevStateInit_IDLE(IN struct ADAPTER *prAdapter,

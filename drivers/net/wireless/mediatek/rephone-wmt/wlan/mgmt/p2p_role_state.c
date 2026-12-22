@@ -50,6 +50,7 @@
  *
  *****************************************************************************/
 #include "precomp.h"
+#include "p2p_role_state.h"
 
 void
 p2pRoleStateInit_IDLE(IN struct ADAPTER *prAdapter,
