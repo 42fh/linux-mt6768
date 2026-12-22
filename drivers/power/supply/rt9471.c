@@ -497,9 +497,7 @@ static int rt9471_get_usb_type_current(struct rt9471_chip *chip,
 	return 0;
 }
 
-static enum power_supply_property rt9471_charger_properties[] = {
-	POWER_SUPPLY_PROP_HEALTH,
-	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+static const enum power_supply_property rt9471_charger_properties[] = {
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_CURRENT_MAX,
@@ -515,16 +513,16 @@ static enum power_supply_property rt9471_charger_properties[] = {
 	POWER_SUPPLY_PROP_LOAD_SWITCH,
 	POWER_SUPPLY_PROP_MODEL_NAME,
 	POWER_SUPPLY_PROP_MANUFACTURER,
+	/* Keep the two optional battery monitor properties last. */
+	POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 };
 
 static int rt9471_charger_property_is_writeable(struct power_supply *psy,
 						enum power_supply_property psp)
 {
-	struct rt9471_chip *chip = power_supply_get_drvdata(psy);
-
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
-		return chip->rephone_policy;
 	case POWER_SUPPLY_PROP_STATUS:
 	case POWER_SUPPLY_PROP_ONLINE:
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
@@ -955,12 +953,26 @@ static DEVICE_ATTR_RW(port_detect_enable);
 
 static struct attribute *rt9471_sysfs_attrs[] = {
 	&dev_attr_sysoff_enable.attr,
-	&dev_attr_battery_protection.attr,
 	&dev_attr_port_detect_enable.attr,
 	NULL
 };
 
 ATTRIBUTE_GROUPS(rt9471_sysfs);
+
+static struct attribute *rt9471_monitor_attrs[] = {
+	&dev_attr_battery_protection.attr,
+	NULL
+};
+
+static const struct attribute_group rt9471_monitor_group = {
+	.attrs = rt9471_monitor_attrs,
+};
+
+static const struct attribute_group *rt9471_monitored_groups[] = {
+	&rt9471_sysfs_group,
+	&rt9471_monitor_group,
+	NULL
+};
 
 static int rt9471_register_psy(struct rt9471_chip *chip)
 {
@@ -971,7 +983,7 @@ static int rt9471_register_psy(struct rt9471_chip *chip)
 
 	cfg.drv_data = chip;
 	cfg.fwnode = dev_fwnode(dev);
-	cfg.attr_grp = rt9471_sysfs_groups;
+	cfg.attr_grp = chip->rephone_policy ? rt9471_monitored_groups : rt9471_sysfs_groups;
 
 	psy_name = devm_kasprintf(dev, GFP_KERNEL, "rt9471-%s", dev_name(dev));
 	if (!psy_name)
@@ -986,12 +998,13 @@ static int rt9471_register_psy(struct rt9471_chip *chip)
 			  BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN);
 	desc->load_switches = BIT(POWER_SUPPLY_LOAD_SWITCH_ON) |
 			      BIT(POWER_SUPPLY_LOAD_SWITCH_OFF);
+	desc->properties = rt9471_charger_properties;
+	desc->num_properties = ARRAY_SIZE(rt9471_charger_properties);
 	if (chip->rephone_policy)
 		desc->charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
 			BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE);
-
-	desc->properties = rt9471_charger_properties;
-	desc->num_properties = ARRAY_SIZE(rt9471_charger_properties);
+	else
+		desc->num_properties -= 2;
 	desc->get_property = rt9471_charger_get_property;
 	desc->set_property = rt9471_charger_set_property;
 	desc->property_is_writeable = rt9471_charger_property_is_writeable;
