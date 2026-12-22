@@ -346,26 +346,6 @@ static int cw_get_time_to_empty(struct cw_battery *cw_bat)
 	return value16 & CW2015_MASK_SOC;
 }
 
-static void cw_update_charge_status(struct cw_battery *cw_bat)
-{
-	int ret;
-
-	ret = power_supply_am_i_supplied(cw_bat->rk_bat);
-	if (ret < 0) {
-		dev_warn(cw_bat->dev, "Failed to get supply state: %d\n", ret);
-	} else {
-		bool charger_attached;
-
-		charger_attached = !!ret;
-		if (cw_bat->charger_attached != charger_attached) {
-			cw_bat->battery_changed = true;
-			if (charger_attached)
-				cw_bat->charge_count++;
-		}
-		cw_bat->charger_attached = charger_attached;
-	}
-}
-
 static void cw_update_soc(struct cw_battery *cw_bat)
 {
 	int soc;
@@ -391,27 +371,62 @@ static void cw_update_voltage(struct cw_battery *cw_bat)
 		cw_bat->voltage_mv = voltage_mv;
 }
 
+static int cw_get_charge_status(struct cw_battery *cw_bat)
+{
+	struct power_supply *psy = cw_bat->rk_bat;
+	union power_supply_propval value;
+	bool attached;
+	int ret;
+
+	if (psy->num_supplies == 1) {
+		/* power_supply_am_i_supplied() treats read errors as offline. */
+		ret = power_supply_get_property_from_supplier(psy, POWER_SUPPLY_PROP_ONLINE,
+							      &value);
+		if (ret)
+			return POWER_SUPPLY_STATUS_UNKNOWN;
+		attached = value.intval;
+	} else {
+		ret = power_supply_am_i_supplied(psy);
+		/* Preserve the standalone gauge's discharge indication. */
+		if (ret == -ENODEV && !psy->num_supplies)
+			ret = 0;
+		if (ret < 0)
+			return POWER_SUPPLY_STATUS_UNKNOWN;
+		attached = ret;
+	}
+
+	if (cw_bat->charger_attached != attached) {
+		cw_bat->charger_attached = attached;
+		cw_bat->battery_changed = true;
+		if (attached)
+			cw_bat->charge_count++;
+	}
+
+	if (!attached)
+		return POWER_SUPPLY_STATUS_DISCHARGING;
+
+	/* The supplier helper returns the first matching status. */
+	if (psy->num_supplies != 1)
+		return POWER_SUPPLY_STATUS_UNKNOWN;
+
+	ret = power_supply_get_property_from_supplier(psy, POWER_SUPPLY_PROP_STATUS, &value);
+	if (ret)
+		return POWER_SUPPLY_STATUS_UNKNOWN;
+
+	switch (value.intval) {
+	case POWER_SUPPLY_STATUS_CHARGING:
+	case POWER_SUPPLY_STATUS_FULL:
+	case POWER_SUPPLY_STATUS_NOT_CHARGING:
+	case POWER_SUPPLY_STATUS_DISCHARGING:
+		return value.intval;
+	default:
+		return POWER_SUPPLY_STATUS_UNKNOWN;
+	}
+}
+
 static void cw_update_status(struct cw_battery *cw_bat)
 {
-	union power_supply_propval value;
-	int status = POWER_SUPPLY_STATUS_DISCHARGING;
-
-	if (cw_bat->charger_attached) {
-		/* Online is not evidence of active charging or completion. */
-		status = POWER_SUPPLY_STATUS_UNKNOWN;
-		if (cw_bat->rk_bat->num_supplies <= 1 &&
-		    !power_supply_get_property_from_supplier(cw_bat->rk_bat,
-					POWER_SUPPLY_PROP_STATUS, &value)) {
-			switch (value.intval) {
-			case POWER_SUPPLY_STATUS_CHARGING:
-			case POWER_SUPPLY_STATUS_FULL:
-			case POWER_SUPPLY_STATUS_NOT_CHARGING:
-			case POWER_SUPPLY_STATUS_DISCHARGING:
-				status = value.intval;
-				break;
-			}
-		}
-	}
+	int status = cw_get_charge_status(cw_bat);
 
 	if (cw_bat->status != status)
 		cw_bat->battery_changed = true;
@@ -454,7 +469,6 @@ static void cw_bat_work(struct work_struct *work)
 			}
 		}
 		/* Recovery eligibility must use this poll's supplier state. */
-		cw_update_charge_status(cw_bat);
 		cw_update_status(cw_bat);
 		cw_update_soc(cw_bat);
 		cw_update_voltage(cw_bat);
