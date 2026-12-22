@@ -111,7 +111,7 @@ struct mt6768_camera {
 	dma_addr_t scratch_dma;
 	u64 sof_time;
 	u32 sequence, special_saved, dma_control_saved;
-	bool running, media_registered, irq_registered;
+	bool running, media_registered;
 	u32 sen_saved[24];
 };
 static const u32 sen_offsets[] = {
@@ -363,6 +363,18 @@ static void cam_buffer_queue(struct vb2_buffer *vb)
 	list_add_tail(&buf->list, &cam->pending);
 	spin_unlock_irqrestore(&cam->lock, flags);
 }
+
+static int cam_pipeline_start(struct mt6768_camera *cam)
+{
+	guard(mutex)(&cam->media.graph_mutex);
+
+	if (!cam->inputs[cam->selected].sensor ||
+	    !media_pad_remote_pad_first(&cam->bridge_pads[sink_pad(cam->selected)]))
+		return -ENOLINK;
+
+	return __video_device_pipeline_start(&cam->video, &cam->pipe);
+}
+
 static int cam_start_streaming(struct vb2_queue *q, unsigned int count)
 {
 	struct mt6768_camera *cam = vb2_get_drv_priv(q);
@@ -371,12 +383,7 @@ static int cam_start_streaming(struct vb2_queue *q, unsigned int count)
 	unsigned long flags;
 	int ret;
 
-	if (!cam->inputs[cam->selected].sensor ||
-	    !media_pad_remote_pad_first(&cam->bridge_pads[sink_pad(cam->selected)])) {
-		ret = -ENOLINK;
-		goto return_buffers;
-	}
-	ret = video_device_pipeline_start(&cam->video, &cam->pipe);
+	ret = cam_pipeline_start(cam);
 	if (ret)
 		goto return_buffers;
 
@@ -630,7 +637,7 @@ static int bridge_link_setup(struct media_entity *entity, const struct media_pad
 			goto unlock;
 		}
 	}
-	cam->selected = input;
+	WRITE_ONCE(cam->selected, input);
 unlock:
 	mutex_unlock(&cam->mutex);
 	return ret;
@@ -646,52 +653,65 @@ static int cam_bound(struct v4l2_async_notifier *nf, struct v4l2_subdev *sd,
 {
 	struct mt6768_camera *cam = container_of(nf, struct mt6768_camera, notifier);
 	struct mt6768_connection *conn = container_of(asc, struct mt6768_connection, asc);
-	u32 flags = conn->index ? 0 : MEDIA_LNK_FL_ENABLED;
+	u32 flags = 0;
 	int ret;
 
+	guard(mutex)(&cam->mutex);
+	guard(mutex)(&cam->media.graph_mutex);
+
 	if (cam->num_inputs == 1)
-		flags |= MEDIA_LNK_FL_IMMUTABLE;
+		flags = MEDIA_LNK_FL_ENABLED | MEDIA_LNK_FL_IMMUTABLE;
+	else if (!conn->index && !cam->media_registered)
+		flags = MEDIA_LNK_FL_ENABLED;
+
 	ret = media_create_pad_link(&sd->entity, 0, &cam->bridge.entity,
 				    sink_pad(conn->index), flags);
 	if (!ret)
 		cam->inputs[conn->index].sensor = sd;
-	if (!ret && cam->num_inputs == 1)
-		cam->video.ctrl_handler = sd->ctrl_handler;
 	return ret;
 }
+
 static int cam_complete(struct v4l2_async_notifier *nf)
 {
 	struct mt6768_camera *cam = container_of(nf, struct mt6768_camera, notifier);
 	int ret = v4l2_device_register_subdev_nodes(&cam->v4l2);
 
-	if (ret)
+	if (ret || cam->media_registered)
 		return ret;
+
 	ret = media_device_register(&cam->media);
 	if (!ret)
 		cam->media_registered = true;
 	return ret;
 }
+
 static void cam_unbind(struct v4l2_async_notifier *nf, struct v4l2_subdev *sd,
 		       struct v4l2_async_connection *asc)
 {
 	struct mt6768_camera *cam = container_of(nf, struct mt6768_camera, notifier);
-
 	struct mt6768_connection *conn = container_of(asc, struct mt6768_connection, asc);
 
-	mutex_lock(&cam->mutex);
-	if (cam->selected == conn->index)
+	guard(mutex)(&cam->mutex);
+
+	/* Stop the pipeline while the sensor and its pads are still present. */
+	if (cam->selected == conn->index && vb2_is_streaming(&cam->queue)) {
+		vb2_streamoff(&cam->queue, cam->queue.type);
 		vb2_queue_error(&cam->queue);
+	}
 	cam->inputs[conn->index].sensor = NULL;
-	cam->video.ctrl_handler = NULL;
-	mutex_unlock(&cam->mutex);
 }
+
 static const struct v4l2_async_notifier_operations cam_notify_ops = {
 	.bound = cam_bound, .complete = cam_complete, .unbind = cam_unbind,
 };
-static void cam_video_release(struct video_device *vdev)
-{
-	struct mt6768_camera *cam = container_of(vdev, struct mt6768_camera, video);
 
+static void cam_device_release(struct v4l2_device *v4l2)
+{
+	struct mt6768_camera *cam = container_of(v4l2, struct mt6768_camera, v4l2);
+
+	media_entity_cleanup(&cam->video.entity);
+	media_entity_cleanup(&cam->bridge.entity);
+	media_device_cleanup(&cam->media);
 	mutex_destroy(&cam->mutex);
 	kfree(cam);
 }
@@ -841,7 +861,7 @@ static int cam_probe(struct platform_device *pdev)
 	strscpy(cam->media.driver_name, "mt6768-camsv", sizeof(cam->media.driver_name));
 	snprintf(cam->media.bus_info, sizeof(cam->media.bus_info), "platform:%s", dev_name(dev));
 	cam->v4l2.mdev = &cam->media;
-	cam->irq_registered = true;
+	cam->v4l2.release = cam_device_release;
 	ret = v4l2_device_register(dev, &cam->v4l2);
 	if (ret)
 		goto cleanup_media;
@@ -860,7 +880,7 @@ static int cam_probe(struct platform_device *pdev)
 		goto unregister_v4l2;
 	ret = v4l2_device_register_subdev(&cam->v4l2, &cam->bridge);
 	if (ret)
-		goto cleanup_bridge;
+		goto unregister_v4l2;
 	cam->queue = (struct vb2_queue) {
 		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .io_modes = VB2_MMAP | VB2_DMABUF,
 		.drv_priv = cam, .buf_struct_size = sizeof(struct mt6768_buffer),
@@ -872,7 +892,8 @@ static int cam_probe(struct platform_device *pdev)
 	if (ret)
 		goto unregister_bridge;
 	cam->video = (struct video_device) {
-		.fops = &cam_fops, .ioctl_ops = &cam_ioctl_ops, .release = cam_video_release,
+		.fops = &cam_fops, .ioctl_ops = &cam_ioctl_ops,
+		.release = video_device_release_empty,
 		.v4l2_dev = &cam->v4l2, .queue = &cam->queue, .lock = &cam->mutex,
 		.device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING | V4L2_CAP_IO_MC,
 	};
@@ -891,65 +912,51 @@ static int cam_probe(struct platform_device *pdev)
 	ret = video_register_device(&cam->video, VFL_TYPE_VIDEO, -1);
 	if (ret)
 		goto cleanup_notifier;
-	/* Hold a reference across registration failure unwind. */
-	get_device(&cam->video.dev);
-	ret = media_create_pad_link(&cam->bridge.entity, 1, &cam->video.entity, 0,
+	ret = media_create_pad_link(&cam->bridge.entity, CAM_SOURCE_PAD, &cam->video.entity, 0,
 				   MEDIA_LNK_FL_ENABLED | MEDIA_LNK_FL_IMMUTABLE);
 	if (ret)
 		goto unregister_video;
 	pm_runtime_enable(dev);
 	ret = v4l2_async_nf_register(&cam->notifier);
-	if (!ret) {
-		put_device(&cam->video.dev);
+	if (!ret)
 		return 0;
-	}
+
 	pm_runtime_disable(dev);
 unregister_video:
-	v4l2_async_nf_cleanup(&cam->notifier);
-	devm_free_irq(dev, cam->irq, cam);
-	cam->irq_registered = false;
-	video_unregister_device(&cam->video);
-	v4l2_device_unregister_subdev(&cam->bridge);
-	media_entity_cleanup(&cam->bridge.entity);
-	v4l2_device_unregister(&cam->v4l2);
-	media_device_cleanup(&cam->media);
-	put_device(&cam->video.dev);
-	return ret;
+	vb2_video_unregister_device(&cam->video);
 cleanup_notifier:
 	v4l2_async_nf_cleanup(&cam->notifier);
-	media_entity_cleanup(&cam->video.entity);
 unregister_bridge:
 	v4l2_device_unregister_subdev(&cam->bridge);
-cleanup_bridge:
-	media_entity_cleanup(&cam->bridge.entity);
 unregister_v4l2:
 	v4l2_device_unregister(&cam->v4l2);
+	devm_free_irq(dev, cam->irq, cam);
+	v4l2_device_put(&cam->v4l2);
+	return ret;
+
 cleanup_media:
 	media_device_cleanup(&cam->media);
+	devm_free_irq(dev, cam->irq, cam);
 free_cam:
-	if (cam->irq_registered)
-		devm_free_irq(dev, cam->irq, cam);
 	mutex_destroy(&cam->mutex);
 	kfree(cam);
 	return ret;
 }
+
 static void cam_remove(struct platform_device *pdev)
 {
 	struct mt6768_camera *cam = platform_get_drvdata(pdev);
 
-	get_device(&cam->video.dev);
 	vb2_video_unregister_device(&cam->video);
 	v4l2_async_nf_unregister(&cam->notifier);
 	v4l2_async_nf_cleanup(&cam->notifier);
 	if (cam->media_registered)
 		media_device_unregister(&cam->media);
 	v4l2_device_unregister_subdev(&cam->bridge);
-	media_entity_cleanup(&cam->bridge.entity);
 	v4l2_device_unregister(&cam->v4l2);
-	media_device_cleanup(&cam->media);
 	pm_runtime_disable(&pdev->dev);
 	devm_free_irq(&pdev->dev, cam->irq, cam);
-	put_device(&cam->video.dev);
+	v4l2_device_put(&cam->v4l2);
 }
 static const struct of_device_id cam_match[] = { { .compatible = "mediatek,mt6768-camsv" }, {} };
 MODULE_DEVICE_TABLE(of, cam_match);
