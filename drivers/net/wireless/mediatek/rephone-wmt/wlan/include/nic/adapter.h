@@ -60,6 +60,23 @@
 #ifndef _ADAPTER_H
 #define _ADAPTER_H
 
+#ifdef MTK_WLAN_CPU_BOOST
+#include <linux/mutex.h>
+#include <linux/notifier.h>
+#include <linux/workqueue.h>
+
+struct wlan_cpu_boost {
+	struct work_struct work;
+	struct notifier_block notifier;
+	struct mutex lock; /* Serializes requests with policy removal. */
+	struct list_head requests;
+	bool requested;
+};
+
+void mt6768_boost_init(struct wlan_cpu_boost *boost);
+void mt6768_boost_destroy(struct wlan_cpu_boost *boost);
+#endif
+
 /*******************************************************************************
  *                         C O M P I L E R   F L A G S
  *******************************************************************************
@@ -2081,6 +2098,9 @@ struct ADAPTER {
 	uint8_t ucSmartGearWfPathSupport;
 
 	struct PERF_MONITOR rPerMonitor;
+#ifdef MTK_WLAN_CPU_BOOST
+	struct wlan_cpu_boost cpu_boost;
+#endif
 
 #if CFG_SUPPORT_MCC_BOOST_CPU
 	u_int8_t fgMccBoost;

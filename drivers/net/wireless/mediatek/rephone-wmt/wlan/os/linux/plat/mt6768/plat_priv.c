@@ -14,16 +14,10 @@
 #define DOMAIN_CONN	2
 #endif
 
-#define DEFAULT_CPU_FREQ (0)
-#define CPU_ALL_CORE (0xff)
-#define MAX_CPU_FREQ (3 * 1024 * 1024) /* in kHZ */
-#define MAX_CLUSTER_NUM  3
-
-static LIST_HEAD(wlan_policy_list);
-struct wlan_policy {
-	struct freq_qos_request	qos_req;
-	struct list_head	list;
-	int cpu;
+struct wlan_cpu_request {
+	struct list_head node;
+	struct cpufreq_policy *policy;
+	struct freq_qos_request qos;
 };
 
 uint32_t kalGetCpuBoostThreshold(void)
@@ -33,80 +27,122 @@ uint32_t kalGetCpuBoostThreshold(void)
 	return 3;
 }
 
-void kalSetCpuFreq(int32_t freq, uint32_t set_mask)
+static void mt6768_boost_release(struct wlan_cpu_boost *boost, struct cpufreq_policy *policy)
 {
-	int cpu, ret;
-	struct cpufreq_policy *policy;
-	struct wlan_policy *wReq;
+	struct wlan_cpu_request *req, *tmp;
 
-	if (list_empty(&wlan_policy_list)) {
-		for_each_possible_cpu(cpu) {
-			policy = cpufreq_cpu_get(cpu);
-			if (!policy)
-				continue;
+	list_for_each_entry_safe(req, tmp, &boost->requests, node) {
+		if (policy && req->policy != policy)
+			continue;
+		list_del(&req->node);
+		freq_qos_remove_request(&req->qos);
+		cpufreq_cpu_put(req->policy);
+		kfree(req);
+	}
+}
 
-			wReq = kzalloc(sizeof(struct wlan_policy), GFP_KERNEL);
-			if (!wReq)
-				break;
-			wReq->cpu = cpu;
+static int mt6768_boost_notify(struct notifier_block *nb, unsigned long event, void *data)
+{
+	struct wlan_cpu_boost *boost = container_of(nb, struct wlan_cpu_boost, notifier);
 
-			ret = freq_qos_add_request(&policy->constraints,
-				&wReq->qos_req, FREQ_QOS_MIN, DEFAULT_CPU_FREQ);
-			if (ret < 0) {
-				DBGLOG(INIT, INFO,
-					"freq_qos_add_request fail cpu%d ret=%d\n",
-					wReq->cpu, ret);
-				kfree(wReq);
-				break;
-			}
+	if (event != CPUFREQ_REMOVE_POLICY)
+		return NOTIFY_DONE;
 
-			list_add_tail(&wReq->list, &wlan_policy_list);
+	guard(mutex)(&boost->lock);
+	mt6768_boost_release(boost, data);
+	return NOTIFY_OK;
+}
+
+static int mt6768_boost_add(struct wlan_cpu_boost *boost, struct cpufreq_policy *policy)
+{
+	struct wlan_cpu_request *req;
+	int ret;
+
+	/* All CPUs sharing a policy need only one minimum frequency vote. */
+	list_for_each_entry(req, &boost->requests, node) {
+		if (req->policy == policy) {
 			cpufreq_cpu_put(policy);
+			return 0;
 		}
 	}
 
-	list_for_each_entry(wReq, &wlan_policy_list, list) {
-		if (!((0x1 << wReq->cpu) & set_mask))
+	req = kzalloc_obj(*req);
+	if (!req) {
+		ret = -ENOMEM;
+		goto put_policy;
+	}
+
+	ret = freq_qos_add_request(&policy->constraints, &req->qos, FREQ_QOS_MIN,
+				   policy->cpuinfo.max_freq);
+	if (ret < 0) {
+		kfree(req);
+		goto put_policy;
+	}
+
+	req->policy = policy;
+	list_add_tail(&req->node, &boost->requests);
+	return 0;
+
+put_policy:
+	cpufreq_cpu_put(policy);
+	return ret;
+}
+
+static void mt6768_boost_work(struct work_struct *work)
+{
+	struct wlan_cpu_boost *boost = container_of(work, struct wlan_cpu_boost, work);
+	struct cpufreq_policy *policy;
+	int cpu, ret;
+
+	guard(mutex)(&boost->lock);
+	if (!READ_ONCE(boost->requested)) {
+		mt6768_boost_release(boost, NULL);
+		return;
+	}
+
+	for_each_possible_cpu(cpu) {
+		policy = cpufreq_cpu_get(cpu);
+		if (!policy)
 			continue;
 
-		ret = freq_qos_update_request(&wReq->qos_req, freq);
-		if (ret < 0) {
-			DBGLOG(INIT, INFO,
-				"freq_qos_update_request fail cpu%d freq=%d ret=%d\n",
-				wReq->cpu, freq, ret);
+		ret = mt6768_boost_add(boost, policy);
+		if (ret) {
+			mt6768_boost_release(boost, NULL);
+			pr_warn_ratelimited("WLAN CPU frequency request failed: %d\n", ret);
+			return;
 		}
 	}
 }
 
-int32_t kalBoostCpu(struct ADAPTER *prAdapter,
-		    uint32_t u4TarPerfLevel,
-		    uint32_t u4BoostCpuTh)
+void mt6768_boost_init(struct wlan_cpu_boost *boost)
 {
-	int32_t i4Freq = -1;
-#ifdef WLAN_FORCE_DDR_OPP
-	static struct pm_qos_request wifi_qos_request;
-	static u_int8_t fgRequested;
-#endif
+	mutex_init(&boost->lock);
+	INIT_LIST_HEAD(&boost->requests);
+	INIT_WORK(&boost->work, mt6768_boost_work);
+	boost->notifier.notifier_call = mt6768_boost_notify;
+	if (cpufreq_register_notifier(&boost->notifier, CPUFREQ_POLICY_NOTIFIER))
+		boost->notifier.notifier_call = NULL;
+}
 
-	/* ACAO, we dont have to set core number */
-	i4Freq = (u4TarPerfLevel >= u4BoostCpuTh) ? MAX_CPU_FREQ : -1;
-	kalSetCpuFreq(i4Freq, CPU_ALL_CORE);
+void mt6768_boost_destroy(struct wlan_cpu_boost *boost)
+{
+	disable_work_sync(&boost->work);
+	if (boost->notifier.notifier_call)
+		cpufreq_unregister_notifier(&boost->notifier, CPUFREQ_POLICY_NOTIFIER);
+	mt6768_boost_release(boost, NULL);
+	mutex_destroy(&boost->lock);
+}
 
-#ifdef WLAN_FORCE_DDR_OPP
-	if (u4TarPerfLevel >= u4BoostCpuTh) {
-		if (!fgRequested) {
-			fgRequested = 1;
-			pm_qos_add_request(&wifi_qos_request,
-					   PM_QOS_DDR_OPP,
-					   DDR_OPP_0);
-		}
-		pm_qos_update_request(&wifi_qos_request, DDR_OPP_0);
-	} else if (fgRequested) {
-		pm_qos_update_request(&wifi_qos_request, DDR_OPP_UNREQ);
-		pm_qos_remove_request(&wifi_qos_request);
-		fgRequested = 0;
-	}
-#endif
+int kalBoostCpu(struct ADAPTER *adapter, u32 level, u32 threshold)
+{
+	struct wlan_cpu_boost *boost = &adapter->cpu_boost;
+
+	if (!boost->notifier.notifier_call)
+		return -EOPNOTSUPP;
+
+	/* Stopping the traffic monitor always releases the request. */
+	WRITE_ONCE(boost->requested, level && level >= threshold);
+	schedule_work(&boost->work);
 	return 0;
 }
 

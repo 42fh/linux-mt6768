@@ -15,6 +15,8 @@ MODULE_NAME := wlan_drv_gen4m_6768
 
 include $(KO_CODE_PATH)/Kbuild.main
 
+ccflags-y += -DMTK_WLAN_CPU_BOOST
+
 # Kbuild.main resets ccflags-y; append the native owner selection afterward.
 ifeq ($(REPHONE_NATIVE_CONSYS),y)
 ccflags-y += -DREPHONE_NATIVE_CONSYS -I$(src)/../native

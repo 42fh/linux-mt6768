@@ -691,6 +691,9 @@ struct ADAPTER *wlanAdapterCreate(IN struct GLUE_INFO
 #endif
 		kalMemZero(prAdpater, sizeof(struct ADAPTER));
 		prAdpater->prGlueInfo = prGlueInfo;
+#ifdef MTK_WLAN_CPU_BOOST
+		mt6768_boost_init(&prAdpater->cpu_boost);
+#endif
 
 	} while (FALSE);
 
@@ -710,6 +713,10 @@ void wlanAdapterDestroy(IN struct ADAPTER *prAdapter)
 {
 	if (!prAdapter)
 		return;
+
+#ifdef MTK_WLAN_CPU_BOOST
+	mt6768_boost_destroy(&prAdapter->cpu_boost);
+#endif
 
 	scanLogCacheFlushAll(prAdapter,
 		&(prAdapter->rWifiVar.rScanInfo.rScanLogCache),
