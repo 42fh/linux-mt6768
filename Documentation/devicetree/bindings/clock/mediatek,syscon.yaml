@@ -111,9 +111,10 @@ allOf:
   - if:
       properties:
         compatible:
-          contains:
-            const: mediatek,mt6768-pericfg
-    else:
+          not:
+            contains:
+              const: mediatek,mt6768-pericfg
+    then:
       required:
         - '#clock-cells'
 
