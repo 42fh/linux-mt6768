@@ -1440,6 +1440,7 @@ int mtk_crtc_create(struct drm_device *drm_dev, const unsigned int *path,
 		    unsigned int num_conn_routes)
 {
 	struct mtk_drm_private *priv = drm_dev->dev_private;
+	unsigned int num_comps = path_len + !!conn_routes;
 	struct device *dev = drm_dev->dev;
 	struct mtk_crtc *mtk_crtc;
 	unsigned int num_comp_planes = 0;
@@ -1482,8 +1483,7 @@ int mtk_crtc_create(struct drm_device *drm_dev, const unsigned int *path,
 		}
 	}
 
-	mtk_crtc = devm_kzalloc_flex(dev, *mtk_crtc, ddp_comp,
-				     path_len + (conn_routes ? 1 : 0));
+	mtk_crtc = devm_kzalloc_flex(dev, *mtk_crtc, ddp_comp, num_comps);
 	if (!mtk_crtc)
 		return -ENOMEM;
 
@@ -1493,13 +1493,13 @@ int mtk_crtc_create(struct drm_device *drm_dev, const unsigned int *path,
 	mtk_crtc->sync_cmdq_vblank = path[0] == DDP_COMPONENT_OVL0 &&
 		of_device_is_compatible(priv->mmsys_dev->of_node, "mediatek,mt6768-mmsys");
 
-	mtk_crtc->icc_paths = devm_kcalloc(dev, path_len,
+	mtk_crtc->icc_paths = devm_kcalloc(dev, num_comps,
 					   sizeof(*mtk_crtc->icc_paths),
 					   GFP_KERNEL);
 	if (!mtk_crtc->icc_paths)
 		return -ENOMEM;
 
-	mtk_crtc->icc_bw = devm_kcalloc(dev, path_len,
+	mtk_crtc->icc_bw = devm_kcalloc(dev, num_comps,
 					sizeof(*mtk_crtc->icc_bw),
 					GFP_KERNEL);
 	if (!mtk_crtc->icc_bw)
