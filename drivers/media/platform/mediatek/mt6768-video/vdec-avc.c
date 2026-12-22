@@ -3515,16 +3515,17 @@ static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 		c->ctx.nv12 = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_NV12;
 		return 0;
 	}
-	if (vb2_is_busy(v4l2_m2m_get_dst_vq(c->ctx.handle.m2m_ctx)) || poisoned ||
-	    vdec_retained)
+	if (vb2_is_busy(v4l2_m2m_get_dst_vq(c->ctx.handle.m2m_ctx)))
 		return -EBUSY;
-	if (c->ctx.pool.cpu || c->ctx.vp9) {
-		mutex_lock(&engine_lock);
-		free_pool(c);
-		mutex_unlock(&engine_lock);
-		if (c->ctx.pool.cpu || hw_errors)
-			return -EIO;
-		size_changes++;
+	scoped_guard(mutex, &engine_lock) {
+		if (poisoned || vdec_retained)
+			return -EBUSY;
+		if (c->ctx.pool.cpu || c->ctx.vp9) {
+			free_pool(c);
+			if (c->ctx.pool.cpu || hw_errors)
+				return -EIO;
+			size_changes++;
+		}
 	}
 	c->saved_depth = c->depth = 0;
 	c->use_hevc = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_HEVC_SLICE;
@@ -3966,8 +3967,10 @@ static int acquire(struct file *file)
 	if (!vdec_open_allowed())
 		return -EACCES;
 	mutex_lock(&client_lock);
-	if (sleeping || poisoned || vdec_retained)
-		goto out;
+	scoped_guard(mutex, &engine_lock) {
+		if (sleeping || poisoned || vdec_retained)
+			goto out;
+	}
 	c = kzalloc_obj(*c, GFP_KERNEL);
 	if (!c) {
 		ret = -ENOMEM;
