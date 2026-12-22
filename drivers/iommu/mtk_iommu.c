@@ -1322,9 +1322,9 @@ static void mtk_iommu_get_resv_regions(struct device *dev,
 	if (ret) {
 		iommu_put_resv_regions(dev, &of_regions);
 		dev_err(dev, "Cannot collect firmware IOMMU reservations: %d\n", ret);
-		return;
+	} else {
+		list_splice_tail_init(&of_regions, head);
 	}
-	list_splice_tail_init(&of_regions, head);
 
 	curdom = data->plat_data->iova_region + regionid;
 	for (i = 0; i < data->plat_data->iova_region_nr; i++) {
