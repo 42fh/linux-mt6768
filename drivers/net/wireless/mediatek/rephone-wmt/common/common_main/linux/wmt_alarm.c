@@ -114,7 +114,7 @@ int wmt_alarm_deinit(void)
 }
 
 
-int _wmt_alarm_cancel_nolock(void)
+static int _wmt_alarm_cancel_nolock(void)
 {
 	if (g_wmt_alarm.alarm_state == WMT_ALARM_STATE_ENABLE) {
 		pr_info("disable wmt_alarm");

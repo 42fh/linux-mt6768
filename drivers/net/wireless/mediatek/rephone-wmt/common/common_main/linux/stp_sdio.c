@@ -644,7 +644,7 @@ out:
  * \retval 0 success
  * \retval !=0 fail
  */
-INT32 stp_sdio_own_ctrl(SDIO_PS_OP op)
+static INT32 stp_sdio_own_ctrl(SDIO_PS_OP op)
 {
 	INT32 ret = -1;
 	P_OSAL_SIGNAL pOsalSignal = NULL;
@@ -1067,7 +1067,7 @@ static VOID stp_sdio_tx_rx_handling(PVOID pData)
  * \todo return !0 when fail case (TBD)
  */
 #if STP_SDIO_NEW_TXRING
-INT32 stp_sdio_tx(const PUINT8 data, const UINT32 size, PUINT32 written_size)
+static INT32 stp_sdio_tx(const PUINT8 data, const UINT32 size, PUINT32 written_size)
 {
 	PUINT8 pkt_bufp;
 	UINT32 prev_wr_idx;
@@ -1262,7 +1262,7 @@ INT32 stp_sdio_tx(const PUINT8 data, const UINT32 size, PUINT32 written_size)
 }
 
 #else
-INT32 stp_sdio_tx(const PUINT8 data, const UINT32 size, PUINT32 written_size)
+static INT32 stp_sdio_tx(const PUINT8 data, const UINT32 size, PUINT32 written_size)
 {
 	PUINT8 pkt_bufp;
 	UINT32 prev_wr_idx;
@@ -2975,7 +2975,7 @@ ssize_t stp_sdio_rxdbg_write(struct file *filp, char *buf, size_t count,
  *
  * \retval 0 success
  */
-INT32 stp_sdio_rxdbg_setup(VOID)
+static INT32 stp_sdio_rxdbg_setup(VOID)
 {
 	stp_sdio_rxdbg_cnt = 0;
 
@@ -2995,7 +2995,7 @@ INT32 stp_sdio_rxdbg_setup(VOID)
  *
  * \retval 0 success
  */
-INT32 stp_sdio_rxdbg_remove(VOID)
+static INT32 stp_sdio_rxdbg_remove(VOID)
 {
 	if (gStpSdioRxDbgEntry != NULL)
 		proc_remove(gStpSdioRxDbgEntry);
@@ -3279,7 +3279,7 @@ ssize_t stp_sdio_own_write(struct file *filp, char *buffer, size_t count,
  *
  * \retval 0 success
  */
-INT32 stp_sdio_txdbg_setup(VOID)
+static INT32 stp_sdio_txdbg_setup(VOID)
 {
 	gStpSdioTxDbgEntry = proc_create(STP_SDIO_TXDBG_PROCNAME, 0644, NULL, &stp_sdio_txdbg_fops);
 	if (gStpSdioTxDbgEntry == NULL) {
@@ -3312,7 +3312,7 @@ INT32 stp_sdio_txdbg_setup(VOID)
  *
  * \retval 0 success
  */
-INT32 stp_sdio_txdbg_remove(VOID)
+static INT32 stp_sdio_txdbg_remove(VOID)
 {
 	if (gStpSdioTxDbgEntry != NULL)
 		proc_remove(gStpSdioTxDbgEntry);
@@ -3331,7 +3331,7 @@ INT32 stp_sdio_txdbg_remove(VOID)
  *
  * \retval 0 success
  */
-INT32 stp_sdio_owndbg_setup(VOID)
+static INT32 stp_sdio_owndbg_setup(VOID)
 {
 	gStpSdioOwnEntry = proc_create(STP_SDIO_OWNDBG_PROCNAME, 0644, NULL, &stp_sdio_own_fops);
 	if (gStpSdioOwnEntry == NULL) {
@@ -3351,7 +3351,7 @@ INT32 stp_sdio_owndbg_setup(VOID)
  *
  * \retval 0 success
  */
-INT32 stp_sdio_owndbg_remove(VOID)
+static INT32 stp_sdio_owndbg_remove(VOID)
 {
 	if (gStpSdioOwnEntry != NULL)
 		proc_remove(gStpSdioOwnEntry);

@@ -189,7 +189,7 @@ static int atoh(const char *str, uint32_t *hval)
 	return 0;
 }
 
-void set_low_latency_mode(const char *mode)
+static void set_low_latency_mode(const char *mode)
 {
 	atoh(mode, &low_latency_mode);
 	WIFI_INFO_FUNC("LLM : %d\n", low_latency_mode);
@@ -202,7 +202,7 @@ uint32_t get_low_latency_mode(void)
 }
 EXPORT_SYMBOL(get_low_latency_mode);
 
-void set_wifi_standalone_log_mode(const int mode)
+static void set_wifi_standalone_log_mode(const int mode)
 {
 	wifi_standalone_log_mode = mode;
 }
@@ -619,7 +619,7 @@ static ssize_t wifi_write_buffer(const char *command, const char __user *buf, si
 	return count;
 }
 
-ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
+static ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
 {
 	int32_t retval = -EIO;
 	int8_t local[20] = { 0 };

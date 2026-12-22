@@ -618,7 +618,7 @@ LONG wmt_dev_tm_temp_query(VOID)
 	return return_temp;
 }
 
-ssize_t WMT_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
+static ssize_t WMT_write(struct file *filp, const char __user *buf, size_t count, loff_t *f_pos)
 {
 	INT32 iRet = 0;
 	UINT8 wrBuf[NAME_MAX + 1] = { 0 };
@@ -650,7 +650,7 @@ write_done:
 	return iRet;
 }
 
-ssize_t WMT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
+static ssize_t WMT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
 {
 	INT32 iRet = 0;
 	PUINT8 pCmd = NULL;
@@ -683,7 +683,7 @@ ssize_t WMT_read(struct file *filp, char __user *buf, size_t count, loff_t *f_po
 	return iRet;
 }
 
-UINT32 WMT_poll(struct file *filp, poll_table *wait)
+static UINT32 WMT_poll(struct file *filp, poll_table *wait)
 {
 	UINT32 mask = 0;
 	P_OSAL_EVENT pEvent = wmt_lib_get_cmd_event();
@@ -702,7 +702,7 @@ UINT32 WMT_poll(struct file *filp, poll_table *wait)
 }
 
 /* INT32 WMT_ioctl(struct inode *inode, struct file *filp, UINT32 cmd, unsigned long arg) */
-LONG WMT_unlocked_ioctl(struct file *filp, UINT32 cmd, ULONG arg)
+static LONG WMT_unlocked_ioctl(struct file *filp, UINT32 cmd, ULONG arg)
 {
 	INT32 iRet = 0;
 	UINT8 *pBuffer = NULL;
@@ -1331,7 +1331,7 @@ LONG WMT_unlocked_ioctl(struct file *filp, UINT32 cmd, ULONG arg)
 }
 
 #ifdef CONFIG_COMPAT
-LONG WMT_compat_ioctl(struct file *filp, UINT32 cmd, ULONG arg)
+static LONG WMT_compat_ioctl(struct file *filp, UINT32 cmd, ULONG arg)
 {
 	LONG ret;
 
@@ -1460,12 +1460,12 @@ const struct file_operations gWmtFops = {
 	.mmap = WMT_mmap,
 };
 
-VOID wmt_dev_bgw_desense_init(VOID)
+static VOID wmt_dev_bgw_desense_init(VOID)
 {
 	bgw_init_socket();
 }
 
-VOID wmt_dev_bgw_desense_deinit(VOID)
+static VOID wmt_dev_bgw_desense_deinit(VOID)
 {
 	bgw_destroy_netlink_kernel();
 }

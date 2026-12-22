@@ -58,7 +58,7 @@ static int wmt_detect_dump_pin_conf(void)
 	return 0;
 }
 
-int _wmt_detect_output_low(unsigned int id)
+static int _wmt_detect_output_low(unsigned int id)
 {
 	if (gpio_ctrl_info.gpio_ctrl_state[id].gpio_num != INVALID_PIN_ID) {
 		gpiod_direction_output_raw(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num), 0);
@@ -70,7 +70,7 @@ int _wmt_detect_output_low(unsigned int id)
 	return 0;
 }
 
-int _wmt_detect_output_high(unsigned int id)
+static int _wmt_detect_output_high(unsigned int id)
 {
 	if (gpio_ctrl_info.gpio_ctrl_state[id].gpio_num != INVALID_PIN_ID) {
 		gpiod_direction_output_raw(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num), 1);
@@ -82,7 +82,7 @@ int _wmt_detect_output_high(unsigned int id)
 	return 0;
 }
 
-int _wmt_detect_read_gpio_input(unsigned int id)
+static int _wmt_detect_read_gpio_input(unsigned int id)
 {
 	int retval = 0;
 

@@ -301,7 +301,7 @@ static VOID wmt_plat_bgf_eirq_cb(VOID)
 }
 #endif
 
-irqreturn_t wmt_plat_bgf_irq_isr(INT32 irq, PVOID arg)
+static irqreturn_t wmt_plat_bgf_irq_isr(INT32 irq, PVOID arg)
 {
 #if CFG_WMT_PS_SUPPORT
 	mtk_wcn_consys_wakeup_btif_irq_pull_low();

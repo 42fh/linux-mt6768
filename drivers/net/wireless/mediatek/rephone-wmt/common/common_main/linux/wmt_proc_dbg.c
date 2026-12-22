@@ -168,7 +168,7 @@ static ssize_t wmt_dev_proc_for_aee_write(struct file *filp, char *buf, size_t c
 	return 0;
 }
 
-INT32 wmt_dev_proc_for_aee_setup(VOID)
+static INT32 wmt_dev_proc_for_aee_setup(VOID)
 {
 	static const struct proc_ops wmt_aee_fops = {
 		.proc_read_buf = wmt_dev_proc_for_aee_read,
@@ -185,7 +185,7 @@ INT32 wmt_dev_proc_for_aee_setup(VOID)
 	return 0;
 }
 
-INT32 wmt_dev_proc_for_aee_remove(VOID)
+static INT32 wmt_dev_proc_for_aee_remove(VOID)
 {
 	if (gWmtAeeEntry != NULL)
 		remove_proc_entry(WMT_AEE_PROCNAME, NULL);

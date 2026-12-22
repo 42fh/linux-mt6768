@@ -439,7 +439,7 @@ static INT32 _stp_psm_put_op(MTKSTP_PSM_T *stp_psm, P_OSAL_OP_Q pOpQ, P_OSAL_OP 
 	return ret ? 0 : 1;
 }
 
-P_OSAL_OP _stp_psm_get_free_op(MTKSTP_PSM_T *stp_psm)
+static P_OSAL_OP _stp_psm_get_free_op(MTKSTP_PSM_T *stp_psm)
 {
 	P_OSAL_OP pOp;
 
@@ -453,7 +453,7 @@ P_OSAL_OP _stp_psm_get_free_op(MTKSTP_PSM_T *stp_psm)
 	return NULL;
 }
 
-INT32 _stp_psm_put_act_op(MTKSTP_PSM_T *stp_psm, P_OSAL_OP pOp)
+static INT32 _stp_psm_put_act_op(MTKSTP_PSM_T *stp_psm, P_OSAL_OP pOp)
 {
 	INT32 bRet = 0;		/* MTK_WCN_BOOL_FALSE; */
 	INT32 wait_ret = -1;
@@ -667,8 +667,8 @@ static inline INT32 _stp_psm_stop_monitor(MTKSTP_PSM_T *stp_psm)
 	return STP_PSM_OPERATION_SUCCESS;
 }
 
-INT32
-_stp_psm_hold_data(MTKSTP_PSM_T *stp_psm, const PUINT8 buffer, const UINT32 len, const UINT8 type)
+static INT32 _stp_psm_hold_data(MTKSTP_PSM_T *stp_psm, const PUINT8 buffer, const UINT32 len,
+				const UINT8 type)
 {
 	INT32 available_space = 0;
 	INT32 needed_space = 0;
@@ -700,7 +700,7 @@ _stp_psm_hold_data(MTKSTP_PSM_T *stp_psm, const PUINT8 buffer, const UINT32 len,
 	return len;
 }
 
-INT32 _stp_psm_has_pending_data(MTKSTP_PSM_T *stp_psm)
+static INT32 _stp_psm_has_pending_data(MTKSTP_PSM_T *stp_psm)
 {
 	return osal_fifo_len(&stp_psm->hold_fifo);
 }

@@ -387,7 +387,8 @@ INT32 _osal_inline_ wmt_func_gps_ctrl(ENUM_FUNC_STATE funcState)
 				       funcState) ? MTK_WCN_BOOL_TRUE : MTK_WCN_BOOL_FALSE);
 }
 
-INT32 wmt_func_gps_pre_ctrl(P_WMT_IC_OPS pOps, P_WMT_GEN_CONF pConf, ENUM_FUNC_STATE funcStatus)
+static INT32 wmt_func_gps_pre_ctrl(P_WMT_IC_OPS pOps, P_WMT_GEN_CONF pConf,
+				   ENUM_FUNC_STATE funcStatus)
 {
 	UINT32 i = 0;
 	UINT32 iRet = 0;
@@ -503,12 +504,12 @@ INT32 wmt_func_gps_pre_ctrl(P_WMT_IC_OPS pOps, P_WMT_GEN_CONF pConf, ENUM_FUNC_S
 
 }
 
-INT32 wmt_func_gps_pre_on(P_WMT_IC_OPS pOps, P_WMT_GEN_CONF pConf)
+static INT32 wmt_func_gps_pre_on(P_WMT_IC_OPS pOps, P_WMT_GEN_CONF pConf)
 {
 	return wmt_func_gps_pre_ctrl(pOps, pConf, FUNC_ON);
 }
 
-INT32 wmt_func_gps_pre_off(P_WMT_IC_OPS pOps, P_WMT_GEN_CONF pConf)
+static INT32 wmt_func_gps_pre_off(P_WMT_IC_OPS pOps, P_WMT_GEN_CONF pConf)
 {
 
 	return wmt_func_gps_pre_ctrl(pOps, pConf, FUNC_OFF);
@@ -770,7 +771,7 @@ INT32 wmt_func_fm_off(P_WMT_IC_OPS pOps, P_WMT_GEN_CONF pConf)
 
 #if CFG_FUNC_WIFI_SUPPORT
 
-INT32 wmt_func_wifi_ctrl(ENUM_FUNC_STATE funcState)
+static INT32 wmt_func_wifi_ctrl(ENUM_FUNC_STATE funcState)
 {
 	INT32 iRet = 0;
 	ULONG ctrlPa1 = WMT_SDIO_FUNC_WIFI;

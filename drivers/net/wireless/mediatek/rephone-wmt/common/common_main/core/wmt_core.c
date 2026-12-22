@@ -426,7 +426,7 @@ INT32 wmt_core_rx(PUINT8 pBuf, UINT32 bufLen, PUINT32 readSize)
 	return iRet;
 }
 
-INT32 wmt_core_rx_flush(UINT32 type)
+static INT32 wmt_core_rx_flush(UINT32 type)
 {
 	INT32 iRet;
 	WMT_CTRL_DATA ctrlData;
@@ -531,7 +531,7 @@ INT32 wmt_core_func_ctrl_cmd(ENUM_WMTDRV_TYPE_T type, MTK_WCN_BOOL fgEn)
 	return -2;
 }
 
-INT32 wmt_core_opid_handler(P_WMT_OP pWmtOp)
+static INT32 wmt_core_opid_handler(P_WMT_OP pWmtOp)
 {
 	UINT32 opId;
 	INT32 ret;
