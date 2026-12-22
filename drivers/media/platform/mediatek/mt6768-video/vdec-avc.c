@@ -3913,8 +3913,6 @@ static void process(struct work_struct *work)
 						  c->sps_ctrl->p_cur.p,
 						  c->pps_ctrl->p_cur.p,
 						  c->decode_ctrl->p_cur.p);
-			if (ret)
-				free_pool(c);
 			memzero_explicit(c->ctx.packet, packet_size(c));
 			mutex_unlock(&engine_lock);
 			mutex_unlock(c->ctx.controls.lock);
@@ -3929,8 +3927,8 @@ static void process(struct work_struct *work)
 			state = VB2_BUF_STATE_DONE;
 		}
 	}
-	/* Setup can fail before the codec job runs. Drop stale reference state. */
-	if (ret && c->use_vp9 && c->ctx.vp9) {
+	/* Invalidate references even if applying the request controls failed. */
+	if (ret) {
 		mutex_lock(&engine_lock);
 		free_pool(c);
 		mutex_unlock(&engine_lock);
