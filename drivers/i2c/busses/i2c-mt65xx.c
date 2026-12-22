@@ -566,7 +566,8 @@ MODULE_DEVICE_TABLE(of, mtk_i2c_of_match);
 #define I2C_AP_DMAERR BIT(6)
 #define I2C_AP_IBI BIT(7)
 #define I2C_AP_BUSERR BIT(8)
-#define I2C_AP_ERRORS (I2C_AP_TIMEOUT | I2C_AP_DMAERR | I2C_AP_IBI | I2C_AP_BUSERR)
+#define I2C_AP_ERRORS (I2C_ARB_LOST | I2C_AP_TIMEOUT | I2C_AP_DMAERR | \
+		       I2C_AP_IBI | I2C_AP_BUSERR)
 
 static void __iomem *mtk_i2c_reg(struct mtk_i2c *i2c, enum I2C_REGS_OFFSET reg)
 {
@@ -1043,7 +1044,7 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 	u16 addr_reg;
 	u16 start_reg;
 	u16 control_reg;
-	u16 restart_flag = 0;
+	u16 intr_mask;
 	u16 dma_sync = 0;
 	u32 reg_4g_mode;
 	u32 reg_dma_reset;
@@ -1055,8 +1056,10 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 
 	i2c->irq_stat = 0;
 
+	intr_mask = I2C_HS_NACKERR | I2C_ACKERR | I2C_TRANSAC_COMP;
+	intr_mask |= i2c->channel_offset ? I2C_AP_ERRORS : I2C_ARB_LOST;
 	if (i2c->auto_restart)
-		restart_flag = I2C_RS_TRANSFER;
+		intr_mask |= I2C_RS_TRANSFER;
 
 	reinit_completion(&i2c->msg_complete);
 
@@ -1111,18 +1114,14 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 	mtk_i2c_writew(i2c, addr_reg, OFFSET_SLAVE_ADDR);
 
 	/* Clear interrupt status */
-	mtk_i2c_writew(i2c, restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
-			    I2C_ARB_LOST | I2C_TRANSAC_COMP |
-			    (i2c->channel_offset ? I2C_AP_ERRORS : 0), OFFSET_INTR_STAT);
+	mtk_i2c_writew(i2c, intr_mask, OFFSET_INTR_STAT);
 
 	mtk_i2c_writew(i2c, I2C_FIFO_ADDR_CLR |
 		       (i2c->channel_offset ? I2C_FIFO_ADDR_CLR_MCH : 0),
 		       OFFSET_FIFO_ADDR_CLR);
 
 	/* Enable interrupt */
-	mtk_i2c_writew(i2c, restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
-			    (i2c->channel_offset ? I2C_AP_ERRORS : 0) |
-			    I2C_ARB_LOST | I2C_TRANSAC_COMP, OFFSET_INTR_MASK);
+	mtk_i2c_writew(i2c, intr_mask, OFFSET_INTR_MASK);
 
 	/* Set transfer and transaction len */
 	if (i2c->op == I2C_MASTER_WRRD) {
@@ -1263,10 +1262,7 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 					  i2c->adap.timeout);
 
 	/* Clear interrupt mask */
-	mtk_i2c_writew(i2c, i2c->channel_offset ? 0 :
-		       ~(restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
-			 I2C_ARB_LOST | I2C_TRANSAC_COMP),
-			OFFSET_INTR_MASK);
+	mtk_i2c_writew(i2c, i2c->channel_offset ? 0 : ~intr_mask, OFFSET_INTR_MASK);
 
 	if (ret == 0) {
 		u16 start = mtk_i2c_readw(i2c, OFFSET_START);
@@ -1281,7 +1277,12 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 
 		ret = -ETIMEDOUT;
 	} else if (i2c->channel_offset && (i2c->irq_stat & I2C_AP_ERRORS)) {
-		ret = i2c->irq_stat & I2C_AP_TIMEOUT ? -ETIMEDOUT : -EIO;
+		if (i2c->irq_stat & I2C_AP_TIMEOUT)
+			ret = -ETIMEDOUT;
+		else if (i2c->irq_stat & I2C_ARB_LOST)
+			ret = -EAGAIN;
+		else
+			ret = -EIO;
 		mtk_i2c_init_hw(i2c);
 	} else if (i2c->irq_stat & (I2C_HS_NACKERR | I2C_ACKERR)) {
 		dev_dbg(i2c->dev, "addr: %x, transfer ACK error\n", msgs->addr);
@@ -1327,7 +1328,6 @@ static int mtk_i2c_transfer(struct i2c_adapter *adap,
 		if (ret)
 			return ret;
 	}
-
 
 	ret = clk_bulk_enable(I2C_MT65XX_CLK_MAX, i2c->clocks);
 	if (ret)
@@ -1397,6 +1397,7 @@ static irqreturn_t mtk_i2c_irq(int irqno, void *dev_id)
 {
 	struct mtk_i2c *i2c = dev_id;
 	u16 restart_flag = i2c->auto_restart ? I2C_RS_TRANSFER : 0;
+	u16 errors = i2c->channel_offset ? I2C_AP_ERRORS : 0;
 	u16 intr_stat;
 
 	intr_stat = mtk_i2c_readw(i2c, OFFSET_INTR_STAT);
@@ -1409,15 +1410,14 @@ static irqreturn_t mtk_i2c_irq(int irqno, void *dev_id)
 	 */
 	i2c->irq_stat |= intr_stat;
 
-	if (i2c->ignore_restart_irq && (i2c->irq_stat & restart_flag)) {
+	if (i2c->ignore_restart_irq && (i2c->irq_stat & restart_flag) &&
+	    !(i2c->irq_stat & errors)) {
 		i2c->ignore_restart_irq = false;
 		i2c->irq_stat = 0;
 		mtk_i2c_writew(i2c, I2C_RS_MUL_CNFG | I2C_RS_MUL_TRIG |
 				    I2C_TRANSAC_START, OFFSET_START);
-	} else {
-		if (i2c->irq_stat & (I2C_TRANSAC_COMP | restart_flag |
-		    (i2c->channel_offset ? I2C_AP_ERRORS : 0)))
-			complete(&i2c->msg_complete);
+	} else if (i2c->irq_stat & (I2C_TRANSAC_COMP | restart_flag | errors)) {
+		complete(&i2c->msg_complete);
 	}
 
 	return IRQ_HANDLED;
