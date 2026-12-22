@@ -18,6 +18,10 @@
 #include "../../codecs/mt6358.h"
 
 struct mt6768_mt6358_priv {
+	struct snd_soc_card card;
+	struct snd_soc_dai_link_component platform;
+	struct device_node *codec_node;
+	struct device_node *speaker_node;
 	struct snd_soc_jack headset_jack;
 	struct snd_soc_aux_dev accdet_aux;
 };
@@ -35,9 +39,14 @@ static int rephone_accdet_init(struct snd_soc_component *component)
 	return snd_soc_component_set_jack(component, &priv->headset_jack, NULL);
 }
 
-static void rephone_of_node_put(void *node)
+static void mt6768_mt6358_put_nodes(void *data)
 {
-	of_node_put(node);
+	struct mt6768_mt6358_priv *priv = data;
+
+	of_node_put(priv->accdet_aux.dlc.of_node);
+	of_node_put(priv->speaker_node);
+	of_node_put(priv->codec_node);
+	of_node_put(priv->platform.of_node);
 }
 
 static int mt6768_mt6358_codec_init(struct snd_soc_pcm_runtime *rtd)
@@ -329,7 +338,7 @@ static const struct snd_soc_dapm_route mt6768_mt6358_dapm_routes[] = {
 	{"Speaker", NULL, "SPK"},
 };
 
-static struct snd_soc_card mt6768_mt6358_card = {
+static const struct snd_soc_card mt6768_mt6358_card = {
 	.name = "mt6768-sound",
 	.owner = THIS_MODULE,
 	.dai_link = mt6768_mt6358_dai_links,
@@ -497,122 +506,103 @@ static struct snd_soc_dai_link rephone_headphone_links[] = {
 
 static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 {
-	struct snd_soc_card *card = &mt6768_mt6358_card;
-	struct device_node *platform_node, *codec_node, *speaker_node;
+	struct device *dev = &pdev->dev;
+	struct device_node *np = dev->of_node;
 	struct mt6768_mt6358_priv *priv;
-	struct snd_soc_dai_link *dai_link;
+	struct snd_soc_dai_link *link;
+	struct snd_soc_card *card;
 	int ret, i;
 
-	if (of_device_is_compatible(pdev->dev.of_node, "gigaset,rephone-audio")) {
+	priv = devm_kzalloc_obj(dev, *priv);
+	if (!priv)
+		return -ENOMEM;
+
+	ret = devm_add_action_or_reset(dev, mt6768_mt6358_put_nodes, priv);
+	if (ret)
+		return ret;
+
+	priv->platform.of_node = of_parse_phandle(np, "mediatek,platform", 0);
+	if (!priv->platform.of_node)
+		return dev_err_probe(dev, -EINVAL,
+				     "Property 'mediatek,platform' missing or invalid\n");
+
+	priv->codec_node = of_parse_phandle(np, "mediatek,audio-codec", 0);
+	if (!priv->codec_node)
+		return dev_err_probe(dev, -EINVAL,
+				     "Property 'mediatek,audio-codec' missing or invalid\n");
+
+	priv->speaker_node = of_parse_phandle(np, "mediatek,speaker-codec", 0);
+	if (!priv->speaker_node) {
+		struct device_node *child __free(device_node) =
+			of_get_child_by_name(np, "mediatek,speaker-codec");
+
+		if (child)
+			priv->speaker_node = of_parse_phandle(child, "sound-dai", 0);
+	}
+
+	card = &priv->card;
+	*card = mt6768_mt6358_card;
+	card->dev = dev;
+	snd_soc_card_set_drvdata(card, priv);
+
+	if (of_device_is_compatible(np, "gigaset,rephone-audio")) {
 		card->name = "Rephone Headphones";
 		card->driver_name = "Rephone_Headpho";
 		card->dai_link = rephone_headphone_links;
-		card->num_links = 2;
-		/* First entries describe only the physical headphone endpoint. */
-		card->num_controls = 1;
-		card->num_dapm_widgets = 1;
-		card->num_dapm_routes = 2;
-	}
-	card->dev = &pdev->dev;
-
-	platform_node = of_parse_phandle(pdev->dev.of_node,
-					 "mediatek,platform", 0);
-	if (!platform_node) {
-		dev_err(&pdev->dev, "Property 'mediatek,platform' missing or invalid\n");
-		return -EINVAL;
-	}
-
-	codec_node = of_parse_phandle(pdev->dev.of_node,
-				      "mediatek,audio-codec", 0);
-	if (!codec_node) {
-		dev_err(&pdev->dev, "Property 'mediatek,audio-codec' missing or invalid\n");
-		ret = -EINVAL;
-		goto out_platform;
-	}
-
-	speaker_node = of_parse_phandle(pdev->dev.of_node,
-					"mediatek,speaker-codec", 0);
-	if (!speaker_node) {
-		struct device_node *child = of_get_child_by_name(pdev->dev.of_node,
-								 "mediatek,speaker-codec");
-		if (child) {
-			speaker_node = of_parse_phandle(child, "sound-dai", 0);
-			of_node_put(child);
-		}
-	}
-
-	if (of_device_is_compatible(pdev->dev.of_node, "gigaset,rephone-audio") &&
-	    speaker_node) {
-		card->num_links = ARRAY_SIZE(rephone_headphone_links);
 		card->controls = rephone_audio_controls;
-		card->num_controls = ARRAY_SIZE(rephone_audio_controls);
 		card->dapm_widgets = rephone_audio_widgets;
-		card->num_dapm_widgets = ARRAY_SIZE(rephone_audio_widgets);
 		card->dapm_routes = rephone_audio_routes;
-		card->num_dapm_routes = ARRAY_SIZE(rephone_audio_routes);
-	}
-
-	for_each_card_prelinks(card, i, dai_link) {
-		if (!dai_link->platforms->name)
-			dai_link->platforms->of_node = platform_node;
-
-		if (strcmp(dai_link->name, "Primary Codec") == 0)
-			dai_link->codecs->of_node = codec_node;
-
-		if (strcmp(dai_link->name, "Rephone Speaker") == 0)
-			dai_link->codecs->of_node = speaker_node;
-
-		if (strcmp(dai_link->name, "I2S3") == 0) {
-			if (speaker_node) {
-				dai_link->codecs->of_node = speaker_node;
-			} else {
-				dai_link->codecs = &snd_soc_dummy_dlc;
-				dai_link->num_codecs = 1;
-			}
+		if (priv->speaker_node) {
+			card->num_links = ARRAY_SIZE(rephone_headphone_links);
+			card->num_controls = ARRAY_SIZE(rephone_audio_controls);
+			card->num_dapm_widgets = ARRAY_SIZE(rephone_audio_widgets);
+			card->num_dapm_routes = ARRAY_SIZE(rephone_audio_routes);
+		} else {
+			/* The first entries describe the headphone endpoint. */
+			card->num_links = 2;
+			card->num_controls = 1;
+			card->num_dapm_widgets = 1;
+			card->num_dapm_routes = 2;
 		}
 
-		if (strcmp(dai_link->name, "I2S0") == 0) {
-			if (speaker_node) {
-				dai_link->codecs->of_node = speaker_node;
-			} else {
-				dai_link->codecs = &snd_soc_dummy_dlc;
-				dai_link->num_codecs = 1;
-			}
-		}
-	}
-
-	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
-	if (!priv) {
-		ret = -ENOMEM;
-		goto out_codec;
-	}
-
-	snd_soc_card_set_drvdata(card, priv);
-	if (of_device_is_compatible(pdev->dev.of_node, "gigaset,rephone-audio")) {
-		struct device_node *accdet_node;
-
-		accdet_node = of_parse_phandle(pdev->dev.of_node, "mediatek,accdet", 0);
-		if (accdet_node) {
-			ret = devm_add_action_or_reset(&pdev->dev, rephone_of_node_put,
-						       accdet_node);
-			if (ret)
-				goto out_codec;
-			priv->accdet_aux.dlc.of_node = accdet_node;
+		priv->accdet_aux.dlc.of_node = of_parse_phandle(np, "mediatek,accdet", 0);
+		if (priv->accdet_aux.dlc.of_node) {
 			priv->accdet_aux.init = rephone_accdet_init;
 			card->aux_dev = &priv->accdet_aux;
 			card->num_aux_devs = 1;
 		}
 	}
 
+	/* ASoC can replace empty components with the dummy DAI at bind. */
+	card->dai_link = devm_kmemdup_array(dev, card->dai_link, card->num_links,
+					   sizeof(*link), GFP_KERNEL);
+	if (!card->dai_link)
+		return -ENOMEM;
 
-	ret = devm_snd_soc_register_card(&pdev->dev, card);
+	for_each_card_prelinks(card, i, link) {
+		struct device_node *codec;
 
-out_codec:
-	of_node_put(speaker_node);
-	of_node_put(codec_node);
-out_platform:
-	of_node_put(platform_node);
-	return ret;
+		link->platforms = &priv->platform;
+		if (!link->num_codecs)
+			continue;
+
+		/* Non-dummy links connect to the PMIC or the speaker codec. */
+		codec = !strcmp(link->name, "Primary Codec") ?
+			priv->codec_node : priv->speaker_node;
+		if (!codec) {
+			link->codecs = &snd_soc_dummy_dlc;
+			link->num_codecs = 1;
+			continue;
+		}
+
+		link->codecs = devm_kmemdup_array(dev, link->codecs, link->num_codecs,
+						 sizeof(*link->codecs), GFP_KERNEL);
+		if (!link->codecs)
+			return -ENOMEM;
+		link->codecs->of_node = codec;
+	}
+
+	return devm_snd_soc_register_card(dev, card);
 }
 
 static const struct of_device_id mt6768_mt6358_dt_match[] = {
