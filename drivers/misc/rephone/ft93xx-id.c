@@ -12,6 +12,9 @@
 #include <linux/unaligned.h>
 
 struct ft_sample {
+	struct device *dev;
+	struct gpio_desc *enable;
+	struct gpio_desc *reset;
 	atomic_t edges;
 	u16 id;
 	u16 flags;
@@ -87,24 +90,64 @@ static struct attribute *ft_attrs[] = {
 };
 ATTRIBUTE_GROUPS(ft);
 
-/* Both boards leave the power line as an input with reset asserted.
+static int ft_power_off(struct ft_sample *sample)
+{
+	int ret, err;
+
+	ret = gpiod_set_value_cansleep(sample->reset, 1);
+	err = gpiod_set_value_cansleep(sample->enable, 0);
+	return ret ?: err;
+}
+
+/*
+ * Both boards leave the power line as an input with reset asserted.
  * Release the output driver only after powering down.
  */
 static void ft_release_enable(void *data)
 {
-	struct gpio_desc *enable = data;
+	struct ft_sample *sample = data;
+	int ret;
 
-	gpiod_set_value_cansleep(enable, 0);
-	gpiod_direction_input(enable);
+	ret = ft_power_off(sample);
+	if (ret)
+		dev_warn(sample->dev, "Failed to power off reader: %d\n", ret);
+	ret = gpiod_direction_input(sample->enable);
+	if (ret)
+		dev_warn(sample->dev, "Failed to release enable GPIO: %d\n", ret);
+}
+
+static int ft_identify(struct spi_device *spi, struct ft_sample *sample)
+{
+	int ret;
+
+	msleep(50);
+	ret = gpiod_set_value_cansleep(sample->enable, 1);
+	if (ret)
+		return ret;
+	msleep(20);
+	ret = gpiod_set_value_cansleep(sample->reset, 0);
+	if (ret)
+		return ret;
+	usleep_range(1000, 1500);
+	ret = gpiod_set_value_cansleep(sample->reset, 1);
+	if (ret)
+		return ret;
+	usleep_range(10000, 11000);
+	atomic_set(&sample->edges, 0);
+	ret = gpiod_set_value_cansleep(sample->reset, 0);
+	if (ret)
+		return ret;
+	msleep(20);
+
+	return ft_read(spi, sample);
 }
 
 static int ft_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
-	struct gpio_desc *enable, *reset;
 	struct ft_sample *sample;
 	const char *serial;
-	int ret;
+	int ret, err;
 
 	if (!of_machine_is_compatible("gigaset,rephone") ||
 	    of_property_read_string(of_root, "serial-number", &serial) ||
@@ -117,37 +160,37 @@ static int ft_probe(struct spi_device *spi)
 	sample = devm_kzalloc(dev, sizeof(*sample), GFP_KERNEL);
 	if (!sample)
 		return -ENOMEM;
+	sample->dev = dev;
 	spi_set_drvdata(spi, sample);
-	reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
-	if (IS_ERR(reset))
-		return PTR_ERR(reset);
-	enable = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
-	if (IS_ERR(enable))
-		return PTR_ERR(enable);
-	if (!gpiod_is_active_low(reset) || gpiod_is_active_low(enable))
-		return -EINVAL;
-	ret = devm_add_action_or_reset(dev, ft_release_enable, enable);
+
+	/* Check both polarities before driving either line. */
+	sample->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
+	if (IS_ERR(sample->reset))
+		return dev_err_probe(dev, PTR_ERR(sample->reset), "Failed to get reset GPIO\n");
+	sample->enable = devm_gpiod_get(dev, "enable", GPIOD_ASIS);
+	if (IS_ERR(sample->enable))
+		return dev_err_probe(dev, PTR_ERR(sample->enable), "Failed to get enable GPIO\n");
+	if (!gpiod_is_active_low(sample->reset) || gpiod_is_active_low(sample->enable))
+		return dev_err_probe(dev, -EINVAL, "Unexpected GPIO polarity\n");
+
+	ret = gpiod_direction_output(sample->reset, 1);
+	if (ret)
+		return ret;
+	ret = gpiod_direction_output(sample->enable, 0);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(dev, ft_release_enable, sample);
 	if (ret)
 		return ret;
 	ret = devm_request_irq(dev, spi->irq, ft_irq, IRQF_TRIGGER_FALLING,
 			       dev_name(dev), sample);
 	if (ret)
 		return ret;
-	msleep(50);
-	gpiod_set_value_cansleep(enable, 1);
-	msleep(20);
-	gpiod_set_value_cansleep(reset, 0);
-	usleep_range(1000, 1500);
-	gpiod_set_value_cansleep(reset, 1);
-	msleep(10);
-	atomic_set(&sample->edges, 0);
-	gpiod_set_value_cansleep(reset, 0);
-	msleep(20);
-	ret = ft_read(spi, sample);
+
+	ret = ft_identify(spi, sample);
 	devm_free_irq(dev, spi->irq, sample);
-	gpiod_set_value_cansleep(reset, 1);
-	gpiod_set_value_cansleep(enable, 0);
-	return ret;
+	err = ft_power_off(sample);
+	return ret ?: err;
 }
 
 static const struct spi_device_id ft_ids[] = {
