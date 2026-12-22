@@ -32,7 +32,7 @@
 */
 #ifdef REPHONE_NATIVE_CONSYS
 #include <linux/firmware.h>
-#include <linux/unaligned.h>
+#include "wmt_fw_bounds.h"
 #endif
 #include "osal_typedef.h"
 #include "osal.h"
@@ -598,27 +598,28 @@ INT32 wmt_ctrl_stp_open(P_WMT_CTRL_DATA pWmtCtrlData)
 INT32 wmt_ctrl_patch_search(P_WMT_CTRL_DATA pWmtCtrlData)
 {
 #ifdef REPHONE_NATIVE_CONSYS
- const struct firmware *fw;
- P_WMT_PATCH_INFO info;
- int ret;
- const char *name = "rephone/soc1_0_patch_mcu_1a_1_hdr.bin";
- ret = request_firmware_direct(&fw, name, NULL);
- if (ret) return ret;
- if (fw->size <= 28 || fw->size > 0x7000 || memcmp(fw->data + 16, "ALPS", 4) ||
-     get_unaligned_be16(fw->data + 20) != 0x8a00 ||
-     get_unaligned_be16(fw->data + 22) != 0x8a00 ||
-     get_unaligned_le32(fw->data + 24) != 0x0001c011) {
-  release_firmware(fw);return -EINVAL;
- }
- release_firmware(fw);
- if (gDevWmt.pWmtPatchInfo) return -EBUSY;
- info = kzalloc(sizeof(*info), GFP_KERNEL);
- if (!info) return -ENOMEM;
- info->dowloadSeq = 1;
- info->addRess[1] = 0xc0;info->addRess[2] = 1;
- strscpy(info->patchName, name, sizeof(info->patchName));
- gDevWmt.pWmtPatchInfo = info;gDevWmt.patchNum = 1;
- return 0;
+	/* Sequence, target address and path of the only MT6768 MCU patch. */
+	static WMT_PATCH_INFO info = {
+		1,
+		{ 0, 0xc0, 1, 0 },
+		WMT_NATIVE_MCU_IMAGE,
+	};
+	const struct firmware *fw __free(firmware) = NULL;
+	int ret;
+
+	if (wmt_lib_get_patch_info())
+		return -EBUSY;
+
+	/* Fail early on first power-on, before committing to this descriptor. */
+	ret = request_firmware_direct(&fw, WMT_NATIVE_MCU_IMAGE, NULL);
+	if (ret)
+		return ret;
+	if (!wmt_native_patch_valid(fw->data, fw->size))
+		return -EINVAL;
+
+	wmt_lib_set_patch_info(&info);
+	wmt_lib_set_patch_num(1);
+	return 0;
 #else
 	P_DEV_WMT pDev = &gDevWmt;	/* single instance */
 	INT32 iRet;

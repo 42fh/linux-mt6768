@@ -3200,12 +3200,12 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 {
 	int iRet;
 	P_WMT_PATCH patchHdr = NULL;
-	PUINT8 pBuf = NULL;
+	PUINT8 pBuf;
 	PUINT8 pPatchBuf = NULL;
 #ifndef REPHONE_NATIVE_CONSYS
 	PUINT8 patchBuildTimeAddr;
 #endif
-	UINT32 patchSize;
+	u32 patchSize;
 	PINT8 cDataTime = NULL;
 	UINT16 u2HwVer = 0;
 	UINT16 u2SwVer = 0;
@@ -3251,6 +3251,13 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 	/* patch file with header:
 	 * |<-patch header: 28 Bytes->|<-patch body: X Bytes ----->|
 	 */
+#ifdef REPHONE_NATIVE_CONSYS
+	/* The descriptor is cached, but each download requests a fresh image. */
+	if (!wmt_native_patch_valid(pBuf, patchSize)) {
+		iRet = -EINVAL;
+		goto done;
+	}
+#endif
 	if (patchSize <= sizeof(WMT_PATCH)) {
 		iRet = -EINVAL;
 		goto done;
