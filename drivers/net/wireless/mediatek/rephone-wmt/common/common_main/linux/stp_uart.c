@@ -39,6 +39,7 @@
 
 
 #include "stp_exp.h"
+#include "wmt_dev.h"
 
 #define N_MTKSTP              (15 + 1)	/* refer to linux tty.h use N_HCI. */
 

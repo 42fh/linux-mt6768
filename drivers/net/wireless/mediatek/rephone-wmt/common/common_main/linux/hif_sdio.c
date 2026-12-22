@@ -42,6 +42,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/proc_fs.h>
 #include "hif_sdio.h"
+#include "wmt_dev.h"
 #include "wmt_gpio.h"
 /* #include "hif_sdio_chrdev.h" */
 #include <connectivity_build_in_adapter.h>

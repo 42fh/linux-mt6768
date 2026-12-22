@@ -47,6 +47,7 @@
 #include "stp_dbg.h"
 #include "wmt_lib.h"
 #include "wmt_exp.h"
+#include "wmt_dev.h"
 
 /*******************************************************************************
 *                              C O N S T A N T S
