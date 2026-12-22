@@ -62,3 +62,21 @@ required:
   - memory-region-names
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6768-infracfg-ao.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    remoteproc@10500000 {
+        compatible = "mediatek,mt6768-scp-sensorhub";
+        reg = <0x10500000 0x80000>,
+              <0x105c0000 0x3000>,
+              <0x105c4000 0x1000>;
+        reg-names = "tcm", "cfg", "clocks";
+        interrupts = <GIC_SPI 205 IRQ_TYPE_LEVEL_HIGH>;
+        clocks = <&infracfg_ao CLK_INFRA_SCP_CORE>;
+        memory-region = <&scp_staging>, <&scp_shared>;
+        memory-region-names = "staging", "shared";
+        mediatek,infracfg = <&infracfg_ao>;
+    };
