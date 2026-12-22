@@ -171,7 +171,7 @@ static inline int mtk_ddp_comp_handoff(struct mtk_ddp_comp *comp)
 
 static inline void mtk_ddp_comp_handoff_abort(struct mtk_ddp_comp *comp)
 {
-	if (comp->funcs && comp->funcs->handoff_abort)
+	if (comp && comp->funcs && comp->funcs->handoff_abort)
 		comp->funcs->handoff_abort(comp->dev);
 }
 

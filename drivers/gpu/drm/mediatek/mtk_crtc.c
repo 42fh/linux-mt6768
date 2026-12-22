@@ -999,6 +999,22 @@ static void mtk_crtc_native_vblank_off(struct mtk_crtc *mtk_crtc)
 	mutex_lock(&mtk_crtc->hw_lock);
 }
 
+static struct mtk_ddp_comp *mtk_crtc_native_dsi(struct mtk_crtc *mtk_crtc)
+{
+	unsigned int i;
+
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
+
+		/* The optional output slot is empty until the first modeset. */
+		if (comp && comp->id == DDP_COMPONENT_DSI0 &&
+		    of_property_read_bool(comp->dev->of_node, "gigaset,native-scanout-handoff"))
+			return comp;
+	}
+
+	return NULL;
+}
+
 /* Returns zero for the ordinary path, one after native stop, or an error. */
 static int mtk_crtc_native_disable(struct mtk_crtc *mtk_crtc,
 				 struct drm_atomic_commit *state)
@@ -1007,20 +1023,14 @@ static int mtk_crtc_native_disable(struct mtk_crtc *mtk_crtc,
 		DDP_COMPONENT_OVL0, DDP_COMPONENT_OVL_2L0,
 		DDP_COMPONENT_RDMA0, DDP_COMPONENT_DSI0,
 	};
-	struct mtk_ddp_comp *dsi = NULL;
+	struct mtk_ddp_comp *dsi;
 	struct drm_atomic_commit *held;
 	const char *stage = "pipeline";
 	int component = -1;
 	unsigned int i;
 	int ret;
 
-	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
-		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
-
-		if (comp->id == DDP_COMPONENT_DSI0 &&
-		    of_property_read_bool(comp->dev->of_node, "gigaset,native-scanout-handoff"))
-			dsi = comp;
-	}
+	dsi = mtk_crtc_native_dsi(mtk_crtc);
 	if (!dsi)
 		return 0;
 	mutex_lock(&mtk_crtc->hw_lock);
@@ -1287,20 +1297,11 @@ DEFINE_SHOW_ATTRIBUTE(mtk_crtc_native_snapshot);
 
 static int mtk_crtc_late_register(struct drm_crtc *crtc)
 {
-	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
-	int i;
+	if (mtk_crtc_native_dsi(to_mtk_crtc(crtc)))
+		debugfs_create_file("rephone_native_snapshot", 0400,
+				    crtc->debugfs_entry, crtc,
+				    &mtk_crtc_native_snapshot_fops);
 
-	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
-		struct mtk_ddp_comp *comp = mtk_crtc->ddp_comp[i];
-
-		if (comp->id == DDP_COMPONENT_DSI0 &&
-		    of_property_read_bool(comp->dev->of_node, "gigaset,native-scanout-handoff")) {
-			debugfs_create_file("rephone_native_snapshot", 0400,
-					    crtc->debugfs_entry, crtc,
-					    &mtk_crtc_native_snapshot_fops);
-			break;
-		}
-	}
 	return 0;
 }
 
