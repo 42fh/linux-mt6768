@@ -66,3 +66,26 @@ required:
   - pinctrl-1
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/power/mediatek,mt6768-power-controller.h>
+    #include <dt-bindings/reset/mediatek,mt6768-wdt.h>
+
+    connectivity@18002000 {
+        compatible = "mediatek,mt6768-consys-diagnostic";
+        reg = <0x18002000 0x1000>, <0x180b1000 0x1000>;
+        reg-names = "mcu", "misc-off";
+        clocks = <&clk26m>;
+        clock-names = "reference";
+        memory-region = <&conn_firmware>;
+        pinctrl-0 = <&conn_active>;
+        pinctrl-1 = <&conn_sleep>;
+        pinctrl-names = "active", "sleep";
+        power-domains = <&spm MT6768_POWER_DOMAIN_CONN>;
+        resets = <&watchdog MT6768_TOPRGU_CONN_MCU_RST>;
+        reset-names = "mcu";
+        vcn18-supply = <&mt6358_vcn18_reg>;
+        vcn28-supply = <&mt6358_vcn28_reg>;
+        vcn33-supply = <&mt6358_vcn33_reg>;
+    };
