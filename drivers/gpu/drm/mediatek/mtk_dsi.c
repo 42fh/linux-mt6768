@@ -232,6 +232,7 @@ struct mtk_dsi {
 	struct mtk_phy_timing phy_timing;
 	int refcount;
 	struct rephone_native_handoff *rephone_handoff;
+	bool bridge_powered;
 	bool enabled;
 	bool lanes_ready;
 	bool shutdown_failed;
@@ -772,6 +773,8 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	int ret;
 	u32 bit_per_pixel, words[3];
 
+	lockdep_assert_held(&dsi->transfer_lock);
+
 	if (dsi->shutdown_failed)
 		return -EIO;
 
@@ -915,15 +918,16 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 {
 	int ret;
 
-	mutex_lock(&dsi->transfer_lock);
+	lockdep_assert_held(&dsi->transfer_lock);
+
 	if (dsi->shutdown_failed)
-		goto unlock;
+		return;
 	if (WARN_ON(dsi->refcount == 0))
-		goto unlock;
+		return;
 
 	if (dsi->refcount > 1) {
 		dsi->refcount--;
-		goto unlock;
+		return;
 	}
 
 	/*
@@ -940,7 +944,7 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 			dsi->shutdown_failed = true;
 			dev_err(dsi->host.dev, "Native DSI stop failed: %d\n", ret);
 			rephone_native_handoff_abort(dsi->rephone_handoff);
-			goto unlock;
+			return;
 		}
 	} else {
 		mtk_dsi_stop(dsi);
@@ -964,8 +968,6 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 	rephone_native_handoff_put(dsi->rephone_handoff);
 
 	dsi->lanes_ready = false;
-unlock:
-	mutex_unlock(&dsi->transfer_lock);
 }
 
 static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
@@ -983,9 +985,7 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
 
 static void mtk_output_dsi_disable(struct mtk_dsi *dsi)
 {
-	if (!dsi->enabled)
-		return;
-
+	guard(mutex)(&dsi->transfer_lock);
 	dsi->enabled = false;
 }
 
@@ -1022,10 +1022,9 @@ static void mtk_dsi_bridge_atomic_enable(struct drm_bridge *bridge,
 {
 	struct mtk_dsi *dsi = bridge_to_dsi(bridge);
 
-	if (dsi->refcount == 0)
-		return;
-
-	mtk_output_dsi_enable(dsi);
+	guard(mutex)(&dsi->transfer_lock);
+	if (dsi->bridge_powered)
+		mtk_output_dsi_enable(dsi);
 }
 
 static void mtk_dsi_bridge_atomic_pre_enable(struct drm_bridge *bridge,
@@ -1035,6 +1034,15 @@ static void mtk_dsi_bridge_atomic_pre_enable(struct drm_bridge *bridge,
 	struct drm_device *drm = bridge->dev;
 	int ret;
 
+	guard(mutex)(&dsi->transfer_lock);
+
+	/*
+	 * The CRTC starts the DDP path before the bridge chain. Its enable
+	 * hook cannot propagate errors, so don't restart DSI on a failed path.
+	 */
+	if (!dsi->refcount)
+		return;
+
 	ret = mtk_dsi_poweron(dsi);
 	if (ret < 0) {
 		drm_err(drm, "failed to power on dsi\n");
@@ -1042,6 +1050,7 @@ static void mtk_dsi_bridge_atomic_pre_enable(struct drm_bridge *bridge,
 		return;
 	}
 
+	dsi->bridge_powered = true;
 	mtk_dsi_lane_ready(dsi);
 	if (!(dsi->mode_flags & MIPI_DSI_MODE_LPM))
 		mtk_dsi_clk_hs_mode(dsi, 1);
@@ -1052,6 +1061,11 @@ static void mtk_dsi_bridge_atomic_post_disable(struct drm_bridge *bridge,
 {
 	struct mtk_dsi *dsi = bridge_to_dsi(bridge);
 
+	guard(mutex)(&dsi->transfer_lock);
+	if (!dsi->bridge_powered)
+		return;
+
+	dsi->bridge_powered = false;
 	mtk_dsi_poweroff(dsi);
 }
 
@@ -1169,6 +1183,7 @@ void mtk_dsi_ddp_handoff_abort(struct device *dev)
 {
 	struct mtk_dsi *dsi = dev_get_drvdata(dev);
 
+	guard(mutex)(&dsi->transfer_lock);
 	rephone_native_handoff_abort(dsi->rephone_handoff);
 }
 
@@ -1176,6 +1191,7 @@ int mtk_dsi_ddp_start(struct device *dev)
 {
 	struct mtk_dsi *dsi = dev_get_drvdata(dev);
 
+	guard(mutex)(&dsi->transfer_lock);
 	return mtk_dsi_poweron(dsi);
 }
 
@@ -1183,6 +1199,7 @@ void mtk_dsi_ddp_stop(struct device *dev)
 {
 	struct mtk_dsi *dsi = dev_get_drvdata(dev);
 
+	guard(mutex)(&dsi->transfer_lock);
 	mtk_dsi_poweroff(dsi);
 }
 
