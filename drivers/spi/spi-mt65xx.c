@@ -1172,6 +1172,30 @@ static const struct spi_controller_mem_caps mtk_spi_mem_caps = {
 	.per_op_freq = true,
 };
 
+static void mtk_spi_disable_clks(struct mtk_spi *mdata)
+{
+	if (mdata->dev_comp->no_need_unprepare) {
+		clk_disable(mdata->spi_clk);
+		clk_disable(mdata->spi_hclk);
+	} else {
+		clk_disable_unprepare(mdata->spi_clk);
+		clk_disable_unprepare(mdata->spi_hclk);
+	}
+}
+
+static void mtk_spi_release_clks(void *data)
+{
+	struct mtk_spi *mdata = data;
+
+	if (!IS_ENABLED(CONFIG_PM)) {
+		clk_disable(mdata->spi_clk);
+		clk_disable(mdata->spi_hclk);
+	}
+
+	clk_unprepare(mdata->spi_clk);
+	clk_unprepare(mdata->spi_hclk);
+}
+
 static int mtk_spi_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1286,12 +1310,14 @@ static int mtk_spi_probe(struct platform_device *pdev)
 
 	mdata->spi_clk_hz = clk_get_rate(mdata->spi_clk);
 
-	if (mdata->dev_comp->no_need_unprepare) {
-		clk_disable(mdata->spi_clk);
-		clk_disable(mdata->spi_hclk);
-	} else {
-		clk_disable_unprepare(mdata->spi_clk);
-		clk_disable_unprepare(mdata->spi_hclk);
+	if (IS_ENABLED(CONFIG_PM))
+		mtk_spi_disable_clks(mdata);
+
+	/* Drop votes held across transfers on probe failure and unbind. */
+	if (!IS_ENABLED(CONFIG_PM) || mdata->dev_comp->no_need_unprepare) {
+		ret = devm_add_action_or_reset(dev, mtk_spi_release_clks, mdata);
+		if (ret)
+			return ret;
 	}
 
 	if (mdata->dev_comp->need_pad_sel) {
@@ -1354,14 +1380,8 @@ static void mtk_spi_remove(struct platform_device *pdev)
 	pm_runtime_disable(&pdev->dev);
 	pm_runtime_put_noidle(&pdev->dev);
 
-	if (IS_ENABLED(CONFIG_PM) && ret >= 0) {
-		clk_disable_unprepare(mdata->spi_clk);
-		clk_disable_unprepare(mdata->spi_hclk);
-	} else if (mdata->dev_comp->no_need_unprepare) {
-		/* These clocks stay prepared from probe even if enable failed. */
-		clk_unprepare(mdata->spi_clk);
-		clk_unprepare(mdata->spi_hclk);
-	}
+	if (IS_ENABLED(CONFIG_PM) && ret >= 0)
+		mtk_spi_disable_clks(mdata);
 }
 
 static int mtk_spi_suspend(struct device *dev)
@@ -1421,13 +1441,7 @@ static int mtk_spi_runtime_suspend(struct device *dev)
 	struct spi_controller *host = dev_get_drvdata(dev);
 	struct mtk_spi *mdata = spi_controller_get_devdata(host);
 
-	if (mdata->dev_comp->no_need_unprepare) {
-		clk_disable(mdata->spi_clk);
-		clk_disable(mdata->spi_hclk);
-	} else {
-		clk_disable_unprepare(mdata->spi_clk);
-		clk_disable_unprepare(mdata->spi_hclk);
-	}
+	mtk_spi_disable_clks(mdata);
 
 	return 0;
 }
