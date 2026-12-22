@@ -3385,26 +3385,46 @@ static int enumerate(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 	}
 	return 0;
 }
+
+static u32 coded_format(const struct decoder_client *c)
+{
+	if (c->use_vp9)
+		return V4L2_PIX_FMT_VP9_FRAME;
+	if (c->use_hevc)
+		return V4L2_PIX_FMT_HEVC_SLICE;
+	return V4L2_PIX_FMT_H264_SLICE;
+}
+
 static int sizes(struct file *file, void *priv, struct v4l2_frmsizeenum *f)
 {
-	if (vp9 && f->pixel_format == V4L2_PIX_FMT_VP9_FRAME) {
+	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
+						struct decoder_client, ctx.handle);
+	u32 coded = f->pixel_format;
+
+	/* Only NV12 is available with every coded format. */
+	if (coded == V4L2_PIX_FMT_NV12) {
+		coded = coded_format(c);
+	} else if (coded == V4L2_PIX_FMT_MM21 || coded == V4L2_PIX_FMT_YUV420) {
+		if (c->use_hevc || c->use_vp9)
+			return -EINVAL;
+		coded = V4L2_PIX_FMT_H264_SLICE;
+	}
+
+	if (vp9 && coded == V4L2_PIX_FMT_VP9_FRAME) {
 		if (f->index)
 			return -EINVAL;
 		f->type = V4L2_FRMSIZE_TYPE_DISCRETE;
 		f->discrete = (struct v4l2_frmsize_discrete){ 1280, 720 };
 		return 0;
 	}
-	if (hevc && f->pixel_format == V4L2_PIX_FMT_HEVC_SLICE) {
+	if (hevc && coded == V4L2_PIX_FMT_HEVC_SLICE) {
 		if (f->index >= ARRAY_SIZE(hevc_sizes))
 			return -EINVAL;
 		f->type = V4L2_FRMSIZE_TYPE_DISCRETE;
 		f->discrete = hevc_sizes[f->index];
 		return 0;
 	}
-	if (f->index || (f->pixel_format != V4L2_PIX_FMT_H264_SLICE &&
-			 f->pixel_format != V4L2_PIX_FMT_MM21 &&
-			 f->pixel_format != V4L2_PIX_FMT_NV12 &&
-			 f->pixel_format != V4L2_PIX_FMT_YUV420))
+	if (f->index || coded != V4L2_PIX_FMT_H264_SLICE)
 		return -EINVAL;
 	f->type = V4L2_FRMSIZE_TYPE_STEPWISE;
 	f->stepwise = (struct v4l2_frmsize_stepwise){
@@ -3413,7 +3433,7 @@ static int sizes(struct file *file, void *priv, struct v4l2_frmsizeenum *f)
 		.step_width = 16,
 		.min_height = 128,
 		.max_height = 1088,
-		.step_height = 16,
+		.step_height = f->pixel_format == V4L2_PIX_FMT_MM21 ? 32 : 16,
 	};
 	return 0;
 }
@@ -3526,9 +3546,7 @@ static int get_output(struct file *file, void *priv, struct v4l2_format *f)
 	struct decoder_client *c = container_of(file_to_v4l2_fh(file),
 						struct decoder_client, ctx.handle);
 
-	f->fmt.pix_mp.pixelformat = c->use_vp9 ? V4L2_PIX_FMT_VP9_FRAME :
-				     c->use_hevc ? V4L2_PIX_FMT_HEVC_SLICE :
-						 V4L2_PIX_FMT_H264_SLICE;
+	f->fmt.pix_mp.pixelformat = coded_format(c);
 	f->fmt.pix_mp.xfer_func = c->ctx.xfer_func;
 	f->fmt.pix_mp.quantization = c->ctx.quantization;
 	f->fmt.pix_mp.ycbcr_enc = c->ctx.ycbcr_enc;
