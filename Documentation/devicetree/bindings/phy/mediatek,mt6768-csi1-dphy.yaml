@@ -10,9 +10,9 @@ maintainers:
   - 42fh <telefax-coeval-2m@icloud.com>
 
 description: |
-  CSI0, CSI1 and CSI2 four-data-lane D-PHY receivers. Analog banks also contain clock gates, so the
-  PHY accesses the existing syscon providers instead of overlapping MMIO
-  mappings. The global analog control register resides in the CSI0A bank.
+  CSI0, CSI1 and CSI2 each have a four-data-lane D-PHY receiver.
+  Each receiver shares two analog register banks with its clock gates.
+  The global analog control register resides in the CSI0A bank.
 
 properties:
   compatible:
@@ -20,19 +20,25 @@ properties:
       - mediatek,mt6768-csi0-dphy
       - mediatek,mt6768-csi1-dphy
       - mediatek,mt6768-csi2-dphy
+
   '#phy-cells':
     const: 0
+
   mediatek,ana-a-syscon:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: Port A analog and clock syscon
+
   mediatek,ana-b-syscon:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: Port B analog and clock syscon
+
   mediatek,global-syscon:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: CSI0A syscon containing global analog control
+
   clocks:
     maxItems: 4
+
   clock-names:
     items:
       - const: csr-a
@@ -50,3 +56,23 @@ required:
   - clock-names
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6768-apmixedsys.h>
+    #include <dt-bindings/clock/mediatek,mt6768-mipi1a.h>
+    #include <dt-bindings/clock/mediatek,mt6768-mipi1b.h>
+
+    csi1-phy {
+        compatible = "mediatek,mt6768-csi1-dphy";
+        #phy-cells = <0>;
+        clocks = <&mipi_rx_csi1a CLK_MIPI1A_CSR_CSI_EN_1A>,
+                 <&mipi_rx_csi1b CLK_MIPI1B_CSR_CSI_EN_1B>,
+                 <&apmixedsys CLK_APMIXED_MIPIC0_26M>,
+                 <&apmixedsys CLK_APMIXED_MIPIC1_26M>;
+        clock-names = "csr-a", "csr-b", "csi0-26m", "csi1-26m";
+        mediatek,ana-a-syscon = <&mipi_rx_csi1a>;
+        mediatek,ana-b-syscon = <&mipi_rx_csi1b>;
+        mediatek,global-syscon = <&mipi_rx_csi0a>;
+    };
+...
