@@ -31,3 +31,23 @@ required:
   - led
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/leds/common.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        led-controller@63 {
+            compatible = "awinic,aw36518";
+            reg = <0x63>;
+
+            led {
+                color = <LED_COLOR_ID_WHITE>;
+                function = LED_FUNCTION_TORCH;
+                led-max-microamp = <25000>;
+            };
+        };
+    };
