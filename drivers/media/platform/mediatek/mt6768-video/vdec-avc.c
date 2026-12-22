@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
-#include <dt-bindings/clock/mediatek,mt6768-vdecsys.h>
-#include <media/v4l2-event.h>
-/* MT6768 Rephone: one guarded H.264 picture per request.
- * See codec-fifo.md for local driver evidence and guard conditions.
+/*
+ * MT6768 stateless decoder. Each request describes one picture.
+ * The H.264 path checks a fixed prefix before staging the request.
  */
+#include <dt-bindings/clock/mediatek,mt6768-vdecsys.h>
+#include <linux/cacheflush.h>
+#include <linux/completion.h>
 #include <linux/crc32.h>
-#include <linux/dma-buf.h>
-MODULE_IMPORT_NS("DMA_BUF");
 #include <linux/delay.h>
+#include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
+#include <linux/fs.h>
+#include <linux/highmem.h>
 #include <linux/interrupt.h>
 #include <linux/iommu.h>
 #include <linux/iopoll.h>
@@ -19,6 +22,23 @@ MODULE_IMPORT_NS("DMA_BUF");
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
+#include <linux/suspend.h>
+#include <linux/unaligned.h>
+#include <linux/vmalloc.h>
+
+#include <media/media-device.h>
+#include <media/v4l2-ctrls.h>
+#include <media/v4l2-device.h>
+#include <media/v4l2-event.h>
+#include <media/v4l2-ioctl.h>
+#include <media/v4l2-mem2mem.h>
+#include <media/videobuf2-dma-contig.h>
+
+#include "codec-dma.h"
+#include "vdec-core.h"
+#include "vdec-hevc-hw.h"
+#include "vdec-hevc-slice.h"
+#include "vdec-vp9-hw.h"
 
 static const struct kernel_param_ops read_count = {
 	.get = param_get_uint,
@@ -168,21 +188,6 @@ REPORT(issued);
 
 static unsigned int action;
 
-#include <linux/unaligned.h>
-#include <linux/suspend.h>
-#include <media/v4l2-device.h>
-#include <media/v4l2-ctrls.h>
-#include <media/v4l2-ioctl.h>
-#include <media/v4l2-mem2mem.h>
-#include <media/videobuf2-dma-contig.h>
-#include <media/media-device.h>
-
-#include "vdec-core.h"
-#include "codec-dma.h"
-#include "vdec-hevc-slice.h"
-#include "vdec-hevc-hw.h"
-#include "vdec-vp9-hw.h"
-
 static bool vp9;
 module_param(vp9, bool, 0400);
 MODULE_PARM_DESC(vp9, "Enable experimental resilient VP9 profile 0 requests");
@@ -289,9 +294,7 @@ static int chroma_qp, second_qp;
 	(VW == 320 && VH <= 192 ? \
 		 SZ_256K :        \
 		 2 * FIFO_BYTES + ALIGN(PICTURE, SZ_4K) + SZ_4K)
-#include <linux/vmalloc.h>
-#include <linux/highmem.h>
-#include <asm/cacheflush.h>
+
 REPORT(ref_us);
 REPORT(clear_us);
 REPORT(prepare_us);
@@ -1258,11 +1261,9 @@ static void check_lists(struct decoder_client *dc, void __iomem *b)
 	list_errors += readl(b + AVC + 0xa4) != FRAME_NUM;
 	list_errors += !!readl(b + AVC + 0x228);
 }
+
 static void sample_bus(void);
-/* UART handset only, one fixed progressive IDR, non-UFO. No caller-supplied DMA data. */
-#include <linux/file.h>
-#include <linux/fs.h>
-#include <linux/completion.h>
+
 REPORT(armed);
 REPORT(command);
 REPORT(frame_gate);
@@ -4185,5 +4186,7 @@ static struct platform_driver codec_driver = {
 	.remove = unregister_decoder,
 };
 module_platform_driver_probe(codec_driver, register_decoder);
+
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("MT6768 stateless H.264 decoder");
+MODULE_DESCRIPTION("MT6768 stateless H.264, HEVC and VP9 decoder");

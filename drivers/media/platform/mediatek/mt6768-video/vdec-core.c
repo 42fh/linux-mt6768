@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Common MT6768 decoder transaction and stream DMA lifetime. */
 #include <dt-bindings/clock/mediatek,mt6768-vdecsys.h>
+#include <linux/cacheflush.h>
 #include <linux/delay.h>
 #include <linux/highmem.h>
-#include <linux/pm_runtime.h>
 #include <linux/interrupt.h>
 #include <linux/iommu.h>
 #include <linux/irq.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of_platform.h>
+#include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/vmalloc.h>
-#include <asm/cacheflush.h>
 
-#include "codec-owner.h"
 #include "codec-dma.h"
+#include "codec-owner.h"
 #include "vdec-core.h"
 
 struct vdec_hw vdec;

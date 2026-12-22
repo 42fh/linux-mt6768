@@ -24,7 +24,7 @@ config VIDEO_MEDIATEK_MT6768_CAMERA
 	  front, main and macro cameras of the Gigaset Rephone.
 
 config VIDEO_MEDIATEK_MT6768_H264
-	tristate "MediaTek MT6768 H.264 (Rephone development only)"
+	tristate "MediaTek MT6768 video codecs (Rephone development only)"
 	depends on m && ARM64 && ARM64_4K_PAGES && ARCH_MEDIATEK
 	depends on VIDEO_DEV && V4L_MEM2MEM_DRIVERS && OF && PM
 	depends on MTK_IOMMU && MTK_SMI
@@ -34,7 +34,11 @@ config VIDEO_MEDIATEK_MT6768_H264
 	select MEDIA_CONTROLLER
 	select CRC32
 	help
-	  Build the local Rephone H.264 encoder and stateless decoder.
-	  Both engines share a hardware exclusion lock. Load venc-m2m
-	  before vdec-fifo. This development pair is restricted to the
-	  UART test device. Leave disabled on other systems.
+	  Build the Rephone V4L2 encoder and stateless decoder. Both
+	  support H.264 and share a hardware exclusion lock. Load
+	  venc-m2m before vdec-fifo. The hevc module parameter enables
+	  experimental HEVC support on each engine. The decoder also
+	  accepts a vp9 parameter for experimental VP9 requests.
+
+	  This development pair is restricted to the UART test device.
+	  Leave disabled on other systems.

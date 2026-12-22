@@ -1450,17 +1450,17 @@ static int verify_stop(struct device *larb, struct iommu_domain *dom,
 	return 0;
 }
 
+DEFINE_MUTEX(rephone_codec_iova_lock);
+EXPORT_SYMBOL_GPL(rephone_codec_iova_lock);
+
+static struct vb2_mem_ops codec_memops __ro_after_init;
+
 /*
  * The DMA allocator may reuse an IOVA as soon as unmap returns. VB2
  * allocates MMAP planes outside codec_lock, including during another
  * client's teardown. Keep these allocations out of both post-unmap
  * checks without making queue setup wait for a whole frame.
  */
-DEFINE_MUTEX(rephone_codec_iova_lock);
-EXPORT_SYMBOL_GPL(rephone_codec_iova_lock);
-
-static struct vb2_mem_ops codec_memops __ro_after_init;
-
 static void *codec_alloc(struct vb2_buffer *vb, struct device *dev,
 			 unsigned long size)
 {
@@ -1474,12 +1474,13 @@ const struct vb2_mem_ops *rephone_codec_memops(void)
 }
 EXPORT_SYMBOL_GPL(rephone_codec_memops);
 
-/* VENC owns the lock. The VDEC symbol dependency pins its lifetime.
+/*
+ * VENC owns the lock. The VDEC symbol dependency pins its lifetime.
  * Never issue another job on either engine after an uncertain drain.
  */
-
 static DEFINE_MUTEX(codec_lock);
 static bool codec_blocked;
+
 int rephone_codec_enter(void)
 {
 	mutex_lock(&codec_lock);
@@ -2048,7 +2049,7 @@ static int prepare_storage(struct picture_storage **slot, u32 size)
 		return 0;
 	free_storage(p);
 	*slot = NULL;
-	p = kzalloc(sizeof(*p), GFP_KERNEL);
+	p = kzalloc_obj(*p);
 	if (!p)
 		return -ENOMEM;
 	p->cpu = vmalloc(size);
@@ -2738,6 +2739,7 @@ static int try_format(struct file *file, void *priv, struct v4l2_format *f)
 static void codec_controls(struct encoder_client *ec)
 {
 	struct v4l2_ctrl *ctrl;
+
 	list_for_each_entry(ctrl, &ec->controls.ctrls, node) {
 		switch (ctrl->id) {
 		case V4L2_CID_MPEG_VIDEO_H264_PROFILE:
@@ -2770,9 +2772,10 @@ static int set_format(struct file *file, void *priv, struct v4l2_format *f)
 		const struct picture_mode *old = ec->mode;
 		bool known = ec->format_known;
 
-		/* A source-only allocation can survive a codec switch at
-         * identical geometry. A capture allocation pins its header size.
-         */
+		/*
+		 * A source-only allocation can survive a codec switch at
+		 * identical geometry. A capture allocation pins its header size.
+		 */
 		if (vb2_is_busy(v4l2_m2m_get_dst_vq(ctx)) ||
 		    (m->g != old->g && vb2_is_busy(v4l2_m2m_get_src_vq(ctx))))
 			return -EBUSY;
@@ -3076,6 +3079,7 @@ static int queues(void *priv, struct vb2_queue *src, struct vb2_queue *dst)
 static bool valid_nal(const struct encoder_client *ec, const u8 *nal)
 {
 	u8 type;
+
 	if (!ec->use_hevc)
 		return (nal[4] & 31) == (frame_index ? 1 : 5);
 	if (produced < 7 || nal[4] & 0x81 || nal[5] != 1)
