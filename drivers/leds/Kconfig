@@ -152,7 +152,7 @@ config LEDS_AW200XX
 
 config LEDS_AW2016
 	tristate "LED support for Awinic AW2016"
-	depends on I2C
+	depends on LEDS_CLASS && I2C
 	select REGMAP_I2C
 	help
 	  Enable support for the Awinic AW2016 I2C indicator LED controller.
@@ -162,7 +162,7 @@ config LEDS_AW2016
 
 config LEDS_AW36518
 	tristate "Torch support for Awinic AW36518"
-	depends on I2C
+	depends on LEDS_CLASS && I2C
 	select REGMAP_I2C
 	help
 	  Enable continuous torch support for the Awinic AW36518 I2C LED
