@@ -775,8 +775,12 @@ config CHARGER_MT5725
 	depends on I2C && GPIOLIB
 	select REGMAP_I2C
 	help
-	  Report the Maxic MT5725 wireless receiver status and output
-	  telemetry through the power supply subsystem.
+	  Enable the Maxic MT5725 Qi wireless power receiver. The driver
+	  uses a GPIO to report the online state and reads the output
+	  voltage and current over I2C while the receiver is online.
+
+	  To compile this driver as a module, choose M here. The module
+	  will be called mt5725-wireless.
 
 config CHARGER_MT6370
 	tristate "MediaTek MT6370 Charger Driver"
