@@ -94,9 +94,8 @@ unsigned int wlan_ring_overwrite_prepare(unsigned int sz, struct wlan_ring_segme
 	return seg->remain;
 }
 
-void __wlan_ring_segment_prepare(unsigned int from, unsigned int sz,
-						struct wlan_ring_segment *seg,
-						struct wlan_ring *ring)
+static void __wlan_ring_segment_prepare(unsigned int from, unsigned int sz,
+					struct wlan_ring_segment *seg, struct wlan_ring *ring)
 {
 	unsigned int ring_pos = from & (ring->max_size - 1);
 

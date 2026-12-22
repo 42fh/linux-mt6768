@@ -246,7 +246,7 @@ u_int8_t kalIsResetOnEnd(void)
 #endif
 }
 
-void glResetOnEndUpdateFlag(u_int8_t reset_on_end)
+static void glResetOnEndUpdateFlag(u8 reset_on_end)
 {
 	DBGLOG(INIT, TRACE, "reset_on_end: %d\n", reset_on_end);
 	fgIsResetOnEnd = reset_on_end;

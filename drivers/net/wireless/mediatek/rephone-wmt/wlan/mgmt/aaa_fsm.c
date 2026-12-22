@@ -217,8 +217,7 @@ void aaaFsmRunEventStart(IN struct MSG_HDR *prMsgHdr)
 
 #if CFG_SUPPORT_AAA
 
-void aaaFsmRunEventTxReqTimeOut(IN struct ADAPTER *prAdapter,
-		IN unsigned long plParamPtr)
+static void aaaFsmRunEventTxReqTimeOut(IN struct ADAPTER *prAdapter, IN unsigned long plParamPtr)
 {
 	struct STA_RECORD *prStaRec = (struct STA_RECORD *) plParamPtr;
 	struct BSS_INFO *prBssInfo;

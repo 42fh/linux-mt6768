@@ -171,7 +171,7 @@ void scnInit(IN struct ADAPTER *prAdapter)
 	prScanInfo->fgWipsBcnReport = FALSE;
 }	/* end of scnInit() */
 
-void scnFreeAllPendingScanRquests(IN struct ADAPTER *prAdapter)
+static void scnFreeAllPendingScanRquests(IN struct ADAPTER *prAdapter)
 {
 	struct SCAN_INFO *prScanInfo;
 	struct MSG_HDR *prMsgHdr;
@@ -285,8 +285,7 @@ struct BSS_DESC *scanSearchBssDescByBssid(IN struct ADAPTER *prAdapter,
  * @return   TRUE if the bit of the given bitmap is set, FALSE otherwise
  */
 /*----------------------------------------------------------------------------*/
-u_int8_t scanIsBitSet(IN uint32_t bit, IN uint32_t bitMap[],
-		IN uint32_t bitMapSize)
+static u8 scanIsBitSet(IN u32 bit, IN u32 bitMap[], IN u32 bitMapSize)
 {
 	if (bit >= bitMapSize * BITS_OF_BYTE) {
 		log_dbg(SCN, WARN, "bit %u is out of array range(%u bits)\n",
@@ -341,7 +340,7 @@ u_int8_t scan6gPscIsBitSet(IN uint32_t bit, IN uint32_t bitMap[],
  * @return   void
  */
 /*----------------------------------------------------------------------------*/
-void scanSetBit(IN uint32_t bit, OUT uint32_t bitMap[], IN uint32_t bitMapSize)
+static void scanSetBit(IN u32 bit, OUT u32 bitMap[], IN u32 bitMapSize)
 {
 	if (bit >= bitMapSize * BITS_OF_BYTE) {
 		log_dbg(SCN, WARN, "set bit %u to array(%u bits) failed\n",
@@ -1359,8 +1358,8 @@ void scanParsingMBSSIDSubelement(IN struct ADAPTER *prAdapter,
 }
 #endif
 #if (CFG_SUPPORT_WIFI_RNR == 1)
-void scanHandleRnrSsid(IN struct PARAM_SCAN_REQUEST_ADV *prScanRequest,
-	IN struct BSS_DESC *prBssDesc, IN uint8_t ucBssidNum)
+static void scanHandleRnrSsid(IN struct PARAM_SCAN_REQUEST_ADV *prScanRequest,
+			      IN struct BSS_DESC *prBssDesc, IN u8 ucBssidNum)
 {
 	uint8_t i, fgHasEqualSsid = FALSE;
 	struct PARAM_SSID *prSsid;
@@ -1396,8 +1395,7 @@ void scanHandleRnrSsid(IN struct PARAM_SCAN_REQUEST_ADV *prScanRequest,
 	}
 }
 
-uint8_t scanGetRnrChannel(IN struct NEIGHBOR_AP_INFO_FIELD
-						*prNeighborAPInfoField)
+static u8 scanGetRnrChannel(IN struct NEIGHBOR_AP_INFO_FIELD *prNeighborAPInfoField)
 {
 	uint8_t ucRnrChNum;
 	struct ieee80211_channel *prChannel;
@@ -1424,9 +1422,8 @@ uint8_t scanGetRnrChannel(IN struct NEIGHBOR_AP_INFO_FIELD
 	return ucRnrChNum;
 }
 
-void scanProcessRnrChannel(IN uint8_t ucRnrChNum,
-	IN uint16_t u2OpClass,
-	IN struct PARAM_SCAN_REQUEST_ADV *prScanRequest)
+static void scanProcessRnrChannel(IN u8 ucRnrChNum, IN u16 u2OpClass,
+				  IN struct PARAM_SCAN_REQUEST_ADV *prScanRequest)
 {
 	uint8_t i, ucHasSameCh = FALSE;
 #if (CFG_SUPPORT_WIFI_6G == 1)
@@ -1474,7 +1471,7 @@ void scanProcessRnrChannel(IN uint8_t ucRnrChNum,
 	log_dbg(SCN, LOUD, "RnrCh=%d\n", ucRnrChNum);
 }
 
-uint8_t scanValidRnrTbttInfo(IN uint16_t u2TbttInfoLength)
+static u8 scanValidRnrTbttInfo(IN u16 u2TbttInfoLength)
 {
 	uint8_t ucValidInfo;
 
@@ -1497,10 +1494,9 @@ uint8_t scanValidRnrTbttInfo(IN uint16_t u2TbttInfoLength)
 	}
 	return ucValidInfo;
 }
-uint8_t scanSearchBssidInCurrentList(
-	IN struct PARAM_SCAN_REQUEST_ADV *prScanRequest,
-	IN uint8_t aucBSSID[],
-	IN uint8_t ucBssidNum)
+
+static u8 scanSearchBssidInCurrentList(IN struct PARAM_SCAN_REQUEST_ADV *prScanRequest,
+				       IN u8 aucBSSID[], IN u8 ucBssidNum)
 {
 	uint8_t i;
 
@@ -1523,8 +1519,8 @@ uint8_t scanSearchBssidInCurrentList(
  * @return   NULL, if has no space.
  */
 /*----------------------------------------------------------------------------*/
-void scanParsingRnrElement(IN struct ADAPTER *prAdapter,
-	IN struct BSS_DESC *prBssDesc, IN uint8_t *pucIE)
+static void scanParsingRnrElement(IN struct ADAPTER *prAdapter, IN struct BSS_DESC *prBssDesc,
+				  IN u8 *pucIE)
 {
 	uint8_t *pucProfileIE, i = 0, j = 0, ucNewLink = FALSE;
 	uint8_t ucShortSsidOffset, ucBssParamOffset, ucTbttInfoType;
@@ -3501,8 +3497,7 @@ uint32_t scanAddScanResult(IN struct ADAPTER *prAdapter,
 
 }	/* end of scanAddScanResult() */
 
-u_int8_t scanCheckBssIsLegal(IN struct ADAPTER *prAdapter,
-			     struct BSS_DESC *prBssDesc)
+static u8 scanCheckBssIsLegal(IN struct ADAPTER *prAdapter, struct BSS_DESC *prBssDesc)
 {
 	u_int8_t fgAddToScanResult = FALSE;
 	enum ENUM_BAND eBand;

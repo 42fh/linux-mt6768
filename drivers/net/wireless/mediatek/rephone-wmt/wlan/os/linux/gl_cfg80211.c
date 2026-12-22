@@ -1263,9 +1263,9 @@ void mtk_cfg80211_abort_scan(struct wiphy *wiphy,
 		DBGLOG(REQ, ERROR, "wlanoidAbortScan fail 0x%x\n", rStatus);
 }
 
-int wlanParseAkmSuites(uint32_t *au4AkmSuites, uint32_t u4AkmSuitesCount,
-	uint32_t u4WpaVersion, enum ENUM_PARAM_AUTH_MODE *prAuthMode,
-	uint32_t *pu4AkmSuite, struct IEEE_802_11_MIB *prMib)
+static int wlanParseAkmSuites(u32 *au4AkmSuites, u32 u4AkmSuitesCount, u32 u4WpaVersion,
+			      enum ENUM_PARAM_AUTH_MODE *prAuthMode, u32 *pu4AkmSuite,
+			      struct IEEE_802_11_MIB *prMib)
 {
 	enum ENUM_PARAM_AUTH_MODE eOriAuthMode = *prAuthMode;
 	uint8_t i, j;
@@ -2599,10 +2599,10 @@ int mtk_cfg80211_cancel_remain_on_channel(
 	return i4Rslt;
 }
 
-int _mtk_cfg80211_mgmt_tx(struct wiphy *wiphy,
-		struct wireless_dev *wdev, struct ieee80211_channel *chan,
-		bool offchan, unsigned int wait, const u8 *buf, size_t len,
-		bool no_cck, bool dont_wait_for_ack, u64 *cookie)
+static int _mtk_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+				 struct ieee80211_channel *chan, bool offchan, unsigned int wait,
+				 const u8 *buf, size_t len, bool no_cck, bool dont_wait_for_ack,
+				 u64 *cookie)
 {
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *) NULL;
 	int32_t i4Rslt = -EINVAL;
@@ -7335,7 +7335,7 @@ int32_t mtk_cfg80211_process_str_cmd(IN struct wiphy *wiphy,
 
 #if (CFG_SUPPORT_SINGLE_SKU == 1)
 
-enum regd_state regd_state_machine(IN struct regulatory_request *pRequest)
+static enum regd_state regd_state_machine(IN struct regulatory_request *pRequest)
 {
 	switch (pRequest->initiator) {
 	case NL80211_REGDOM_SET_BY_USER:
@@ -7376,9 +7376,8 @@ enum regd_state regd_state_machine(IN struct regulatory_request *pRequest)
 }
 
 
-void
-mtk_apply_custom_regulatory(IN struct wiphy *pWiphy,
-			    IN const struct ieee80211_regdomain *pRegdom)
+static void mtk_apply_custom_regulatory(IN struct wiphy *pWiphy,
+					IN const struct ieee80211_regdomain *pRegdom)
 {
 	u32 band_idx, ch_idx;
 	struct ieee80211_supported_band *sband;
@@ -7804,8 +7803,7 @@ int mtk_IsP2PNetDevice(struct GLUE_INFO *prGlueInfo,
  *
  */
 /*----------------------------------------------------------------------------*/
-int mtk_init_sta_role(struct ADAPTER *prAdapter,
-		      struct net_device *ndev)
+static int mtk_init_sta_role(struct ADAPTER *prAdapter, struct net_device *ndev)
 {
 	struct NETDEV_PRIVATE_GLUE_INFO *prNdevPriv = NULL;
 	uint8_t ucBssIndex = 0;
@@ -7846,8 +7844,7 @@ int mtk_init_sta_role(struct ADAPTER *prAdapter,
  *
  */
 /*----------------------------------------------------------------------------*/
-int mtk_uninit_sta_role(struct ADAPTER *prAdapter,
-			struct net_device *ndev)
+static int mtk_uninit_sta_role(struct ADAPTER *prAdapter, struct net_device *ndev)
 {
 	struct NETDEV_PRIVATE_GLUE_INFO *prNdevPriv = NULL;
 	uint8_t ucBssIndex = 0;
@@ -7887,8 +7884,7 @@ int mtk_uninit_sta_role(struct ADAPTER *prAdapter,
  *
  */
 /*----------------------------------------------------------------------------*/
-int mtk_init_ap_role(struct GLUE_INFO *prGlueInfo,
-		     struct net_device *ndev)
+static int mtk_init_ap_role(struct GLUE_INFO *prGlueInfo, struct net_device *ndev)
 {
 	uint8_t u4Idx = 0;
 	struct ADAPTER *prAdapter = prGlueInfo->prAdapter;
@@ -7942,9 +7938,8 @@ int mtk_init_ap_role(struct GLUE_INFO *prGlueInfo,
  *
  */
 /*----------------------------------------------------------------------------*/
-uint32_t
-mtk_oid_uninit_ap_role(struct ADAPTER *prAdapter, void *pvSetBuffer,
-	uint32_t u4SetBufferLen, uint32_t *pu4SetInfoLen)
+static u32 mtk_oid_uninit_ap_role(struct ADAPTER *prAdapter, void *pvSetBuffer, u32 u4SetBufferLen,
+				  u32 *pu4SetInfoLen)
 {
 	unsigned char u4Idx = 0;
 
@@ -7971,8 +7966,7 @@ mtk_oid_uninit_ap_role(struct ADAPTER *prAdapter, void *pvSetBuffer,
 
 }
 
-int mtk_uninit_ap_role(struct GLUE_INFO *prGlueInfo,
-		       struct net_device *ndev)
+static int mtk_uninit_ap_role(struct GLUE_INFO *prGlueInfo, struct net_device *ndev)
 {
 	unsigned char u4Idx;
 	uint32_t rStatus;

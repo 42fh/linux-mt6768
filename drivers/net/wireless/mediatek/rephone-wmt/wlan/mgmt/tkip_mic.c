@@ -214,7 +214,7 @@ const uint16_t tkipSBOX2[256] = {
  * \return (none)
  */
 /*----------------------------------------------------------------------------*/
-void tkipMicB(IN OUT uint32_t *pu4L, IN OUT uint32_t *pu4R)
+static void tkipMicB(IN OUT u32 *pu4L, IN OUT u32 *pu4R)
 {
 	*pu4R = *pu4R ^ ROTL32(*pu4L, 17);	/* r <- r ^ (l<<<17)    */
 	*pu4L = (*pu4L + *pu4R);	/* l <- (l+r) mod 2^32  */
@@ -241,11 +241,8 @@ void tkipMicB(IN OUT uint32_t *pu4L, IN OUT uint32_t *pu4R)
  * \return (none)
  */
 /*----------------------------------------------------------------------------*/
-void
-tkipMicGen(IN uint8_t *pucMickey,
-	   IN uint8_t *pucData,
-	   IN uint32_t u4DataLen, IN uint8_t *pucSa, IN uint8_t *pucDa,
-	   IN uint8_t ucPriority, OUT uint8_t *pucMic)
+static void tkipMicGen(IN u8 *pucMickey, IN u8 *pucData, IN u32 u4DataLen, IN u8 *pucSa,
+		       IN u8 *pucDa, IN u8 ucPriority, OUT u8 *pucMic)
 {
 
 	uint32_t i;

@@ -189,8 +189,7 @@ const struct UMAC_PG_INFO_AND_RESERVE_CNT_CR_OFFSET_MAP
  */
 /*----------------------------------------------------------------------------*/
 
-OUT u_int8_t halUmacWrapSourcePortSanityCheck(
-	IN u_int8_t fgPsePleFlag, IN uint8_t ucPageGroupID)
+static OUT u8 halUmacWrapSourcePortSanityCheck(IN u8 fgPsePleFlag, IN u8 ucPageGroupID)
 {
 
 	if (fgPsePleFlag == UMAC_PSE_CFG_POOL_INDEX) {
@@ -217,9 +216,8 @@ OUT u_int8_t halUmacWrapSourcePortSanityCheck(
  */
 /*----------------------------------------------------------------------------*/
 
-OUT uint16_t halUmacWrapRsvPgCnt(IN struct ADAPTER
-				 *prAdapter, IN u_int8_t fgPsePleFlag,
-				 IN uint8_t ucPageGroupID)
+static OUT u16 halUmacWrapRsvPgCnt(IN struct ADAPTER *prAdapter, IN u8 fgPsePleFlag,
+				   IN u8 ucPageGroupID)
 {
 	uint32_t u4RegAddr = 0;
 	uint32_t u4Value = 0;
@@ -254,9 +252,8 @@ OUT uint16_t halUmacWrapRsvPgCnt(IN struct ADAPTER
  */
 /*----------------------------------------------------------------------------*/
 
-OUT uint16_t halUmacWrapSrcPgCnt(IN struct ADAPTER
-				 *prAdapter, IN u_int8_t fgPsePleFlag,
-				 IN uint8_t ucPageGroupID)
+static OUT u16 halUmacWrapSrcPgCnt(IN struct ADAPTER *prAdapter, IN u8 fgPsePleFlag,
+				   IN u8 ucPageGroupID)
 {
 	uint32_t u4RegAddr = 0;
 	uint32_t u4Value = 0;
@@ -290,8 +287,7 @@ OUT uint16_t halUmacWrapSrcPgCnt(IN struct ADAPTER
  */
 /*----------------------------------------------------------------------------*/
 
-OUT uint16_t halUmacPbufCtrlTotalPageNum(IN struct ADAPTER
-		*prAdapter, IN uint16_t fgPsePleFlag)
+static OUT u16 halUmacPbufCtrlTotalPageNum(IN struct ADAPTER *prAdapter, IN u16 fgPsePleFlag)
 {
 	uint32_t u4Value = 0;
 
@@ -313,8 +309,7 @@ OUT uint16_t halUmacPbufCtrlTotalPageNum(IN struct ADAPTER
  */
 /*----------------------------------------------------------------------------*/
 
-OUT uint16_t halUmacWrapFrePageCnt(IN struct ADAPTER
-				   *prAdapter, IN u_int8_t fgPsePleFlag)
+static OUT u16 halUmacWrapFrePageCnt(IN struct ADAPTER *prAdapter, IN u8 fgPsePleFlag)
 {
 	uint32_t u4Value = 0;
 
@@ -335,8 +330,7 @@ OUT uint16_t halUmacWrapFrePageCnt(IN struct ADAPTER
  */
 /*----------------------------------------------------------------------------*/
 
-OUT uint16_t halUmacWrapFfaCnt(IN struct ADAPTER *prAdapter,
-			       IN u_int8_t fgPsePleFlag)
+static OUT u16 halUmacWrapFfaCnt(IN struct ADAPTER *prAdapter, IN u8 fgPsePleFlag)
 {
 	uint32_t u4Value = 0;
 

@@ -275,9 +275,9 @@ struct APPEND_VAR_IE_ENTRY txProbRspIETable[] = {
  * @retval   VOID
  */
 /*---------------------------------------------------------------------------*/
-void bssDetermineStaRecPhyTypeSet(IN struct ADAPTER *prAdapter,
-				  IN struct BSS_DESC *prBssDesc,
-				  OUT struct STA_RECORD *prStaRec)
+static void bssDetermineStaRecPhyTypeSet(IN struct ADAPTER *prAdapter,
+					 IN struct BSS_DESC *prBssDesc,
+					 OUT struct STA_RECORD *prStaRec)
 {
 	struct WIFI_VAR *prWifiVar = &prAdapter->rWifiVar;
 	uint8_t ucHtOption = FEATURE_ENABLED;

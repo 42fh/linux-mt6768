@@ -446,8 +446,7 @@ uint32_t nicTxResourceGetPleFreeCount(IN struct ADAPTER
  */
 /*----------------------------------------------------------------------------*/
 
-uint32_t nicTxAcquireResourcePLE(IN struct ADAPTER
-				 *prAdapter, IN uint8_t ucTC)
+static u32 nicTxAcquireResourcePLE(IN struct ADAPTER *prAdapter, IN u8 ucTC)
 {
 	struct TX_CTRL *prTxCtrl;
 	struct TX_TCQ_STATUS *prTc;
@@ -1735,9 +1734,8 @@ uint32_t nicTxGetMsduPendingCnt(IN struct ADAPTER
 
 #endif
 
-void nicTxComposeDescAppend(IN struct ADAPTER *prAdapter,
-			    IN struct MSDU_INFO *prMsduInfo,
-			    OUT uint8_t *prTxDescBuffer)
+static void nicTxComposeDescAppend(IN struct ADAPTER *prAdapter, IN struct MSDU_INFO *prMsduInfo,
+				   OUT u8 *prTxDescBuffer)
 {
 	struct mt66xx_chip_info *prChipInfo = prAdapter->chip_info;
 
@@ -1757,13 +1755,8 @@ void nicTxComposeDescAppend(IN struct ADAPTER *prAdapter,
  * @retval VOID
  */
 /*----------------------------------------------------------------------------*/
-void
-nicTxComposeDesc(
-	IN struct ADAPTER *prAdapter,
-	IN struct MSDU_INFO *prMsduInfo,
-	IN uint32_t u4TxDescLength,
-	IN u_int8_t fgIsTemplate,
-	OUT uint8_t *prTxDescBuffer)
+static void nicTxComposeDesc(IN struct ADAPTER *prAdapter, IN struct MSDU_INFO *prMsduInfo,
+			     IN u32 u4TxDescLength, IN u8 fgIsTemplate, OUT u8 *prTxDescBuffer)
 {
 	struct TX_DESC_OPS_T *prTxDescOps = prAdapter->chip_info->prTxDescOps;
 
@@ -1798,10 +1791,7 @@ nicTxComposeSecurityFrameDesc(
 			__func__);
 }
 
-void
-nicTxForceAmsduForCert(
-	struct ADAPTER *prAdapter,
-	u_int8_t *prTxDescBuffer)
+static void nicTxForceAmsduForCert(struct ADAPTER *prAdapter, u8 *prTxDescBuffer)
 {
 #if (CFG_SUPPORT_802_11AX == 1) && (CFG_SUPPORT_CONNAC2X == 1)
 	struct HW_MAC_CONNAC2X_TX_DESC *prTxDesc =
@@ -1818,9 +1808,8 @@ nicTxForceAmsduForCert(
 #endif
 }
 
-u_int8_t nicTxIsTXDTemplateAllowed(IN struct ADAPTER
-				   *prAdapter, IN struct MSDU_INFO *prMsduInfo,
-				   IN struct STA_RECORD *prStaRec)
+static u8 nicTxIsTXDTemplateAllowed(IN struct ADAPTER *prAdapter, IN struct MSDU_INFO *prMsduInfo,
+				    IN struct STA_RECORD *prStaRec)
 {
 	if (prMsduInfo->fgIsTXDTemplateValid) {
 		if (prMsduInfo->fgIs802_1x)
@@ -3279,8 +3268,7 @@ u_int8_t nicTxProcessCmdDataPacket(IN struct ADAPTER *prAdapter,
 	return TRUE;
 }
 
-u_int8_t nicTxProcessMngPacket(IN struct ADAPTER *prAdapter,
-			       IN struct MSDU_INFO *prMsduInfo)
+static u8 nicTxProcessMngPacket(IN struct ADAPTER *prAdapter, IN struct MSDU_INFO *prMsduInfo)
 {
 #if 0
 	uint16_t u2RateCode;

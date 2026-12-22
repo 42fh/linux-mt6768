@@ -922,10 +922,8 @@ short_buf:
  *
  */
 /*----------------------------------------------------------------------------*/
-int
-__priv_set_int(IN struct net_device *prNetDev,
-	     IN struct iw_request_info *prIwReqInfo,
-	     IN union iwreq_data *prIwReqData, IN char *pcExtra)
+static int __priv_set_int(IN struct net_device *prNetDev, IN struct iw_request_info *prIwReqInfo,
+			  IN union iwreq_data *prIwReqData, IN char *pcExtra)
 {
 	uint32_t u4SubCmd;
 	uint32_t *pu4IntBuf;
@@ -1236,10 +1234,8 @@ priv_set_int(IN struct net_device *prNetDev,
  *
  */
 /*----------------------------------------------------------------------------*/
-int
-__priv_get_int(IN struct net_device *prNetDev,
-	     IN struct iw_request_info *prIwReqInfo,
-	     IN union iwreq_data *prIwReqData, IN OUT char *pcExtra)
+static int __priv_get_int(IN struct net_device *prNetDev, IN struct iw_request_info *prIwReqInfo,
+			  IN union iwreq_data *prIwReqData, IN OUT char *pcExtra)
 {
 	uint32_t u4SubCmd;
 	uint32_t *pu4IntBuf;
@@ -1497,10 +1493,8 @@ priv_get_int(IN struct net_device *prNetDev,
  *
  */
 /*----------------------------------------------------------------------------*/
-int
-__priv_set_ints(IN struct net_device *prNetDev,
-	      IN struct iw_request_info *prIwReqInfo,
-	      IN union iwreq_data *prIwReqData, IN char *pcExtra)
+static int __priv_set_ints(IN struct net_device *prNetDev, IN struct iw_request_info *prIwReqInfo,
+			   IN union iwreq_data *prIwReqData, IN char *pcExtra)
 {
 	DBGLOG(REQ, LOUD, "not support now");
 	return -EINVAL;
@@ -1535,10 +1529,8 @@ priv_set_ints(IN struct net_device *prNetDev,
  *
  */
 /*----------------------------------------------------------------------------*/
-int
-__priv_get_ints(IN struct net_device *prNetDev,
-	      IN struct iw_request_info *prIwReqInfo,
-	      IN union iwreq_data *prIwReqData, IN OUT char *pcExtra)
+static int __priv_get_ints(IN struct net_device *prNetDev, IN struct iw_request_info *prIwReqInfo,
+			   IN union iwreq_data *prIwReqData, IN OUT char *pcExtra)
 {
 	uint32_t u4SubCmd;
 	struct GLUE_INFO *prGlueInfo;
@@ -1625,10 +1617,8 @@ priv_get_ints(IN struct net_device *prNetDev,
  *
  */
 /*----------------------------------------------------------------------------*/
-int
-__priv_set_struct(IN struct net_device *prNetDev,
-		IN struct iw_request_info *prIwReqInfo,
-		IN union iwreq_data *prIwReqData, IN char *pcExtra)
+static int __priv_set_struct(IN struct net_device *prNetDev, IN struct iw_request_info *prIwReqInfo,
+			     IN union iwreq_data *prIwReqData, IN char *pcExtra)
 {
 	uint32_t u4SubCmd = 0;
 	int status = 0;
@@ -1912,10 +1902,8 @@ priv_set_struct(IN struct net_device *prNetDev,
  *
  */
 /*----------------------------------------------------------------------------*/
-int
-__priv_get_struct(IN struct net_device *prNetDev,
-		IN struct iw_request_info *prIwReqInfo,
-		IN union iwreq_data *prIwReqData, IN OUT char *pcExtra)
+static int __priv_get_struct(IN struct net_device *prNetDev, IN struct iw_request_info *prIwReqInfo,
+			     IN union iwreq_data *prIwReqData, IN OUT char *pcExtra)
 {
 	uint32_t u4SubCmd = 0;
 	struct NDIS_TRANSPORT_STRUCT *prNdisReq = NULL;
@@ -2844,11 +2832,8 @@ priv_get_ndis(IN struct net_device *prNetDev,
  *
  */
 /*----------------------------------------------------------------------------*/
-int
-__priv_ate_set(IN struct net_device *prNetDev,
-	     IN struct iw_request_info *prIwReqInfo,
-	     IN union iwreq_data *prIwReqData,
-	     IN char *pcExtra)
+static int __priv_ate_set(IN struct net_device *prNetDev, IN struct iw_request_info *prIwReqInfo,
+			  IN union iwreq_data *prIwReqData, IN char *pcExtra)
 {
 	int32_t i4Status;
 	/* uint8_t *InBuf;
@@ -4534,9 +4519,8 @@ static u_int8_t priv_driver_get_ldpc_info(
 		return prWtblTxConfig->fgLDPC;
 }
 
-int32_t priv_driver_rate_to_string(IN char *pcCommand,
-				   IN int i4TotalLen, uint8_t TxRx,
-				   struct PARAM_HW_WLAN_INFO *prHwWlanInfo)
+static s32 priv_driver_rate_to_string(IN char *pcCommand, IN int i4TotalLen, u8 TxRx,
+				      struct PARAM_HW_WLAN_INFO *prHwWlanInfo)
 {
 	uint8_t i, txmode, rate, stbc;
 	uint8_t nss;
@@ -5541,8 +5525,8 @@ static int priv_driver_get_mcr(IN struct net_device *prNetDev,
 
 }				/* priv_driver_get_mcr */
 
-int priv_driver_set_mcr(IN struct net_device *prNetDev, IN char *pcCommand,
-			IN int i4TotalLen)
+static int priv_driver_set_mcr(IN struct net_device *prNetDev, IN char *pcCommand,
+			       IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;
@@ -5827,8 +5811,8 @@ static int32_t priv_driver_set_ra_debug_proc(IN struct net_device *prNetDev,
 	return i4BytesWritten;
 }
 
-int priv_driver_set_fixed_fallback(IN struct net_device *prNetDev,
-				   IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_fixed_fallback(IN struct net_device *prNetDev, IN char *pcCommand,
+					  IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -7976,8 +7960,8 @@ static int priv_driver_get_drv_mcr(IN struct net_device *prNetDev,
 
 }				/* priv_driver_get_drv_mcr */
 
-int priv_driver_set_drv_mcr(IN struct net_device *prNetDev, IN char *pcCommand,
-			    IN int i4TotalLen)
+static int priv_driver_set_drv_mcr(IN struct net_device *prNetDev, IN char *pcCommand,
+				   IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;
@@ -8080,8 +8064,8 @@ static int priv_driver_get_sw_ctrl(IN struct net_device *prNetDev,
 }				/* priv_driver_get_sw_ctrl */
 
 
-int priv_driver_set_sw_ctrl(IN struct net_device *prNetDev, IN char *pcCommand,
-			    IN int i4TotalLen)
+static int priv_driver_set_sw_ctrl(IN struct net_device *prNetDev, IN char *pcCommand,
+				   IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;
@@ -8193,8 +8177,8 @@ static int priv_driver_sniffer(IN struct net_device *prNetDev,
 }
 #endif /* CFG_SUPPORT_ICS */
 
-int priv_driver_set_fixed_rate(IN struct net_device *prNetDev,
-			       IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_fixed_rate(IN struct net_device *prNetDev, IN char *pcCommand,
+				      IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -8353,8 +8337,8 @@ int priv_driver_set_fixed_rate(IN struct net_device *prNetDev,
 	return i4BytesWritten;
 }	/* priv_driver_set_fixed_rate */
 
-int priv_driver_set_em_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
-			IN int i4TotalLen)
+static int priv_driver_set_em_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
+				  IN int i4TotalLen)
 {
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;
 	struct GLUE_INFO *prGlueInfo = NULL;
@@ -8442,8 +8426,8 @@ int priv_driver_set_em_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
 
 }				/* priv_driver_set_cfg_em  */
 
-int priv_driver_get_em_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
-			IN int i4TotalLen)
+static int priv_driver_get_em_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
+				  IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -8610,8 +8594,8 @@ int priv_driver_set_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
 
 }				/* priv_driver_set_cfg  */
 
-int priv_driver_get_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
-			IN int i4TotalLen)
+static int priv_driver_get_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
+			       IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -8645,8 +8629,8 @@ int priv_driver_get_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
 
 }				/* priv_driver_get_cfg  */
 
-int priv_driver_set_chip_config(IN struct net_device *prNetDev,
-				IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_chip_config(IN struct net_device *prNetDev, IN char *pcCommand,
+				       IN int i4TotalLen)
 {
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;
 	struct GLUE_INFO *prGlueInfo = NULL;
@@ -8793,10 +8777,8 @@ int priv_driver_set_chip_config(IN struct net_device *prNetDev,
 
 }				/* priv_driver_set_chip_config  */
 
-void
-priv_driver_get_chip_config_16(uint8_t *pucStartAddr, uint32_t u4Length,
-			       uint32_t u4Line, int i4TotalLen,
-			       int32_t i4BytesWritten, char *pcCommand)
+static void priv_driver_get_chip_config_16(u8 *pucStartAddr, u32 u4Length, u32 u4Line,
+					   int i4TotalLen, s32 i4BytesWritten, char *pcCommand)
 {
 
 	while (u4Length >= 16) {
@@ -8823,10 +8805,8 @@ priv_driver_get_chip_config_16(uint8_t *pucStartAddr, uint32_t u4Length,
 }
 
 
-void
-priv_driver_get_chip_config_4(uint32_t *pu4StartAddr, uint32_t u4Length,
-			      uint32_t u4Line, int i4TotalLen,
-			      int32_t i4BytesWritten, char *pcCommand)
+static void priv_driver_get_chip_config_4(u32 *pu4StartAddr, u32 u4Length, u32 u4Line,
+					  int i4TotalLen, s32 i4BytesWritten, char *pcCommand)
 {
 	while (u4Length >= 16) {
 		if (i4TotalLen > i4BytesWritten) {
@@ -8844,8 +8824,8 @@ priv_driver_get_chip_config_4(uint32_t *pu4StartAddr, uint32_t u4Length,
 	}			/* u4Length */
 }
 
-int priv_driver_get_chip_config(IN struct net_device *prNetDev,
-				IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_get_chip_config(IN struct net_device *prNetDev, IN char *pcCommand,
+				       IN int i4TotalLen)
 {
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;
 	struct GLUE_INFO *prGlueInfo = NULL;
@@ -8977,8 +8957,8 @@ int priv_driver_get_chip_config(IN struct net_device *prNetDev,
 
 
 
-int priv_driver_set_ap_start(IN struct net_device *prNetDev, IN char *pcCommand,
-			     IN int i4TotalLen)
+static int priv_driver_set_ap_start(IN struct net_device *prNetDev, IN char *pcCommand,
+				    IN int i4TotalLen)
 {
 
 	struct PARAM_CUSTOM_P2P_SET_STRUCT rSetP2P;
@@ -9656,8 +9636,8 @@ priv_driver_get_nan_stat(struct net_device *prNetDev, char *pcCommand,
 }
 #endif
 
-int priv_driver_get_linkspeed(IN struct net_device *prNetDev,
-			      IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_get_linkspeed(IN struct net_device *prNetDev, IN char *pcCommand,
+				     IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct PARAM_LINK_SPEED_EX rLinkSpeed;
@@ -9698,8 +9678,8 @@ int priv_driver_get_linkspeed(IN struct net_device *prNetDev,
 
 }				/* priv_driver_get_linkspeed */
 
-int priv_driver_set_band(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_band(IN struct net_device *prNetDev, IN char *pcCommand,
+				IN int i4TotalLen)
 {
 	struct ADAPTER *prAdapter = NULL;
 	struct GLUE_INFO *prGlueInfo = NULL;
@@ -9749,8 +9729,8 @@ int priv_driver_set_band(IN struct net_device *prNetDev, IN char *pcCommand,
 	return 0;
 }
 
-int priv_driver_get_band(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_get_band(IN struct net_device *prNetDev, IN char *pcCommand,
+				IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4Argc = 0;
@@ -9785,8 +9765,8 @@ int priv_driver_get_band(IN struct net_device *prNetDev, IN char *pcCommand,
 	return i4BytesWritten;
 }
 
-int priv_driver_set_country(IN struct net_device *prNetDev,
-			    IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_country(IN struct net_device *prNetDev, IN char *pcCommand,
+				   IN int i4TotalLen)
 {
 
 	struct GLUE_INFO *prGlueInfo = NULL;
@@ -9842,8 +9822,8 @@ int priv_driver_set_country(IN struct net_device *prNetDev,
 	return 0;
 }
 
-int priv_driver_set_csa(IN struct net_device *prNetDev,
-				IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_csa(IN struct net_device *prNetDev, IN char *pcCommand,
+			       IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4Argc = 0;
@@ -9874,8 +9854,8 @@ int priv_driver_set_csa(IN struct net_device *prNetDev,
 	return 0;
 }
 
-int priv_driver_get_country(IN struct net_device *prNetDev,
-			    IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_get_country(IN struct net_device *prNetDev, IN char *pcCommand,
+				   IN int i4TotalLen)
 {
 
 	struct GLUE_INFO *prGlueInfo = NULL;
@@ -9906,8 +9886,8 @@ int priv_driver_get_country(IN struct net_device *prNetDev,
 	return	i4BytesWritten;
 }
 
-int priv_driver_get_channels(IN struct net_device *prNetDev,
-			     IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_get_channels(IN struct net_device *prNetDev, IN char *pcCommand,
+				    IN int i4TotalLen)
 {
 	uint32_t i4BytesWritten = 0;
 	int32_t i4Argc = 0;
@@ -10015,9 +9995,8 @@ int priv_driver_get_channels(IN struct net_device *prNetDev,
 }
 
 #if (CFG_SUPPORT_DFS_MASTER == 1)
-int priv_driver_set_dfs_channel_available(
-				IN struct net_device *prNetDev,
-				IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_dfs_channel_available(IN struct net_device *prNetDev, IN char *pcCommand,
+						 IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	uint32_t u4Ret = 0;
@@ -10060,8 +10039,8 @@ int priv_driver_set_dfs_channel_available(
 	return	i4BytesWritten;
 }
 
-int priv_driver_show_dfs_state(IN struct net_device *prNetDev,
-			       IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_show_dfs_state(IN struct net_device *prNetDev, IN char *pcCommand,
+				      IN int i4TotalLen)
 {
 	int32_t i4Argc = 0;
 	int8_t *apcArgv[WLAN_CFG_ARGV_MAX] = {0};
@@ -10081,8 +10060,8 @@ int priv_driver_show_dfs_state(IN struct net_device *prNetDev,
 	return	i4BytesWritten;
 }
 
-int priv_driver_show_dfs_help(IN struct net_device *prNetDev,
-			      IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_show_dfs_help(IN struct net_device *prNetDev, IN char *pcCommand,
+				     IN int i4TotalLen)
 {
 	int32_t i4Argc = 0;
 	int8_t *apcArgv[WLAN_CFG_ARGV_MAX] = {0};
@@ -10139,8 +10118,8 @@ int priv_driver_show_dfs_help(IN struct net_device *prNetDev,
 	return	i4BytesWritten;
 }
 
-int priv_driver_show_dfs_cac_time(IN struct net_device *prNetDev,
-				  IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_show_dfs_cac_time(IN struct net_device *prNetDev, IN char *pcCommand,
+					 IN int i4TotalLen)
 {
 	int32_t i4Argc = 0;
 	int8_t *apcArgv[WLAN_CFG_ARGV_MAX] = {0};
@@ -10166,8 +10145,7 @@ int priv_driver_show_dfs_cac_time(IN struct net_device *prNetDev,
 	return	i4BytesWritten;
 }
 
-int32_t _SetRddReport(struct net_device *prNetDev,
-	uint8_t ucDbdcIdx)
+static s32 _SetRddReport(struct net_device *prNetDev, u8 ucDbdcIdx)
 {
 	uint32_t u4BufLen = 0;
 	struct PARAM_CUSTOM_SET_RDD_REPORT rSetRddReport;
@@ -10195,8 +10173,8 @@ int32_t _SetRddReport(struct net_device *prNetDev,
 	return i4Status;
 }
 
-int priv_driver_rddreport(IN struct net_device *prNetDev,
-				IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_rddreport(IN struct net_device *prNetDev, IN char *pcCommand,
+				 IN int i4TotalLen)
 {
 	int32_t i4Argc = 0;
 	int8_t *apcArgv[WLAN_CFG_ARGV_MAX] = {0};
@@ -10234,9 +10212,7 @@ int priv_driver_rddreport(IN struct net_device *prNetDev,
 	return 0;
 }
 
-int32_t _SetRadarDetectMode(
-	struct net_device *prNetDev,
-	uint8_t ucRadarDetectMode)
+static s32 _SetRadarDetectMode(struct net_device *prNetDev, u8 ucRadarDetectMode)
 {
 	uint32_t u4BufLen = 0;
 	struct PARAM_CUSTOM_SET_RADAR_DETECT_MODE
@@ -10265,8 +10241,8 @@ int32_t _SetRadarDetectMode(
 	return i4Status;
 }
 
-int priv_driver_radarmode(IN struct net_device *prNetDev,
-				IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_radarmode(IN struct net_device *prNetDev, IN char *pcCommand,
+				 IN int i4TotalLen)
 {
 	int32_t i4Argc = 0;
 	int8_t *apcArgv[WLAN_CFG_ARGV_MAX] = {0};
@@ -10306,8 +10282,8 @@ int priv_driver_radarmode(IN struct net_device *prNetDev,
 	return 0;
 }
 
-int priv_driver_radarevent(IN struct net_device *prNetDev,
-				IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_radarevent(IN struct net_device *prNetDev, IN char *pcCommand,
+				  IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct EVENT_RDD_REPORT rEventBody;
@@ -10350,8 +10326,8 @@ error:
 #endif
 
 #if CFG_SUPPORT_IDC_CH_SWITCH
-int priv_driver_set_idc_bmp(IN struct net_device *prNetDev,
-				IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_idc_bmp(IN struct net_device *prNetDev, IN char *pcCommand,
+				   IN int i4TotalLen)
 {
 	struct WIFI_EVENT *pEvent;
 	struct EVENT_LTE_SAFE_CHN *prEventBody;
@@ -10435,8 +10411,8 @@ error:
 }
 
 #endif
-int priv_driver_set_miracast(IN struct net_device *prNetDev,
-			     IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_miracast(IN struct net_device *prNetDev, IN char *pcCommand,
+				    IN int i4TotalLen)
 {
 
 	struct ADAPTER *prAdapter = NULL;
@@ -10536,11 +10512,8 @@ int priv_driver_set_miracast(IN struct net_device *prNetDev,
 	return i4BytesWritten;
 }
 
-int parseValueInString(
-	IN char **pcCommand,
-	IN const char *acDelim,
-	IN void *aucValue,
-	IN int u4MaxLen)
+static int parseValueInString(IN char **pcCommand, IN const char *acDelim, IN void *aucValue,
+			      IN int u4MaxLen)
 {
 	uint8_t *pcPtr;
 	uint32_t u4Len;
@@ -10583,8 +10556,8 @@ int parseValueInString(
 	return -1;
 }
 
-int priv_driver_set_ap_set_mac_acl(IN struct net_device *prNetDev,
-		IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_ap_set_mac_acl(IN struct net_device *prNetDev, IN char *pcCommand,
+					  IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -10692,8 +10665,8 @@ error:
 	return -1;
 }
 
-int priv_driver_set_ap_set_cfg(IN struct net_device *prNetDev,
-	IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_ap_set_cfg(IN struct net_device *prNetDev, IN char *pcCommand,
+				      IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -10779,8 +10752,8 @@ error:
 	return -1;
 }
 
-int priv_driver_set_ap_get_sta_list(IN struct net_device *prNetDev,
-		IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_ap_get_sta_list(IN struct net_device *prNetDev, IN char *pcCommand,
+					   IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -10836,8 +10809,8 @@ error:
 	return -1;
 }
 
-int priv_driver_set_ap_sta_disassoc(IN struct net_device *prNetDev,
-				  IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_ap_sta_disassoc(IN struct net_device *prNetDev, IN char *pcCommand,
+					   IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -10894,8 +10867,8 @@ error:
 	return -1;
 }
 
-int priv_driver_set_ap_nss(IN struct net_device *prNetDev,
-				  IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_ap_nss(IN struct net_device *prNetDev, IN char *pcCommand,
+				  IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -10944,10 +10917,8 @@ error:
 	return -1;
 }
 
-int
-__priv_set_ap(IN struct net_device *prNetDev,
-	IN struct iw_request_info *prIwReqInfo,
-	IN union iwreq_data *prIwReqData, IN OUT char *pcExtra)
+static int __priv_set_ap(IN struct net_device *prNetDev, IN struct iw_request_info *prIwReqInfo,
+			 IN union iwreq_data *prIwReqData, IN OUT char *pcExtra)
 {
 	uint32_t u4SubCmd = 0;
 	uint16_t u2Cmd = 0;
@@ -11827,8 +11798,8 @@ static int priv_driver_set_mdtim(IN struct net_device *prNetDev,
 
 }
 
-int priv_driver_set_suspend_mode(IN struct net_device *prNetDev,
-				 IN char *pcCommand, IN int i4TotalLen)
+static int priv_driver_set_suspend_mode(IN struct net_device *prNetDev, IN char *pcCommand,
+					IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4Argc = 0;
@@ -11879,8 +11850,8 @@ int priv_driver_set_suspend_mode(IN struct net_device *prNetDev,
 }
 
 #if CFG_SUPPORT_SNIFFER
-int priv_driver_set_monitor(IN struct net_device *prNetDev, IN char *pcCommand,
-			    IN int i4TotalLen)
+static int priv_driver_set_monitor(IN struct net_device *prNetDev, IN char *pcCommand,
+				   IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct ADAPTER *prAdapter = NULL;
@@ -12042,8 +12013,7 @@ int priv_driver_set_monitor(IN struct net_device *prNetDev, IN char *pcCommand,
 }
 #endif
 
-int priv_driver_set_bf(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_bf(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -12090,8 +12060,8 @@ int priv_driver_set_bf(IN struct net_device *prNetDev, IN char *pcCommand,
 	return i4BytesWritten;
 }
 
-int priv_driver_set_nss(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_nss(IN struct net_device *prNetDev, IN char *pcCommand,
+			       IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -12127,8 +12097,8 @@ int priv_driver_set_nss(IN struct net_device *prNetDev, IN char *pcCommand,
 }
 
 
-int priv_driver_set_amsdu_tx(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_amsdu_tx(IN struct net_device *prNetDev, IN char *pcCommand,
+				    IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -12172,8 +12142,8 @@ int priv_driver_set_amsdu_tx(IN struct net_device *prNetDev, IN char *pcCommand,
 }
 
 
-int priv_driver_set_amsdu_rx(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_amsdu_rx(IN struct net_device *prNetDev, IN char *pcCommand,
+				    IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -12216,8 +12186,8 @@ int priv_driver_set_amsdu_rx(IN struct net_device *prNetDev, IN char *pcCommand,
 	return i4BytesWritten;
 }
 
-int priv_driver_set_ampdu_tx(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_ampdu_tx(IN struct net_device *prNetDev, IN char *pcCommand,
+				    IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -12259,8 +12229,8 @@ int priv_driver_set_ampdu_tx(IN struct net_device *prNetDev, IN char *pcCommand,
 	return i4BytesWritten;
 }
 
-int priv_driver_set_ampdu_rx(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_ampdu_rx(IN struct net_device *prNetDev, IN char *pcCommand,
+				    IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -12303,8 +12273,8 @@ int priv_driver_set_ampdu_rx(IN struct net_device *prNetDev, IN char *pcCommand,
 	return i4BytesWritten;
 }
 
-int priv_driver_set_qos(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_qos(IN struct net_device *prNetDev, IN char *pcCommand,
+			       IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -13187,8 +13157,8 @@ static int priv_driver_set_rst_hang(IN struct net_device *prNetDev,
 #endif
 
 #if CFG_SUPPORT_DBDC
-int priv_driver_set_dbdc(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_dbdc(IN struct net_device *prNetDev, IN char *pcCommand,
+				IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;
@@ -13262,8 +13232,8 @@ int priv_driver_set_dbdc(IN struct net_device *prNetDev, IN char *pcCommand,
 	return i4BytesWritten;
 }
 
-int priv_driver_set_sta1ss(IN struct net_device *prNetDev, IN char *pcCommand,
-			 IN int i4TotalLen)
+static int priv_driver_set_sta1ss(IN struct net_device *prNetDev, IN char *pcCommand,
+				  IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int32_t i4BytesWritten = 0;
@@ -15052,11 +15022,7 @@ int8_t *RxStatPerBand[] = {
 	"phy_mdy_cnt_ofdm: 0x%08x\n"
 };
 
-int32_t priv_driver_rx_stat_parser(
-	IN uint8_t *dataptr,
-	IN int i4TotalLen,
-	OUT char *pcCommand
-)
+static s32 priv_driver_rx_stat_parser(IN u8 *dataptr, IN int i4TotalLen, OUT char *pcCommand)
 {
 	int32_t i4BytesWritten = 0;
 	int32_t i4tmpContent = 0;
@@ -15447,8 +15413,8 @@ static int priv_driver_get_nvram(IN struct net_device *prNetDev,
 
 }				/* priv_driver_get_nvram */
 
-int priv_driver_set_nvram(IN struct net_device *prNetDev, IN char *pcCommand,
-			IN int i4TotalLen)
+static int priv_driver_set_nvram(IN struct net_device *prNetDev, IN char *pcCommand,
+				 IN int i4TotalLen)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;

@@ -4237,7 +4237,7 @@ int32_t TxBfPseudoTagUpdate(struct net_device *prNetDev,
 #endif
 #endif /*CFG_SUPPORT_QA_TOOL */
 #if (CONFIG_WLAN_SERVICE == 1)
-uint32_t ServiceRfTestInit(void *winfos)
+static u32 ServiceRfTestInit(void *winfos)
 {
 
 	uint32_t u4SetInfoLen = 0;
@@ -4278,7 +4278,8 @@ uint32_t ServiceRfTestInit(void *winfos)
 	return rStatus;
 
 }
-uint32_t ServiceIcapInit(struct ADAPTER *prAdapter)
+
+static u32 ServiceIcapInit(struct ADAPTER *prAdapter)
 {
 	struct mt66xx_chip_info *prChipInfo = NULL;
 	struct ATE_OPS_T *prAteOps = NULL;
@@ -4332,7 +4333,8 @@ uint32_t ServiceIcapInit(struct ADAPTER *prAdapter)
 
 	return u4Status;
 }
-uint32_t ServiceIcapDeInit(struct ADAPTER *prAdapter)
+
+static u32 ServiceIcapDeInit(struct ADAPTER *prAdapter)
 {
 	struct mt66xx_chip_info *prChipInfo = NULL;
 	struct ATE_OPS_T *prAteOps = NULL;

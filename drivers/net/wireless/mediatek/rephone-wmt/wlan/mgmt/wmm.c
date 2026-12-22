@@ -168,9 +168,8 @@ void wmmFillTsinfo(struct PARAM_QOS_TSINFO *prTsInfo, uint8_t *pucTsInfo)
 	pucTsInfo[2] = (u4TsInfoValue >> 16) & 0xff;
 }
 
-void wmmComposeTspecIE(IN struct ADAPTER *prAdapter,
-		       IN struct MSDU_INFO *prMsduInfo,
-		       struct PARAM_QOS_TSPEC *prParamQosTspec)
+static void wmmComposeTspecIE(IN struct ADAPTER *prAdapter, IN struct MSDU_INFO *prMsduInfo,
+			      struct PARAM_QOS_TSPEC *prParamQosTspec)
 {
 	struct IE_WMM_TSPEC *prIeWmmTspec = NULL;
 	uint8_t *pucTemp = NULL;
@@ -376,8 +375,7 @@ uint8_t wmmCalculateUapsdSetting(struct ADAPTER *prAdapter,
 	return ucFinalSetting;
 }
 
-void wmmSyncPsParamWithFw(struct ADAPTER *prAdapter, uint8_t ucAc,
-	uint8_t ucBssIndex)
+static void wmmSyncPsParamWithFw(struct ADAPTER *prAdapter, u8 ucAc, u8 ucBssIndex)
 {
 	struct CMD_SET_WMM_PS_TEST_STRUCT rSetWmmPsTestParam;
 	struct BSS_INFO *prAisBssInfo = NULL;

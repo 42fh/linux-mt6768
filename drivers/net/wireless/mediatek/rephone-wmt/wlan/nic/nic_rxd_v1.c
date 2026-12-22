@@ -305,8 +305,8 @@ void nic_rxd_v1_fill_rfb(
 #endif
 }
 
-void nic_rxd_v1_parse_drop_pkt(struct SW_RFB *prSwRfb,
-	struct ADAPTER *prAdapter, uint8_t ucBssIndex)
+static void nic_rxd_v1_parse_drop_pkt(struct SW_RFB *prSwRfb, struct ADAPTER *prAdapter,
+				      u8 ucBssIndex)
 {
 	uint16_t *pu2EtherType;
 

@@ -68,9 +68,8 @@ static uint8_t *apucDebugP2pRoleState[P2P_ROLE_STATE_NUM] = {
 #endif
 };
 
-uint8_t *
-	p2pRoleFsmGetFsmState(
-	IN enum ENUM_P2P_ROLE_STATE eCurrentState) {
+static u8 *p2pRoleFsmGetFsmState(IN enum ENUM_P2P_ROLE_STATE eCurrentState)
+{
 	if (eCurrentState >= 0 && eCurrentState < P2P_ROLE_STATE_NUM)
 		return apucDebugP2pRoleState[eCurrentState];
 
@@ -2162,11 +2161,9 @@ void p2pRoleFsmRunEventDfsShutDownTimeout(IN struct ADAPTER *prAdapter,
 
 #endif
 
-void
-p2pRoleFsmScanTargetBss(IN struct ADAPTER *prAdapter,
-		IN struct P2P_ROLE_FSM_INFO *prP2pRoleFsmInfo,
-		IN uint8_t ucChannelNum,
-		IN struct P2P_SSID_STRUCT *prSsid)
+static void p2pRoleFsmScanTargetBss(IN struct ADAPTER *prAdapter,
+				    IN struct P2P_ROLE_FSM_INFO *prP2pRoleFsmInfo,
+				    IN u8 ucChannelNum, IN struct P2P_SSID_STRUCT *prSsid)
 {
 	/* Update scan parameter... to scan target device. */
 	struct P2P_SCAN_REQ_INFO *prScanReqInfo =
@@ -4430,10 +4427,9 @@ static void initAcsChnlMask(IN struct ADAPTER *prAdapter,
 			prAcsReqInfo->u4LteSafeChnMask_6G);
 }
 
-u_int8_t indicateApAcsOverwrite(
-	IN struct ADAPTER *prAdapter,
-	IN struct MSG_P2P_ACS_REQUEST *prMsgAcsRequest,
-	IN struct P2P_ACS_REQ_INFO *prAcsReqInfo)
+static u8 indicateApAcsOverwrite(IN struct ADAPTER *prAdapter,
+				 IN struct MSG_P2P_ACS_REQUEST *prMsgAcsRequest,
+				 IN struct P2P_ACS_REQ_INFO *prAcsReqInfo)
 {
 	struct RF_CHANNEL_INFO *prRfChannelInfo;
 	enum ENUM_BAND eBand = BAND_NULL;

@@ -501,7 +501,7 @@ void sysUninitCableInfo(void)
 
 #endif
 
-void sysCreateMacAddr(void)
+static void sysCreateMacAddr(void)
 {
 	if (g_prGlueInfo) {
 		uint8_t rMacAddr[MAC_ADDR_LEN];
@@ -520,7 +520,7 @@ void sysCreateMacAddr(void)
 	}
 }
 
-void sysInitMacAddr(void)
+static void sysInitMacAddr(void)
 {
 	int32_t i4Ret = 0;
 
@@ -534,7 +534,7 @@ void sysInitMacAddr(void)
 		DBGLOG(INIT, ERROR, "Unable to create macaddr entry\n");
 }
 
-void sysUninitMacAddr(void)
+static void sysUninitMacAddr(void)
 {
 	if (!wifi_kobj) {
 		DBGLOG(INIT, ERROR, "wifi_kobj is null\n");
@@ -544,7 +544,7 @@ void sysUninitMacAddr(void)
 	sysfs_remove_file(wifi_kobj, &macaddr_attr.attr);
 }
 
-void sysInitPM(void)
+static void sysInitPM(void)
 {
 	int32_t i4Ret = 0;
 
@@ -558,7 +558,7 @@ void sysInitPM(void)
 		DBGLOG(INIT, ERROR, "Unable to create macaddr entry\n");
 }
 
-void sysUninitPM(void)
+static void sysUninitPM(void)
 {
 	if (!wifi_kobj) {
 		DBGLOG(INIT, ERROR, "wifi_kobj is null\n");
@@ -568,7 +568,7 @@ void sysUninitPM(void)
 	sysfs_remove_file(wifi_kobj, &pm_attr.attr);
 }
 
-void sysCreateWifiVer(void)
+static void sysCreateWifiVer(void)
 {
 #define STR_HELPER(x) #x
 #define STR(x) STR_HELPER(x)
@@ -634,7 +634,7 @@ void sysInitWifiVer(void)
 	sysCreateWifiVer();
 }
 
-void sysUninitWifiVer(void)
+static void sysUninitWifiVer(void)
 {
 	if (!wifi_kobj) {
 		DBGLOG(INIT, ERROR, "wifi_kobj is null\n");
@@ -644,7 +644,7 @@ void sysUninitWifiVer(void)
 	sysfs_remove_file(wifi_kobj, &wifiver_attr.attr);
 }
 
-void sysCreateSoftap(void)
+static void sysCreateSoftap(void)
 {
 	struct REG_INFO *prRegInfo = NULL;
 
@@ -713,7 +713,7 @@ void sysCreateSoftap(void)
 		, "DualInterface=%s\n", "yes");
 }
 
-void sysInitSoftap(void)
+static void sysInitSoftap(void)
 {
 	int32_t i4Ret = 0;
 
@@ -729,7 +729,7 @@ void sysInitSoftap(void)
 	sysCreateSoftap();
 }
 
-void sysUninitSoftap(void)
+static void sysUninitSoftap(void)
 {
 	if (!wifi_kobj) {
 		DBGLOG(INIT, ERROR, "wifi_kobj is null\n");
@@ -739,7 +739,7 @@ void sysUninitSoftap(void)
 	sysfs_remove_file(wifi_kobj, &softap_attr.attr);
 }
 
-void sysInitMemdump(void)
+static void sysInitMemdump(void)
 {
 	int32_t i4Ret = 0;
 
@@ -753,7 +753,7 @@ void sysInitMemdump(void)
 		DBGLOG(INIT, ERROR, "Unable to create softap entry\n");
 }
 
-void sysUninitMemdump(void)
+static void sysUninitMemdump(void)
 {
 	if (!wifi_kobj) {
 		DBGLOG(INIT, ERROR, "wifi_kobj is null\n");
@@ -763,7 +763,7 @@ void sysUninitMemdump(void)
 	sysfs_remove_file(wifi_kobj, &memdump_attr.attr);
 }
 
-void sysInitAnt(void)
+static void sysInitAnt(void)
 {
 	int32_t i4Ret = 0;
 
@@ -777,7 +777,7 @@ void sysInitAnt(void)
 		DBGLOG(INIT, ERROR, "Unable to create macaddr entry\n");
 }
 
-void sysUninitAnt(void)
+static void sysUninitAnt(void)
 {
 	if (!wifi_kobj) {
 		DBGLOG(INIT, ERROR, "wifi_kobj is null\n");
@@ -848,7 +848,7 @@ struct FS_SW_ILD_T sw_feature_set_table[] = {
 		{FS_SW_BIGD_GETBSSINFO|FS_SW_BIGD_GETSTAINFO} },
 };
 
-void sysCreateFeature(void)
+static void sysCreateFeature(void)
 {
 	int			i, j;
 	u_int16_t	fs_hw_feature = 0;
@@ -921,7 +921,7 @@ void sysCreateFeature(void)
 
 }
 
-void sysInitFeature(void)
+static void sysInitFeature(void)
 {
 	int32_t fsRet = 0;
 
@@ -940,7 +940,7 @@ void sysInitFeature(void)
 	sysCreateFeature();
 }
 
-void sysUninitFeature(void)
+static void sysUninitFeature(void)
 {
 
 	DBGLOG(INIT, INFO, "[%s]\n", __func__);

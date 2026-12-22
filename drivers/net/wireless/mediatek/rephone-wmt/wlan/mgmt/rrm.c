@@ -229,10 +229,9 @@ static u_int8_t rrmAllMeasurementIssued(
 								      : TRUE;
 }
 
-void rrmComposeRmRejectRep(struct ADAPTER *prAdapter,
-	struct RADIO_MEASUREMENT_REPORT_PARAMS *prRep,
-	uint8_t ucToken, uint8_t ucMeasType,
-	uint8_t ucRejectMode, uint8_t ucBssIndex)
+static void rrmComposeRmRejectRep(struct ADAPTER *prAdapter,
+				  struct RADIO_MEASUREMENT_REPORT_PARAMS *prRep, u8 ucToken,
+				  u8 ucMeasType, u8 ucRejectMode, u8 ucBssIndex)
 {
 	struct IE_MEASUREMENT_REPORT *prRepIE =
 		(struct IE_MEASUREMENT_REPORT *)(prRep->pucReportFrameBuff +
@@ -278,8 +277,7 @@ void rrmComposeRmRejectRep(struct ADAPTER *prAdapter,
 #endif
 }
 
-int rrmBeaconRepUpdateLastFrame(struct ADAPTER *prAdapter,
-	uint8_t ucBssIndex)
+static int rrmBeaconRepUpdateLastFrame(struct ADAPTER *prAdapter, u8 ucBssIndex)
 {
 	struct RADIO_MEASUREMENT_REQ_PARAMS *rmReqParam =
 		aisGetRmReqParam(prAdapter, ucBssIndex);
@@ -1000,9 +998,9 @@ static u_int8_t rrmRmFrameIsValid(struct SW_RFB *prSwRfb)
 	return TRUE;
 }
 
-void rrmFillRmReportContent(struct ADAPTER *prAdapter,
-	uint8_t ucBssIndex, struct ACTION_RM_REPORT_FRAME *prRmRsp,
-	struct ACTION_RM_REQ_FRAME *prRmReq)
+static void rrmFillRmReportContent(struct ADAPTER *prAdapter, u8 ucBssIndex,
+				   struct ACTION_RM_REPORT_FRAME *prRmRsp,
+				   struct ACTION_RM_REQ_FRAME *prRmReq)
 {
 	struct BSS_INFO *prBssInfo = NULL;
 
@@ -1019,9 +1017,9 @@ void rrmFillRmReportContent(struct ADAPTER *prAdapter,
 	prRmRsp->ucDialogToken = prRmReq->ucDialogToken;
 }
 
-void rrmTxRmReportWithMeasreuemntRpt(struct ADAPTER *prAdapter,
-	uint8_t ucBssIndex, struct ACTION_RM_REQ_FRAME *prRmReq,
-	struct STA_RECORD *prStaRec)
+static void rrmTxRmReportWithMeasreuemntRpt(struct ADAPTER *prAdapter, u8 ucBssIndex,
+					    struct ACTION_RM_REQ_FRAME *prRmReq,
+					    struct STA_RECORD *prStaRec)
 {
 	struct ACTION_RM_REPORT_FRAME *prRmRsp = NULL;
 	struct IE_MEASUREMENT_REPORT *prMeasurementRpt = NULL;
@@ -1527,7 +1525,7 @@ static void rrmHandleBeaconReqSubelem(
 	}
 }
 
-uint8_t rrmCheckReportId(uint8_t id, uint8_t *ie, uint8_t len)
+static u8 rrmCheckReportId(u8 id, u8 *ie, u8 len)
 {
 	uint8_t i;
 
@@ -1540,10 +1538,8 @@ uint8_t rrmCheckReportId(uint8_t id, uint8_t *ie, uint8_t len)
 	return FALSE;
 }
 
-int rrmBeaconRepAddFrameBody(struct BCN_RM_PARAMS *data,
-				  struct BSS_DESC *bss, uint8_t *buf,
-				  uint32_t buf_len, uint8_t **ies_buf,
-				  uint32_t *ie_len, int add_fixed)
+static int rrmBeaconRepAddFrameBody(struct BCN_RM_PARAMS *data, struct BSS_DESC *bss, u8 *buf,
+				    u32 buf_len, u8 **ies_buf, u32 *ie_len, int add_fixed)
 {
 	uint8_t *ies = *ies_buf;
 	uint32_t ies_len = *ie_len;
@@ -1623,9 +1619,8 @@ int rrmBeaconRepAddFrameBody(struct BCN_RM_PARAMS *data,
 	return old_ies_len != ies_len ? pos - buf : -EINVAL;
 }
 
-int rrmReportElem(struct RM_MEASURE_REPORT_ENTRY *reportEntry,
-	uint8_t token, uint8_t mode, uint8_t type,
-	const uint8_t *data, uint32_t data_len)
+static int rrmReportElem(struct RM_MEASURE_REPORT_ENTRY *reportEntry, u8 token, u8 mode, u8 type,
+			 const u8 *data, u32 data_len)
 {
 	uint8_t *report = reportEntry->pucMeasReport;
 	uint8_t len = reportEntry->u2MeasReportLen;
@@ -1660,12 +1655,9 @@ int rrmReportElem(struct RM_MEASURE_REPORT_ENTRY *reportEntry,
 	return 0;
 }
 
-int rrmAddBeaconRepElem(IN struct ADAPTER *prAdapter,
-			struct BCN_RM_PARAMS *data,
-			struct BSS_DESC *bss,
-			struct RM_MEASURE_REPORT_ENTRY *reportEntry,
-			struct RM_BCN_REPORT *rep,
-			uint8_t **ie, uint32_t *ie_len, uint8_t idx)
+static int rrmAddBeaconRepElem(IN struct ADAPTER *prAdapter, struct BCN_RM_PARAMS *data,
+			       struct BSS_DESC *bss, struct RM_MEASURE_REPORT_ENTRY *reportEntry,
+			       struct RM_BCN_REPORT *rep, u8 **ie, u32 *ie_len, u8 idx)
 {
 	int ret;
 	uint8_t *buf, *pos;

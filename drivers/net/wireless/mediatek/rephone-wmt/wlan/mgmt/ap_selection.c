@@ -472,8 +472,8 @@ static uint16_t scanCalculateScoreByClientCnt(struct BSS_DESC *prBssDesc,
 }
 
 #if CFG_SUPPORT_802_11K
-struct NEIGHBOR_AP *scanGetNeighborAPEntry(
-	struct ADAPTER *prAdapter, uint8_t *pucBssid, uint8_t ucBssIndex)
+static struct NEIGHBOR_AP *scanGetNeighborAPEntry(struct ADAPTER *prAdapter, u8 *pucBssid,
+						  u8 ucBssIndex)
 {
 	struct LINK *prNeighborAPLink =
 		&aisGetAisSpecBssInfo(prAdapter, ucBssIndex)
@@ -1140,8 +1140,8 @@ done:
 	return score * gasMtkWeightConfig[eRoamType].ucChnlIdleWeight;
 }
 
-uint16_t scanCalculateScoreByBlockList(struct ADAPTER *prAdapter,
-	    struct BSS_DESC *prBssDesc, enum ROAM_TYPE eRoamType)
+static u16 scanCalculateScoreByBlockList(struct ADAPTER *prAdapter, struct BSS_DESC *prBssDesc,
+					 enum ROAM_TYPE eRoamType)
 {
 	uint16_t u2Score = 0;
 	uint8_t ucRoamType = (uint8_t) eRoamType;
@@ -1163,8 +1163,8 @@ uint16_t scanCalculateScoreByBlockList(struct ADAPTER *prAdapter,
 	return u2Score * gasMtkWeightConfig[ucRoamType].ucBlackListWeight;
 }
 
-uint16_t scanCalculateScoreByTput(struct ADAPTER *prAdapter,
-	    struct BSS_DESC *prBssDesc, enum ROAM_TYPE eRoamType)
+static u16 scanCalculateScoreByTput(struct ADAPTER *prAdapter, struct BSS_DESC *prBssDesc,
+				    enum ROAM_TYPE eRoamType)
 {
 	uint16_t u2Score = 0;
 
@@ -1175,8 +1175,8 @@ uint16_t scanCalculateScoreByTput(struct ADAPTER *prAdapter,
 	return u2Score * gasMtkWeightConfig[eRoamType].ucTputWeight;
 }
 
-uint16_t scanCalculateScoreByPreference(struct ADAPTER *prAdapter,
-	    struct BSS_DESC *prBssDesc, enum ENUM_ROAMING_REASON eRoamReason)
+static u16 scanCalculateScoreByPreference(struct ADAPTER *prAdapter, struct BSS_DESC *prBssDesc,
+					  enum ENUM_ROAMING_REASON eRoamReason)
 {
 #if CFG_SUPPORT_802_11K
 	if (eRoamReason == ROAMING_REASON_BTM) {
@@ -1192,9 +1192,8 @@ uint16_t scanCalculateScoreByPreference(struct ADAPTER *prAdapter,
 	return 0;
 }
 
-uint16_t scanCalculateTotalScore(struct ADAPTER *prAdapter,
-	struct BSS_DESC *prBssDesc, enum ENUM_ROAMING_REASON eRoamReason,
-	uint8_t ucBssIndex)
+static u16 scanCalculateTotalScore(struct ADAPTER *prAdapter, struct BSS_DESC *prBssDesc,
+				   enum ENUM_ROAMING_REASON eRoamReason, u8 ucBssIndex)
 {
 	struct AIS_SPECIFIC_BSS_INFO *prAisSpecificBssInfo = NULL;
 	uint16_t u2ScoreStaCnt = 0;
@@ -1299,8 +1298,8 @@ uint16_t scanCalculateTotalScore(struct ADAPTER *prAdapter,
 }
 
 #if (CFG_TC10_FEATURE == 1)
-uint32_t apSelectionCalculateRssiFactor(struct ADAPTER *prAdapter,
-	struct BSS_DESC *prBssDesc, enum ENUM_ROAMING_REASON eRoamType)
+static u32 apSelectionCalculateRssiFactor(struct ADAPTER *prAdapter, struct BSS_DESC *prBssDesc,
+					  enum ENUM_ROAMING_REASON eRoamType)
 {
 	uint32_t u4RssiFactor = 0;
 	int8_t cRssi = RCPI_TO_dBm(prBssDesc->ucRCPI);
@@ -1358,9 +1357,9 @@ uint32_t apSelectionCalculateRssiFactor(struct ADAPTER *prAdapter,
 	return u4RssiFactor;
 }
 
-uint32_t apSelectionCalculateCUFactor(struct ADAPTER *prAdapter,
-	struct BSS_DESC *prBssDesc, enum ENUM_ROAMING_REASON eRoamType,
-	struct CU_INFO_BY_FREQ *prCUInfoByFreq)
+static u32 apSelectionCalculateCUFactor(struct ADAPTER *prAdapter, struct BSS_DESC *prBssDesc,
+					enum ENUM_ROAMING_REASON eRoamType,
+					struct CU_INFO_BY_FREQ *prCUInfoByFreq)
 {
 	uint32_t u4CUFactor = 0, u4CuRatio = 0, u4TotalCuOnChannel = 0;
 	uint8_t ucChannelCuInfo = 0, ucTotalApHaveCuInfo = 0;
@@ -1407,10 +1406,9 @@ uint32_t apSelectionCalculateCUFactor(struct ADAPTER *prAdapter,
 	return u4CUFactor;
 }
 
-uint32_t apSelectionCalculateScore(struct ADAPTER *prAdapter,
-	struct BSS_DESC *prBssDesc, uint8_t ucBssIndex,
-	enum ENUM_ROAMING_REASON eRoamType,
-	struct CU_INFO_BY_FREQ *prCUInfoByFreq)
+static u32 apSelectionCalculateScore(struct ADAPTER *prAdapter, struct BSS_DESC *prBssDesc,
+				     u8 ucBssIndex, enum ENUM_ROAMING_REASON eRoamType,
+				     struct CU_INFO_BY_FREQ *prCUInfoByFreq)
 {
 	uint32_t u4Score = 0;
 	struct ROAMING_INFO *prRoamingFsmInfo = NULL;
@@ -1461,9 +1459,9 @@ uint32_t apSelectionCalculateScore(struct ADAPTER *prAdapter,
 }
 
 
-uint8_t apSelectionIsBssDescQualify(struct ADAPTER *prAdapter,
-	enum ENUM_ROAMING_REASON eRoamReason, uint32_t u4ConnectedApScore,
-	uint32_t u4CandidateApScore)
+static u8 apSelectionIsBssDescQualify(struct ADAPTER *prAdapter,
+				      enum ENUM_ROAMING_REASON eRoamReason, u32 u4ConnectedApScore,
+				      u32 u4CandidateApScore)
 {
 	struct WIFI_VAR *prWifiVar = &prAdapter->rWifiVar;
 
@@ -1544,7 +1542,7 @@ uint8_t apSelectionIsBssDescQualify(struct ADAPTER *prAdapter,
 	return TRUE;
 }
 
-uint16_t apSelectionGetAmsduByte(struct BSS_DESC *prBssDesc)
+static u16 apSelectionGetAmsduByte(struct BSS_DESC *prBssDesc)
 {
 	uint16_t u2TempAmsduLen = 0, u2AmsduLen = 0;
 
@@ -1608,9 +1606,8 @@ uint16_t apSelectionGetAmsduByte(struct BSS_DESC *prBssDesc)
 	return u2AmsduLen;
 }
 
-uint32_t apSelectionGetExpectedTput(uint8_t ucAirtimeFraction,
-	uint8_t ucBaSize, uint16_t u2MaxAmsdu, uint8_t ucPpduDuration,
-	struct BSS_DESC *prBssDesc)
+static u32 apSelectionGetExpectedTput(u8 ucAirtimeFraction, u8 ucBaSize, u16 u2MaxAmsdu,
+				      u8 ucPpduDuration, struct BSS_DESC *prBssDesc)
 {
 	uint32_t ideal, slope, est;
 	uint8_t rcpi;
@@ -1627,8 +1624,8 @@ uint32_t apSelectionGetExpectedTput(uint8_t ucAirtimeFraction,
 	return est;
 }
 
-void apSelectionEstimateBssTput(struct BSS_DESC *prBssDesc,
-	struct CU_INFO_BY_FREQ *prCUInfoByFreq)
+static void apSelectionEstimateBssTput(struct BSS_DESC *prBssDesc,
+				       struct CU_INFO_BY_FREQ *prCUInfoByFreq)
 {
 	uint16_t u2AMsduByte = 0;
 	uint8_t ucATF = 127, ucBaSize = 32, ucPpduDuration = 5;
@@ -1679,10 +1676,11 @@ void apSelectionEstimateBssTput(struct BSS_DESC *prBssDesc,
 	prBssDesc->ucPpduDuration = ucPpduDuration;
 }
 
-void apSelectionListCandidateAPs(struct ADAPTER *prAdapter,
-	enum ENUM_ROAMING_REASON eRoamReason, uint8_t ucBssIndex,
-	struct LINK *prCandidates, struct CU_INFO_BY_FREQ *prCUInfoByFreq,
-	uint8_t *pucIsAllAPsHaveEsp)
+static void apSelectionListCandidateAPs(struct ADAPTER *prAdapter,
+					enum ENUM_ROAMING_REASON eRoamReason, u8 ucBssIndex,
+					struct LINK *prCandidates,
+					struct CU_INFO_BY_FREQ *prCUInfoByFreq,
+					u8 *pucIsAllAPsHaveEsp)
 {
 	struct CONNECTION_SETTINGS *prConnSettings = NULL;
 	struct BSS_DESC *prCandidateBssDesc = NULL;
@@ -1756,9 +1754,9 @@ void apSelectionListCandidateAPs(struct ADAPTER *prAdapter,
 	log_dbg(SCN, INFO, "-------------------------------------------");
 }
 
-struct BSS_DESC *apSelectionSelectBss(struct ADAPTER *prAdapter,
-	enum ENUM_ROAMING_REASON eRoamReason, uint8_t ucBssIndex,
-	struct LINK *prCandidates, uint8_t ucIsAllAPsHaveESP)
+static struct BSS_DESC *apSelectionSelectBss(struct ADAPTER *prAdapter,
+					     enum ENUM_ROAMING_REASON eRoamReason, u8 ucBssIndex,
+					     struct LINK *prCandidates, u8 ucIsAllAPsHaveESP)
 {
 	struct CONNECTION_SETTINGS *prConnSettings = NULL;
 	struct BSS_DESC *prBssDesc = NULL;
@@ -1995,8 +1993,9 @@ struct BSS_DESC *apSelectionSelectBss(struct ADAPTER *prAdapter,
  * 2. List up the candidate APs for minimum performance
  * 3. Select AP
  */
-struct BSS_DESC *scanSearchBssDescForRoam(struct ADAPTER *prAdapter,
-	enum ENUM_ROAMING_REASON eRoamReason, uint8_t ucBssIndex)
+static struct BSS_DESC *scanSearchBssDescForRoam(struct ADAPTER *prAdapter,
+						 enum ENUM_ROAMING_REASON eRoamReason,
+						 u8 ucBssIndex)
 {
 	struct AIS_SPECIFIC_BSS_INFO *prAisSpecificBssInfo = NULL;
 	struct BSS_INFO *prAisBssInfo = NULL;
@@ -2363,8 +2362,8 @@ try_again:
 	return NULL;
 }
 
-uint8_t scanUpdateChannelList(uint8_t channel, enum ENUM_BAND eBand,
-	uint8_t *bitmap, uint8_t *count, struct ESS_CHNL_INFO *info)
+static u8 scanUpdateChannelList(u8 channel, enum ENUM_BAND eBand, u8 *bitmap, u8 *count,
+				struct ESS_CHNL_INFO *info)
 {
 	uint8_t byteNum = 0;
 	uint8_t bitNum = 0;

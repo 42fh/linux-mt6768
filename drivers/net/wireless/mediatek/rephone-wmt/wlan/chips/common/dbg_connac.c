@@ -906,9 +906,7 @@ void halShowDmaschInfo(IN struct ADAPTER *prAdapter)
 }
 
 /* return: new pos */
-int32_t halDumpRegToBuffer(struct ADAPTER *prAdapter,
-	char *buf, uint32_t bufSize, int32_t pos,
-	uint32_t reg)
+static s32 halDumpRegToBuffer(struct ADAPTER *prAdapter, char *buf, u32 bufSize, s32 pos, u32 reg)
 {
 #define __DUMP_STR__ "0x%08x:0x%08x "
 #define DUMP_STR_LEN 23
@@ -932,9 +930,8 @@ int32_t halDumpRegToBuffer(struct ADAPTER *prAdapter,
 #undef DUMP_STR_LEN
 }
 
-uint32_t halDumpRegInArray(struct ADAPTER *prAdapter,
-	char *buf, uint32_t bufSize, int32_t pos,
-	uint32_t pArr[], uint32_t elemSize, uint32_t maxSize)
+static u32 halDumpRegInArray(struct ADAPTER *prAdapter, char *buf, u32 bufSize, s32 pos, u32 pArr[],
+			     u32 elemSize, u32 maxSize)
 {
 	int i = 0;
 	uint32_t reg;

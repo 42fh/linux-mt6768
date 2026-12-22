@@ -2459,10 +2459,10 @@ int mtk_p2p_cfg80211_cancel_remain_on_channel(struct wiphy *wiphy,
 	return i4Rslt;
 }				/* mtk_p2p_cfg80211_cancel_remain_on_channel */
 
-int _mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
-		struct wireless_dev *wdev, struct ieee80211_channel *chan,
-		bool offchan, unsigned int wait, const u8 *buf, size_t len,
-		bool no_cck, bool dont_wait_for_ack, u64 *cookie)
+static int _mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+				     struct ieee80211_channel *chan, bool offchan,
+				     unsigned int wait, const u8 *buf, size_t len, bool no_cck,
+				     bool dont_wait_for_ack, u64 *cookie)
 {
 	struct GLUE_INFO *prGlueInfo = (struct GLUE_INFO *) NULL;
 	int32_t i4Rslt = -EINVAL;

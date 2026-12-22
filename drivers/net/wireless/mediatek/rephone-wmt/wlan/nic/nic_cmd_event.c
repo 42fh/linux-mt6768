@@ -3327,7 +3327,7 @@ void nicEventLinkQuality(IN struct ADAPTER *prAdapter,
 #endif
 }
 
-void nicExtEventReCalData(IN struct ADAPTER *prAdapter, IN uint8_t *pucEventBuf)
+static void nicExtEventReCalData(IN struct ADAPTER *prAdapter, IN u8 *pucEventBuf)
 {
 	struct EXT_EVENT_RECAL_DATA_T *prReCalData = NULL;
 	struct RECAL_INFO_T *prReCalInfo = NULL;
@@ -3490,8 +3490,7 @@ void nicExtEventICapIQData(IN struct ADAPTER *prAdapter,
 
 }
 
-uint32_t nicRfTestEventHandler(IN struct ADAPTER *prAdapter,
-			       IN struct WIFI_EVENT *prEvent)
+static u32 nicRfTestEventHandler(IN struct ADAPTER *prAdapter, IN struct WIFI_EVENT *prEvent)
 {
 	uint32_t u4QueryInfoLen = 0;
 	struct EXT_EVENT_RF_TEST_RESULT_T *prResult;
@@ -3999,9 +3998,8 @@ void nicEventMibInfo(IN struct ADAPTER *prAdapter,
 *         false	if the beacon timeout event needs to be ignored
 */
 /*----------------------------------------------------------------------------*/
-bool nicBeaconTimeoutFilterPolicy(IN struct ADAPTER *prAdapter,
-	uint8_t ucBcnTimeoutReason, uint8_t *ucDisconnectReason,
-	uint8_t ucBssIdx)
+static bool nicBeaconTimeoutFilterPolicy(IN struct ADAPTER *prAdapter, u8 ucBcnTimeoutReason,
+					 u8 *ucDisconnectReason, u8 ucBssIdx)
 {
 	struct RX_CTRL	*prRxCtrl;
 	struct TX_CTRL	*prTxCtrl;

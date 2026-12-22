@@ -4960,10 +4960,8 @@ static int32_t HQA_MPSStop(struct net_device *prNetDev,
  * \brief  internal function used by HQA_GetRxStatisticsAllV2.
  */
 /*----------------------------------------------------------------------------*/
-int32_t hqa_genStatBandReport(
-	u_int8_t band_idx,
-	u_int8_t blk_idx,
-	struct hqa_rx_stat_band_format *rx_st_band)
+static s32 hqa_genStatBandReport(u8 band_idx, u8 blk_idx,
+				 struct hqa_rx_stat_band_format *rx_st_band)
 {
 
 	int32_t ret = 0;
@@ -5080,10 +5078,8 @@ int32_t hqa_genStatBandReport(
 	return ret;
 }
 
-int32_t hqa_genStatPathReport(
-	u_int8_t band_idx,
-	u_int8_t blk_idx,
-	struct hqa_rx_stat_path_format *rx_st_path)
+static s32 hqa_genStatPathReport(u8 band_idx, u8 blk_idx,
+				 struct hqa_rx_stat_path_format *rx_st_path)
 {
 	int32_t ret = 0;
 
@@ -5125,10 +5121,8 @@ int32_t hqa_genStatPathReport(
 	return ret;
 }
 
-int32_t hqa_genStatUserReport(
-	u_int8_t band_idx,
-	u_int8_t blk_idx,
-	struct hqa_rx_stat_user_format *rx_st_user)
+static s32 hqa_genStatUserReport(u8 band_idx, u8 blk_idx,
+				 struct hqa_rx_stat_user_format *rx_st_user)
 {
 	int32_t ret = WLAN_STATUS_SUCCESS;
 
@@ -5145,10 +5139,8 @@ int32_t hqa_genStatUserReport(
 	return ret;
 }
 
-int32_t hqa_genStatCommReport(
-	u_int8_t band_idx,
-	u_int8_t blk_idx,
-	struct hqa_rx_stat_comm_format *rx_st_comm)
+static s32 hqa_genStatCommReport(u8 band_idx, u8 blk_idx,
+				 struct hqa_rx_stat_comm_format *rx_st_comm)
 {
 	int32_t ret = WLAN_STATUS_SUCCESS;
 
@@ -5175,12 +5167,8 @@ int32_t hqa_genStatCommReport(
 }
 
 
-int32_t hqa_getRxStatisticsByType(
-	struct GLUE_INFO *prGlueInfo,
-	u_int8_t band_idx,
-	u_int8_t blk_idx,
-	u_int8_t test_rx_stat_cat,
-	struct hqa_rx_stat_u *st)
+static s32 hqa_getRxStatisticsByType(struct GLUE_INFO *prGlueInfo, u8 band_idx, u8 blk_idx,
+				     u8 test_rx_stat_cat, struct hqa_rx_stat_u *st)
 {
 	int32_t i4Ret = 0;
 	uint32_t u4BufLen = 0;

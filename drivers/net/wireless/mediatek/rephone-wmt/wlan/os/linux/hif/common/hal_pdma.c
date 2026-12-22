@@ -1675,8 +1675,8 @@ static int32_t halWpdmaFreeRingDesc(struct GLUE_INFO *prGlueInfo,
 	return TRUE;
 }
 
-bool halWpdmaAllocTxRing(struct GLUE_INFO *prGlueInfo, uint32_t u4Num,
-			 uint32_t u4Size, uint32_t u4DescSize, bool fgAllocMem)
+static bool halWpdmaAllocTxRing(struct GLUE_INFO *prGlueInfo, u32 u4Num, u32 u4Size, u32 u4DescSize,
+				bool fgAllocMem)
 {
 	struct GL_HIF_INFO *prHifInfo;
 	struct HIF_MEM_OPS *prMemOps;

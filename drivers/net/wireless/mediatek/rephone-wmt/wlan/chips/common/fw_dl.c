@@ -723,8 +723,8 @@ uint32_t wlanImageSectionDownloadStage(
  *         WLAN_STATUS_FAILURE
  */
 /*----------------------------------------------------------------------------*/
-uint32_t wlanPatchRecvSemaResp(IN struct ADAPTER *prAdapter,
-	IN uint8_t ucCmdSeqNum, OUT uint8_t *pucPatchStatus)
+static u32 wlanPatchRecvSemaResp(IN struct ADAPTER *prAdapter, IN u8 ucCmdSeqNum,
+				 OUT u8 *pucPatchStatus)
 {
 	struct mt66xx_chip_info *prChipInfo;
 	uint8_t *aucBuffer;
@@ -796,8 +796,7 @@ uint32_t wlanPatchRecvSemaResp(IN struct ADAPTER *prAdapter,
  * @return (none)
  */
 /*----------------------------------------------------------------------------*/
-uint32_t wlanPatchSendSemaControl(IN struct ADAPTER
-				  *prAdapter, OUT uint8_t *pucSeqNum)
+static u32 wlanPatchSendSemaControl(IN struct ADAPTER *prAdapter, OUT u8 *pucSeqNum)
 {
 	struct mt66xx_chip_info *prChipInfo;
 	struct CMD_INFO *prCmdInfo;
@@ -2105,8 +2104,7 @@ uint32_t wlanGetConnacTailerInfo(IN struct WIFI_VER_INFO *prVerInfo,
  */
 /*----------------------------------------------------------------------------*/
 
-uint32_t wlanDetectRamEntry(IN struct WIFI_VER_INFO
-			    *prVerInfo)
+static u32 wlanDetectRamEntry(IN struct WIFI_VER_INFO *prVerInfo)
 {
 	uint32_t addr = 0;
 	uint32_t u4SecIdx;

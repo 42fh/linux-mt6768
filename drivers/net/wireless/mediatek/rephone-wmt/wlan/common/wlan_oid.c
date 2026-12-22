@@ -14489,10 +14489,9 @@ wlanoidLinkDown(IN struct ADAPTER *prAdapter,
 
 #if CFG_SUPPORT_NCHO
 
-uint32_t
-wlanoidSetNchoHeader(struct CMD_HEADER *prCmdHeader,
-		     struct CMD_FORMAT_V1 *pr_cmd_v1,
-		     char *pStr, uint32_t u4Len) {
+static u32 wlanoidSetNchoHeader(struct CMD_HEADER *prCmdHeader, struct CMD_FORMAT_V1 *pr_cmd_v1,
+				char *pStr, u32 u4Len)
+{
 
 	if (!prCmdHeader || !pStr || u4Len == 0)
 		return WLAN_STATUS_FAILURE;

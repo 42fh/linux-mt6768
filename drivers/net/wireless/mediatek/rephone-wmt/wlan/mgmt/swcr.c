@@ -208,7 +208,7 @@ enum {
  *******************************************************************************
  */
 
-void dumpQueue(struct ADAPTER *prAdapter)
+static void dumpQueue(struct ADAPTER *prAdapter)
 {
 
 	struct TX_CTRL *prTxCtrl;
@@ -277,7 +277,7 @@ void dumpQueue(struct ADAPTER *prAdapter)
 
 }
 
-void dumpSTA(struct ADAPTER *prAdapter, struct STA_RECORD *prStaRec)
+static void dumpSTA(struct ADAPTER *prAdapter, struct STA_RECORD *prStaRec)
 {
 	uint8_t ucWTEntry;
 	uint32_t i;
@@ -368,8 +368,7 @@ void dumpSTA(struct ADAPTER *prAdapter, struct STA_RECORD *prStaRec)
 
 }
 
-void dumpBss(struct ADAPTER *prAdapter,
-	     struct BSS_INFO *prBssInfo)
+static void dumpBss(struct ADAPTER *prAdapter, struct BSS_INFO *prBssInfo)
 {
 
 	DBGLOG(SW4, INFO, "SSID %s\n", HIDE(prBssInfo->aucSSID));
@@ -841,14 +840,9 @@ void swCtrlCmdCategory1(struct ADAPTER *prAdapter,
 
 #if TEST_PS
 
-void
-testPsSendQoSNullFrame(IN struct ADAPTER *prAdapter,
-		       IN struct STA_RECORD *prStaRec,
-		       IN uint8_t ucUP,
-		       IN uint8_t ucBssIndex,
-		       IN u_int8_t fgBMC,
-		       IN u_int8_t fgIsBurstEnd, IN u_int8_t ucPacketType,
-		       IN u_int8_t ucPsSessionID, IN u_int8_t fgSetEOSP)
+static void testPsSendQoSNullFrame(IN struct ADAPTER *prAdapter, IN struct STA_RECORD *prStaRec,
+				   IN u8 ucUP, IN u8 ucBssIndex, IN u8 fgBMC, IN u8 fgIsBurstEnd,
+				   IN u8 ucPacketType, IN u8 ucPsSessionID, IN u8 fgSetEOSP)
 {
 	struct MSDU_INFO *prMsduInfo;
 	uint16_t u2EstimatedFrameLen;
@@ -900,8 +894,7 @@ testPsSendQoSNullFrame(IN struct ADAPTER *prAdapter,
 
 }
 
-void testPsSetupBss(IN struct ADAPTER *prAdapter,
-		    IN uint8_t ucBssIndex)
+static void testPsSetupBss(IN struct ADAPTER *prAdapter, IN u8 ucBssIndex)
 {
 	struct BSS_INFO *prBssInfo;
 	uint8_t _aucZeroMacAddr[] = NULL_MAC_ADDR;

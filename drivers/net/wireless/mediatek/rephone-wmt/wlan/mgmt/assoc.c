@@ -496,12 +496,9 @@ static __KAL_INLINE__ void assocBuildReAssocReqFrameCommonIEs(
  * @return (none)
  */
 /*----------------------------------------------------------------------------*/
-void
-assocComposeReAssocReqFrameHeaderAndFF(IN struct ADAPTER *prAdapter,
-				       IN struct STA_RECORD *prStaRec,
-				       IN uint8_t *pucBuffer,
-				       IN uint8_t aucMACAddress[],
-				       IN OUT uint16_t *pu2PayloadLen)
+static void assocComposeReAssocReqFrameHeaderAndFF(IN struct ADAPTER *prAdapter,
+						   IN struct STA_RECORD *prStaRec, IN u8 *pucBuffer,
+						   IN u8 aucMACAddress[], IN OUT u16 *pu2PayloadLen)
 {
 	struct WLAN_ASSOC_REQ_FRAME *prAssocFrame;
 	u_int8_t fgIsReAssoc;

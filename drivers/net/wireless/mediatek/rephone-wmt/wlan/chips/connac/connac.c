@@ -132,9 +132,8 @@ struct PCIE_CHIP_CR_MAPPING connac_bus2chip_cr_mapping[] = {
 };
 #endif /* _HIF_PCIE || _HIF_AXI */
 
-void connacConstructFirmwarePrio(struct GLUE_INFO *prGlueInfo,
-	uint8_t **apucNameTable, uint8_t **apucName,
-	uint8_t *pucNameIdx, uint8_t ucMaxNameIdx)
+static void connacConstructFirmwarePrio(struct GLUE_INFO *prGlueInfo, u8 **apucNameTable,
+					u8 **apucName, u8 *pucNameIdx, u8 ucMaxNameIdx)
 {
 	uint8_t ucIdx = 0;
 	uint8_t aucFlavor[2] = {0};
@@ -202,8 +201,7 @@ void connacConstructFirmwarePrio(struct GLUE_INFO *prGlueInfo,
 	}
 }
 
-void connacConstructPatchName(struct GLUE_INFO *prGlueInfo,
-	uint8_t **apucName, uint8_t *pucNameIdx)
+static void connacConstructPatchName(struct GLUE_INFO *prGlueInfo, u8 **apucName, u8 *pucNameIdx)
 {
 	int ret = 0;
 

@@ -748,8 +748,7 @@ p2pFuncRemovePendingMgmtLinkEntry(struct ADAPTER *prAdapter,
 	}
 }
 
-const char *
-p2pActionFrameToString(enum ENUM_P2P_ACTION_FRAME_TYPE eP2pAction)
+static const char *p2pActionFrameToString(enum ENUM_P2P_ACTION_FRAME_TYPE eP2pAction)
 {
 	switch (eP2pAction) {
 	case P2P_GO_NEG_REQ:
@@ -775,8 +774,7 @@ p2pActionFrameToString(enum ENUM_P2P_ACTION_FRAME_TYPE eP2pAction)
 	return "UNKNOWN P2P Public Action";
 }
 
-const char *
-paToString(int32_t u4PaAction)
+static const char *paToString(s32 u4PaAction)
 {
 	switch (u4PaAction) {
 	case WLAN_PA_20_40_BSS_COEX:
@@ -799,8 +797,7 @@ paToString(int32_t u4PaAction)
 }
 
 
-const char *
-actionToString(int32_t u4WlanAction)
+static const char *actionToString(s32 u4WlanAction)
 {
 	switch (u4WlanAction) {
 	case WLAN_ACTION_SPECTRUM_MGMT:
@@ -841,10 +838,10 @@ actionToString(int32_t u4WlanAction)
 }
 
 
-enum ENUM_P2P_CONNECT_STATE
+static enum ENUM_P2P_CONNECT_STATE
 p2pFuncTagActionActionP2PFrame(IN struct MSDU_INFO *prMgmtTxMsdu,
-		IN struct WLAN_ACTION_FRAME *prActFrame,
-		IN uint8_t ucP2pAction, IN uint64_t u8Cookie)
+			       IN struct WLAN_ACTION_FRAME *prActFrame, IN u8 ucP2pAction,
+			       IN u64 u8Cookie)
 {
 	DBGLOG(P2P, INFO,
 		"Found P2P_%s, SA: " MACSTR
@@ -857,10 +854,10 @@ p2pFuncTagActionActionP2PFrame(IN struct MSDU_INFO *prMgmtTxMsdu,
 	return ucP2pAction + 1;
 }
 
-enum ENUM_P2P_CONNECT_STATE
+static enum ENUM_P2P_CONNECT_STATE
 p2pFuncTagActionActionFrame(IN struct MSDU_INFO *prMgmtTxMsdu,
-		IN struct WLAN_ACTION_FRAME *prActFrame,
-		IN uint8_t ucAction, IN uint64_t u8Cookie)
+			    IN struct WLAN_ACTION_FRAME *prActFrame, IN u8 ucAction,
+			    IN u64 u8Cookie)
 {
 	uint8_t *pucVendor = NULL;
 	enum ENUM_P2P_CONNECT_STATE eCNNState = P2P_CNN_NORMAL;
@@ -902,11 +899,10 @@ p2pFuncTagActionActionFrame(IN struct MSDU_INFO *prMgmtTxMsdu,
 	return eCNNState;
 }
 
-enum ENUM_P2P_CONNECT_STATE
+static enum ENUM_P2P_CONNECT_STATE
 p2pFuncTagActionCategoryFrame(IN struct MSDU_INFO *prMgmtTxMsdu,
-		struct WLAN_ACTION_FRAME *prActFrame,
-		IN uint8_t ucCategory,
-		IN uint64_t u8Cookie)
+			      struct WLAN_ACTION_FRAME *prActFrame, IN u8 ucCategory,
+			      IN u64 u8Cookie)
 {
 	uint8_t ucAction = 0;
 	enum ENUM_P2P_CONNECT_STATE eCNNState = P2P_CNN_NORMAL;
@@ -930,8 +926,8 @@ p2pFuncTagActionCategoryFrame(IN struct MSDU_INFO *prMgmtTxMsdu,
 	return eCNNState;
 }
 
-void p2pProcessActionResponse(IN struct ADAPTER *prAdapter,
-		enum ENUM_P2P_ACTION_FRAME_TYPE eType)
+static void p2pProcessActionResponse(IN struct ADAPTER *prAdapter,
+				     enum ENUM_P2P_ACTION_FRAME_TYPE eType)
 {
 	u_int8_t fgIdle = FALSE;
 
@@ -982,9 +978,8 @@ void p2pProcessActionResponse(IN struct ADAPTER *prAdapter,
  * Provision Discovery Req
  * Provision Discovery Res
  */
-enum ENUM_P2P_CONNECT_STATE
-p2pFuncTagMgmtFrame(IN struct MSDU_INFO *prMgmtTxMsdu,
-		IN uint64_t u8Cookie)
+static enum ENUM_P2P_CONNECT_STATE p2pFuncTagMgmtFrame(IN struct MSDU_INFO *prMgmtTxMsdu,
+						       IN u64 u8Cookie)
 {
 	/* P_MSDU_INFO_T prTxMsduInfo = (P_MSDU_INFO_T)NULL; */
 	struct WLAN_MAC_HEADER *prWlanHdr = (struct WLAN_MAC_HEADER *) NULL;
@@ -2346,7 +2341,7 @@ void p2pFuncChannelListFiltering(IN struct ADAPTER *prAdapter,
 
 #endif
 
-void p2pFuncParseH2E(IN struct BSS_INFO *prP2pBssInfo)
+static void p2pFuncParseH2E(IN struct BSS_INFO *prP2pBssInfo)
 {
 	if (prP2pBssInfo) {
 		uint32_t i;
@@ -6280,11 +6275,8 @@ void wfdFuncGenerateWfdIEForAssocRsp(IN struct ADAPTER *prAdapter,
 #endif
 }				/* wfdFuncGenerateWfdIEForAssocRsp */
 
-void
-p2pFuncComposeNoaAttribute(IN struct ADAPTER *prAdapter,
-		IN uint8_t ucBssIndex,
-		OUT uint8_t *aucNoaAttrArray,
-		OUT uint32_t *pu4Len)
+static void p2pFuncComposeNoaAttribute(IN struct ADAPTER *prAdapter, IN u8 ucBssIndex,
+				       OUT u8 *aucNoaAttrArray, OUT u32 *pu4Len)
 {
 	struct BSS_INFO *prBssInfo = NULL;
 	struct P2P_ATTRI_NOA *prNoaAttr = NULL;
@@ -6614,7 +6606,7 @@ void p2pFuncSwitchGcChannel(
 		P2P_ROLE_STATE_SWITCH_CHANNEL);
 }
 
-void p2pFuncRemoveOneSap(IN struct ADAPTER *prAdapter)
+static void p2pFuncRemoveOneSap(IN struct ADAPTER *prAdapter)
 {
 	struct BSS_INFO *prSapBssInfo;
 
@@ -7455,8 +7447,9 @@ error:
 			prAcsReqInfo);
 }
 
-enum ENUM_CHNL_EXT p2pFunGetSco(IN struct ADAPTER *prAdapter,
-		enum ENUM_BAND eBand, uint8_t ucPrimaryCh) {
+static enum ENUM_CHNL_EXT p2pFunGetSco(IN struct ADAPTER *prAdapter, enum ENUM_BAND eBand,
+				       u8 ucPrimaryCh)
+{
 	enum ENUM_CHNL_EXT eSCO = CHNL_EXT_SCN;
 
 	if (eBand == BAND_2G4) {
@@ -7500,10 +7493,8 @@ enum ENUM_CHNL_EXT p2pFunGetSco(IN struct ADAPTER *prAdapter,
 	return eSCO;
 }
 
-uint8_t p2pFunGetSecCh(IN struct ADAPTER *prAdapter,
-		IN enum ENUM_BAND eBand,
-		IN enum ENUM_CHNL_EXT eSCO,
-		IN uint8_t ucPrimaryCh)
+static u8 p2pFunGetSecCh(IN struct ADAPTER *prAdapter, IN enum ENUM_BAND eBand,
+			 IN enum ENUM_CHNL_EXT eSCO, IN u8 ucPrimaryCh)
 {
 	uint8_t ucSecondCh;
 

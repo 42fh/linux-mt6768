@@ -407,10 +407,9 @@ static uint32_t wnmBTMResponseTxDone(IN struct ADAPTER *prAdapter,
  * @return (none)
  */
 /*----------------------------------------------------------------------------*/
-void wnmSendBTMResponseFrame(IN struct ADAPTER *adapter,
-	IN struct STA_RECORD *staRec, IN uint8_t dialogToken,
-	IN uint8_t status, IN uint8_t reason, IN uint8_t delay,
-	IN const uint8_t *bssid)
+static void wnmSendBTMResponseFrame(IN struct ADAPTER *adapter, IN struct STA_RECORD *staRec,
+				    IN u8 dialogToken, IN u8 status, IN u8 reason, IN u8 delay,
+				    IN const u8 *bssid)
 {
 	struct MSDU_INFO *prMsduInfo = NULL;
 	struct BSS_INFO *prBssInfo = NULL;
@@ -584,8 +583,8 @@ void wnmSendBTMQueryFrame(IN struct ADAPTER *prAdapter,
 }				/* end of wnmComposeBTMQueryFrame() */
 
 #if CFG_SUPPORT_MBO
-void wnmMboIeTransReq(IN struct ADAPTER *adapter, IN uint8_t wnmMode,
-		IN const uint8_t *ie, IN uint16_t len, IN uint8_t bssIndex)
+static void wnmMboIeTransReq(IN struct ADAPTER *adapter, IN u8 wnmMode, IN const u8 *ie, IN u16 len,
+			     IN u8 bssIndex)
 {
 	const uint8_t *pos;
 	uint8_t id, elen;

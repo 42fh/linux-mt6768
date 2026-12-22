@@ -1926,8 +1926,7 @@ static int wlanGetDevIdx(struct net_device *prDev)
  * \retval OTHER The execution of IOCTL command is failed.
  */
 /*----------------------------------------------------------------------------*/
-int wlanDoIOCTL(struct net_device *prDev,
-		struct ifreq *prIfReq, int i4Cmd)
+static int wlanDoIOCTL(struct net_device *prDev, struct ifreq *prIfReq, int i4Cmd)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	int ret = 0;
@@ -1975,8 +1974,8 @@ int wlanDoIOCTL(struct net_device *prDev,
 }				/* end of wlanDoIOCTL() */
 
 #if KERNEL_VERSION(5, 15, 0) <= CFG80211_VERSION_CODE
-int wlanDoPrivIOCTL(struct net_device *prDev, struct ifreq *prIfReq,
-		void __user *prData, int i4Cmd)
+static int wlanDoPrivIOCTL(struct net_device *prDev, struct ifreq *prIfReq, void __user *prData,
+			   int i4Cmd)
 {
 	return wlanDoIOCTL(prDev, prIfReq, i4Cmd);
 }
@@ -2170,7 +2169,7 @@ static void wlanSetMulticastListWorkQueue(
  *           None
  */
 /*----------------------------------------------------------------------------*/
-void wlanSchedScanStoppedWorkQueue(struct work_struct *work)
+static void wlanSchedScanStoppedWorkQueue(struct work_struct *work)
 {
 	struct GLUE_INFO *prGlueInfo = NULL;
 	struct net_device *prDev = gPrDev;
@@ -2303,8 +2302,7 @@ netdev_tx_t wlanHardStartXmit(struct sk_buff *prSkb,
  * \return net_device_stats buffer pointer.
  */
 /*----------------------------------------------------------------------------*/
-struct net_device_stats *wlanGetStats(IN struct net_device
-				      *prDev)
+static struct net_device_stats *wlanGetStats(IN struct net_device *prDev)
 {
 	struct NETDEV_PRIVATE_GLUE_INFO *prNetDevPrivate;
 
@@ -2615,7 +2613,7 @@ static const struct net_device_ops wlan_mon_netdev_ops = {
 	.ndo_stop = wlanMonStop,
 };
 
-void wlanMonWorkHandler(struct work_struct *work)
+static void wlanMonWorkHandler(struct work_struct *work)
 {
 	struct GLUE_INFO *prGlueInfo;
 
@@ -2671,8 +2669,7 @@ void wlanMonWorkHandler(struct work_struct *work)
 }
 #endif
 
-void wlanUpdateChannelFlagByBand(struct GLUE_INFO *prGlueInfo,
-				enum ENUM_BAND eBand)
+static void wlanUpdateChannelFlagByBand(struct GLUE_INFO *prGlueInfo, enum ENUM_BAND eBand)
 {
 	uint8_t i, j;
 	uint8_t ucNumOfChannel;
@@ -3901,11 +3898,8 @@ void wlanNetDestroy(struct wireless_dev *prWdev)
 #define IGMP_RESP_GRP_SRC_COUNT_OFFSET		2
 #define IGMP_RESP_GRP_MC_ADDR_OFFSET		4
 
-void wlanSetMcGroupList(struct GLUE_INFO *prGlueInfo,
-	struct net_device *prDev,
-	uint8_t fgEnable,
-	uint8_t *prNum,
-	uint8_t *prAddrList)
+static void wlanSetMcGroupList(struct GLUE_INFO *prGlueInfo, struct net_device *prDev, u8 fgEnable,
+			       u8 *prNum, u8 *prAddrList)
 {
 	uint16_t u2GroupAddrCount = 0, u2TotalLen = 0;
 	uint8_t *prOfldBuf = NULL, *prPos = NULL;
@@ -4245,7 +4239,7 @@ static void wlan_late_resume(struct early_suspend *h)
 
 #if (CFG_MTK_ANDROID_WMT || WLAN_INCLUDE_PROC)
 
-void reset_p2p_mode(struct GLUE_INFO *prGlueInfo)
+static void reset_p2p_mode(struct GLUE_INFO *prGlueInfo)
 {
 	struct PARAM_CUSTOM_P2P_SET_STRUCT rSetP2P;
 	uint32_t rWlanStatus = WLAN_STATUS_SUCCESS;
@@ -4710,7 +4704,7 @@ label_exit:
 	return retWlanStat;
 }
 #if (CONFIG_WLAN_SERVICE == 1)
-uint32_t wlanServiceInit(struct GLUE_INFO *prGlueInfo)
+static u32 wlanServiceInit(struct GLUE_INFO *prGlueInfo)
 {
 
 	struct service_test *prServiceTest;
@@ -4829,7 +4823,8 @@ label_exit:
 
 	return WLAN_STATUS_FAILURE;
 }
-uint32_t wlanServiceExit(struct GLUE_INFO *prGlueInfo)
+
+static u32 wlanServiceExit(struct GLUE_INFO *prGlueInfo)
 {
 	uint32_t rStatus = WLAN_STATUS_SUCCESS;
 	struct service_test *prServiceTest;
@@ -5827,7 +5822,7 @@ int set_nan_handler(struct net_device *netdev, uint32_t ucEnable,
 }
 #endif
 
-void wlanOffStopWlanThreads(IN struct GLUE_INFO *prGlueInfo)
+static void wlanOffStopWlanThreads(IN struct GLUE_INFO *prGlueInfo)
 {
 	DBGLOG(INIT, TRACE, "start.\n");
 
@@ -6489,8 +6484,7 @@ static int32_t wlanProbe(void *pvData, void *pvDriverData)
 	return i4Status;
 }				/* end of wlanProbe() */
 
-void
-wlanOffNotifyCfg80211Disconnect(IN struct GLUE_INFO *prGlueInfo)
+static void wlanOffNotifyCfg80211Disconnect(IN struct GLUE_INFO *prGlueInfo)
 {
 	uint32_t u4Idx = 0;
 	u_int8_t bNotify = FALSE;

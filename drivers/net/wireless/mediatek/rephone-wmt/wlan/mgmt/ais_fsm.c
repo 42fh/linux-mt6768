@@ -140,8 +140,7 @@ static uint8_t aisFsmUpdateRsnSetting(struct ADAPTER *prAdapter,
  *                              F U N C T I O N S
  *******************************************************************************
  */
-void aisResetBssTranstionMgtParam(IN struct ADAPTER *prAdapter,
-			IN uint8_t ucBssIndex)
+static void aisResetBssTranstionMgtParam(IN struct ADAPTER *prAdapter, IN u8 ucBssIndex)
 {
 #if CFG_SUPPORT_802_11V_BSS_TRANSITION_MGT
 	struct BSS_TRANSITION_MGT_PARAM *prBtmParam;
@@ -155,8 +154,7 @@ void aisResetBssTranstionMgtParam(IN struct ADAPTER *prAdapter,
 }
 
 #if (CFG_SUPPORT_HE_ER == 1)
-uint8_t aisCheckPowerMatchERCondition(IN struct ADAPTER *prAdapter,
-	IN struct BSS_DESC *prBssDesc)
+static u8 aisCheckPowerMatchERCondition(IN struct ADAPTER *prAdapter, IN struct BSS_DESC *prBssDesc)
 {
 	int8_t txpwr = 0;
 	int8_t icBeaconRSSI;
@@ -170,8 +168,7 @@ uint8_t aisCheckPowerMatchERCondition(IN struct ADAPTER *prAdapter,
 	return ((txpwr - (AP_TX_POWER - icBeaconRSSI)) < -95);
 }
 
-bool aisCheckUsingERRate(IN struct ADAPTER *prAdapter,
-	IN struct BSS_DESC *prBssDesc)
+static bool aisCheckUsingERRate(IN struct ADAPTER *prAdapter, IN struct BSS_DESC *prBssDesc)
 {
 	bool fgIsStaUseERRate = false;
 
@@ -685,8 +682,7 @@ bool aisFsmIsInProcessPostpone(IN struct ADAPTER *prAdapter,
 	    SEC_TO_MSEC(set->ucDelayTimeOfDisconnectEvent));
 }
 
-bool aisFsmIsBeaconTimeout(IN struct ADAPTER *prAdapter,
-	uint8_t ucBssIndex)
+static bool aisFsmIsBeaconTimeout(IN struct ADAPTER *prAdapter, u8 ucBssIndex)
 {
 	struct BSS_INFO *prAisBssInfo = aisGetAisBssInfo(prAdapter, ucBssIndex);
 
@@ -1543,8 +1539,7 @@ void aisFsmRemoveRoamingRequest(
 }
 
 #if (CFG_TC10_FEATURE == 1)
-void aisFsmNotifyManageChannelList(
-	IN struct ADAPTER *prAdapter, IN uint8_t ucBssIndex)
+static void aisFsmNotifyManageChannelList(IN struct ADAPTER *prAdapter, IN u8 ucBssIndex)
 {
 	struct wiphy *wiphy;
 	struct wireless_dev *wdev;
@@ -1610,8 +1605,7 @@ static void aisFsmIndicateToResetFT(
 	kalMemFree(event, VIR_MEM_TYPE, sizeof(struct PARAM_RESET_FT));
 }
 
-struct BSS_DESC *aisSearchBssDescByScore(
-	IN struct ADAPTER *prAdapter, IN uint8_t ucBssIndex)
+static struct BSS_DESC *aisSearchBssDescByScore(IN struct ADAPTER *prAdapter, IN u8 ucBssIndex)
 {
 	struct ROAMING_INFO *roam = aisGetRoamingInfo(prAdapter, ucBssIndex);
 	struct AIS_FSM_INFO *ais = aisGetAisFsmInfo(prAdapter, ucBssIndex);
@@ -1625,7 +1619,7 @@ struct BSS_DESC *aisSearchBssDescByScore(
 			roam->eReason, ucBssIndex);
 }
 
-uint8_t aisNeedTargetScan(IN struct ADAPTER *prAdapter, IN uint8_t ucBssIndex)
+static u8 aisNeedTargetScan(IN struct ADAPTER *prAdapter, IN u8 ucBssIndex)
 {
 	struct AIS_FSM_INFO *ais = NULL;
 	struct BSS_INFO *bss = NULL;
@@ -1664,8 +1658,8 @@ uint8_t aisNeedTargetScan(IN struct ADAPTER *prAdapter, IN uint8_t ucBssIndex)
 		(postponing && trial < AIS_ROAMING_CONNECTION_TRIAL_LIMIT);
 }
 
-enum ENUM_AIS_STATE aisSearchHandleBadBssDesc(IN struct ADAPTER *prAdapter,
-	struct BSS_DESC *prBssDesc, IN uint8_t ucBssIndex)
+static enum ENUM_AIS_STATE aisSearchHandleBadBssDesc(IN struct ADAPTER *prAdapter,
+						     struct BSS_DESC *prBssDesc, IN u8 ucBssIndex)
 {
 	struct AIS_FSM_INFO *ais;
 	struct BSS_TRANSITION_MGT_PARAM *btm;
@@ -1735,8 +1729,8 @@ skip_roam_fail:
 	return state;
 }
 
-enum ENUM_AIS_STATE aisSearchHandleBssDesc(IN struct ADAPTER *prAdapter,
-	struct BSS_DESC *prBssDesc, IN uint8_t ucBssIndex)
+static enum ENUM_AIS_STATE aisSearchHandleBssDesc(IN struct ADAPTER *prAdapter,
+						  struct BSS_DESC *prBssDesc, IN u8 ucBssIndex)
 {
 	struct AIS_FSM_INFO *prAisFsmInfo;
 	struct BSS_INFO *prAisBssInfo;
@@ -1911,8 +1905,8 @@ enum ENUM_AIS_STATE aisSearchHandleBssDesc(IN struct ADAPTER *prAdapter,
 	}
 }
 
-u_int8_t aisScanChannelFixed(struct ADAPTER *prAdapter, enum ENUM_BAND *prBand,
-	uint8_t *pucPrimaryChannel, IN uint8_t ucBssIndex)
+static u8 aisScanChannelFixed(struct ADAPTER *prAdapter, enum ENUM_BAND *prBand,
+			      u8 *pucPrimaryChannel, IN u8 ucBssIndex)
 {
 	struct CONNECTION_SETTINGS *setting;
 	struct AIS_FSM_INFO *ais;
@@ -2843,7 +2837,7 @@ enum ENUM_AIS_STATE aisFsmStateSearchAction(
 	return AIS_STATE_LOOKING_FOR;
 }
 
-void aisFsmQueryCandidates(IN struct ADAPTER *prAdapter, uint8_t ucBssIndex)
+static void aisFsmQueryCandidates(IN struct ADAPTER *prAdapter, u8 ucBssIndex)
 {
 #if CFG_SUPPORT_802_11K
 	struct ROAMING_INFO *prRoamingFsmInfo;
@@ -3395,8 +3389,8 @@ void aisFsmRunEventJoinComplete(IN struct ADAPTER *prAdapter,
 	cnmMemFree(prAdapter, prMsgHdr);
 }				/* end of aisFsmRunEventJoinComplete() */
 
-bool aisHandleTemporaryReject(IN struct ADAPTER *prAdapter,
-			      IN struct STA_RECORD *prStaRec) {
+static bool aisHandleTemporaryReject(IN struct ADAPTER *prAdapter, IN struct STA_RECORD *prStaRec)
+{
 #if CFG_SUPPORT_802_11W
 	struct AIS_FSM_INFO *prAisFsmInfo;
 	struct AIS_SPECIFIC_BSS_INFO *prAisSpecificBssInfo;
@@ -3426,9 +3420,8 @@ bool aisHandleTemporaryReject(IN struct ADAPTER *prAdapter,
 #endif
 }
 
-uint8_t aisHandleJoinFailure(IN struct ADAPTER *prAdapter,
-	struct STA_RECORD *prStaRec,
-	IN struct SW_RFB *prAssocRspSwRfb, uint8_t ucBssIndex)
+static u8 aisHandleJoinFailure(IN struct ADAPTER *prAdapter, struct STA_RECORD *prStaRec,
+			       IN struct SW_RFB *prAssocRspSwRfb, u8 ucBssIndex)
 {
 	struct AIS_FSM_INFO *prAisFsmInfo;
 	struct BSS_INFO *prAisBssInfo;
@@ -4124,7 +4117,7 @@ void aisFsmRunEventFoundIBSSPeer(IN struct ADAPTER *prAdapter,
  * @return (none)
  */
 /*----------------------------------------------------------------------------*/
-void aisFsmDisconnectedAction(IN struct ADAPTER *prAdapter, uint8_t ucBssIndex)
+static void aisFsmDisconnectedAction(IN struct ADAPTER *prAdapter, u8 ucBssIndex)
 {
 	struct AIS_FSM_INFO *prAisFsmInfo;
 	struct ROAMING_INFO *prRoamingFsmInfo;

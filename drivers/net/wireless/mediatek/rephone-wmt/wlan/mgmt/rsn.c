@@ -296,7 +296,7 @@ uint8_t rsnApOverload(uint16_t status, uint16_t reason)
 	return FALSE;
 }
 
-uint8_t rsnIsKeyMgmtIeee8021x(uint32_t akm)
+static u8 rsnIsKeyMgmtIeee8021x(u32 akm)
 {
 	return akm == RSN_AKM_SUITE_802_1X ||
 	       akm == RSN_AKM_SUITE_FT_802_1X ||
@@ -1065,11 +1065,8 @@ uint8_t rsnAuthModeRsn(IN enum ENUM_PARAM_AUTH_MODE eAuthMode)
 	       eAuthMode == AUTH_MODE_WPA3_OWE;
 }
 
-uint8_t rsnIsKeyMgmtForWpa3(struct ADAPTER *ad,
-	uint32_t u4AkmSuite,
-	uint8_t bssidx,
-	struct BSS_DESC *prBss,
-	uint8_t fgCheckH2E)
+static u8 rsnIsKeyMgmtForWpa3(struct ADAPTER *ad, u32 u4AkmSuite, u8 bssidx, struct BSS_DESC *prBss,
+			      u8 fgCheckH2E)
 {
 	struct GL_WPA_INFO *prWpaInfo;
 	u_int8_t fgIsOWE, fgIsSAE, fgIsSAEH2E;
@@ -1139,9 +1136,8 @@ uint8_t rsnIsKeyMgmtForEht(struct ADAPTER *ad,
 	return FALSE;
 }
 
-void rsnMatchCipherSuite(struct RSN_INFO *prBssRsnInfo,
-	enum ENUM_WEP_STATUS eEncStatus, uint32_t *pu4PairwiseCipher,
-	uint32_t *pu4GroupCipher)
+static void rsnMatchCipherSuite(struct RSN_INFO *prBssRsnInfo, enum ENUM_WEP_STATUS eEncStatus,
+				u32 *pu4PairwiseCipher, u32 *pu4GroupCipher)
 {
 	int32_t i;
 	uint32_t u4PairwiseCipher = 0;
@@ -1823,8 +1819,7 @@ void rsnGenerateWpaNoneIE(IN struct ADAPTER *prAdapter,
 
 }				/* rsnGenerateWpaNoneIE */
 
-uint32_t _addWPAIE_impl(IN struct ADAPTER *prAdapter,
-	IN OUT struct MSDU_INFO *prMsduInfo)
+static u32 _addWPAIE_impl(IN struct ADAPTER *prAdapter, IN OUT struct MSDU_INFO *prMsduInfo)
 {
 	struct P2P_SPECIFIC_BSS_INFO *prP2pSpecBssInfo;
 	struct BSS_INFO *prBssInfo;
@@ -1879,8 +1874,7 @@ uint32_t _addWPAIE_impl(IN struct ADAPTER *prAdapter,
 }
 
 
-uint32_t _addRSNIE_impl(IN struct ADAPTER *prAdapter,
-	IN OUT struct MSDU_INFO *prMsduInfo)
+static u32 _addRSNIE_impl(IN struct ADAPTER *prAdapter, IN OUT struct MSDU_INFO *prMsduInfo)
 {
 	struct P2P_SPECIFIC_BSS_INFO *prP2pSpecBssInfo;
 	struct BSS_INFO *prBssInfo;
@@ -2597,8 +2591,8 @@ void rsnParserCheckForRSNCCMPPSK(struct ADAPTER *prAdapter,
  * \return (none)
  */
 /*----------------------------------------------------------------------------*/
-void rsnGenMicErrorEvent(IN struct ADAPTER *prAdapter,
-	IN struct STA_RECORD *prSta, IN u_int8_t fgFlags)
+static void rsnGenMicErrorEvent(IN struct ADAPTER *prAdapter, IN struct STA_RECORD *prSta,
+				IN u8 fgFlags)
 {
 	struct PARAM_INDICATION_EVENT authEvent;
 	struct BSS_INFO *prAisBssInfo;
@@ -3662,8 +3656,7 @@ void rsnPmfGenerateTimeoutIE(struct ADAPTER *prAdapter,
  *      Called by: AAA module, Handle by Sa Query timeout
  */
 /*----------------------------------------------------------------------------*/
-uint8_t rsnApCheckSaQueryTimeout(IN struct ADAPTER
-				 *prAdapter, IN struct STA_RECORD *prStaRec)
+static u8 rsnApCheckSaQueryTimeout(IN struct ADAPTER *prAdapter, IN struct STA_RECORD *prStaRec)
 {
 	struct BSS_INFO *prBssInfo;
 	uint32_t now;
@@ -3729,8 +3722,7 @@ uint8_t rsnApCheckSaQueryTimeout(IN struct ADAPTER
  *      Called by: AAA module, Handle TX SAQ request
  */
 /*----------------------------------------------------------------------------*/
-void rsnApStartSaQueryTimer(IN struct ADAPTER *prAdapter,
-			    IN unsigned long ulParamPtr)
+static void rsnApStartSaQueryTimer(IN struct ADAPTER *prAdapter, IN unsigned long ulParamPtr)
 {
 	struct STA_RECORD *prStaRec = (struct STA_RECORD *) ulParamPtr;
 	struct BSS_INFO *prBssInfo;
@@ -3857,8 +3849,7 @@ void rsnApStartSaQuery(IN struct ADAPTER *prAdapter,
  *      Called by: AAA module, stop TX SAQ if receive correct SAQ response
  */
 /*----------------------------------------------------------------------------*/
-void rsnApStopSaQuery(IN struct ADAPTER *prAdapter,
-		      IN struct STA_RECORD *prStaRec)
+static void rsnApStopSaQuery(IN struct ADAPTER *prAdapter, IN struct STA_RECORD *prStaRec)
 {
 	cnmTimerStopTimer(prAdapter, &prStaRec->rPmfCfg.rSAQueryTimer);
 	prStaRec->rPmfCfg.u2TransactionID = 0;
@@ -3876,8 +3867,7 @@ void rsnApStopSaQuery(IN struct ADAPTER *prAdapter,
  *      Called by: AAA module, Handle Rx action request
  */
 /*----------------------------------------------------------------------------*/
-void rsnApSaQueryRequest(IN struct ADAPTER *prAdapter,
-			 IN struct SW_RFB *prSwRfb)
+static void rsnApSaQueryRequest(IN struct ADAPTER *prAdapter, IN struct SW_RFB *prSwRfb)
 {
 	struct BSS_INFO *prBssInfo;
 	struct MSDU_INFO *prMsduInfo;
