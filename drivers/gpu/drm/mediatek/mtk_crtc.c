@@ -640,6 +640,7 @@ static int mtk_crtc_flush_cmdq(struct mtk_crtc *mtk_crtc, unsigned long timeout)
 	unsigned long flags;
 	unsigned int queued;
 	bool active;
+	int ret;
 
 	if (!chan)
 		return 0;
@@ -653,7 +654,12 @@ static int mtk_crtc_flush_cmdq(struct mtk_crtc *mtk_crtc, unsigned long timeout)
 			"CMDQ client pending: queued=%u active=%u\n", queued, active);
 		return -EBUSY;
 	}
-	return mbox_flush(chan, timeout);
+	ret = mbox_flush(chan, timeout);
+	/* A stopped thread must have returned the previous packet too. */
+	if (!ret && READ_ONCE(mtk_crtc->cmdq_status) == -EINPROGRESS)
+		return -EBUSY;
+
+	return ret;
 #else
 	return 0;
 #endif
@@ -688,7 +694,7 @@ static int mtk_crtc_submit_cmdq(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 		return ret;
 	dma_sync_single_for_device(dev, pkt->pa_base, pkt->cmd_buf_size, DMA_TO_DEVICE);
 
-	/* A completion can arrive before mbox_send_message() returns. */
+	/* A completion can arrive before the send returns. */
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 	WRITE_ONCE(mtk_crtc->cmdq_status, -EINPROGRESS);
 	mtk_crtc->cmdq_vblank_cnt = 3;
@@ -698,7 +704,8 @@ static int mtk_crtc_submit_cmdq(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 
 	if (mtk_crtc->sync_cmdq_vblank)
 		WRITE_ONCE(mtk_crtc->cmdq_submit_seq, drm_crtc_vblank_count(crtc));
-	ret = mbox_send_message(chan, pkt);
+	/* Never leave a rejected packet queued for a later software ACK. */
+	ret = mbox_send_message_direct(chan, pkt);
 	if (ret < 0) {
 		spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 		mtk_crtc->cmdq_vblank_cnt = 0;
