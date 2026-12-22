@@ -2712,6 +2712,7 @@ static int fill_format(struct encoder_client *ec, struct v4l2_format *f,
 		       const struct picture_mode *m)
 {
 	bool src = V4L2_TYPE_IS_OUTPUT(f->type);
+	const struct v4l2_pix_format *color = src ? &f->fmt.pix : &ec->color;
 	const struct venc_geometry *g = m->g;
 
 	f->fmt.pix = (struct v4l2_pix_format){
@@ -2724,23 +2725,29 @@ static int fill_format(struct encoder_client *ec, struct v4l2_format *f,
 		.bytesperline = src ? g->width : 0,
 		.sizeimage = src ? visible_bytes(m) :
 				   g->slot[OUT] + m->header_size,
-		.colorspace = ec->color.colorspace,
-		.ycbcr_enc = ec->color.ycbcr_enc,
-		.xfer_func = ec->color.xfer_func,
-		.quantization = ec->color.quantization,
+		.colorspace = color->colorspace,
+		.ycbcr_enc = color->ycbcr_enc,
+		.xfer_func = color->xfer_func,
+		.quantization = color->quantization,
 	};
+	if (!f->fmt.pix.colorspace || f->fmt.pix.colorspace > V4L2_COLORSPACE_DCI_P3)
+		f->fmt.pix.colorspace = V4L2_COLORSPACE_SMPTE170M;
 	return 0;
 }
 
 static int format(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct encoder_client *ec = client(file);
+
+	if (V4L2_TYPE_IS_OUTPUT(f->type))
+		f->fmt.pix = ec->color;
 	return fill_format(ec, f, ec->mode);
 }
 
 static int try_format(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct encoder_client *ec = client(file);
+
 	return fill_format(ec, f, requested(ec, f));
 }
 
@@ -2812,13 +2819,10 @@ undo:
 		return ret;
 	}
 selected:
-	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
+	ret = fill_format(ec, f, m);
+	if (!ret && V4L2_TYPE_IS_OUTPUT(f->type))
 		ec->color = f->fmt.pix;
-		if (!ec->color.colorspace ||
-		    ec->color.colorspace > V4L2_COLORSPACE_DCI_P3)
-			ec->color.colorspace = V4L2_COLORSPACE_SMPTE170M;
-	}
-	return fill_format(ec, f, m);
+	return ret;
 }
 
 /* The last source remains on the ready list until its job completes.
