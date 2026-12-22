@@ -333,10 +333,26 @@ REPORT(idrs);
 static struct direct_surface {
 	struct dma_buf *pin[2];
 	struct sg_table alias;
+	struct page **pages;
+	u32 count, offset;
 	bool allocated, mapped;
 	u8 *cpu, *uv;
 	u32 dma;
 } live_dst, live_ref;
+
+static int map_surface(struct direct_surface *v);
+
+static int check_surface(struct direct_surface *v)
+{
+	dma_addr_t base = sg_dma_address(v->alias.sgl);
+	u32 i;
+
+	for (i = 0; i < v->count; i++)
+		if (iommu_iova_to_phys(vdec.domain, base + i * PAGE_SIZE) !=
+		    page_to_phys(v->pages[i]))
+			return -EFAULT;
+	return 0;
+}
 
 static u32 tiled_crc(struct decoder_client *dc, struct direct_surface *v)
 {
@@ -1954,6 +1970,23 @@ static int avc_run(struct vdec_ctx *ctx)
 {
 	struct decoder_client *dc = container_of(ctx, struct decoder_client, ctx);
 
+	/*
+	 * Map only after codec_resume() has acquired the LARB and IOMMU
+	 * suppliers. A mapping made before runtime resume can miss the
+	 * range invalidation and depend on a subsequent full TLB flush.
+	 * No FIFO command has been issued if either alias fails here.
+	 */
+	if (ctx->tiled) {
+		int ret = map_surface(&live_dst);
+
+		if (!ret && dc->depth)
+			ret = map_surface(&live_ref);
+		if (ret)
+			return ret;
+		if (!dc->depth)
+			live_ref.dma = live_dst.dma;
+	}
+
 	return fifo(dc, vdec.base, ctx->pool.dma + INPUT, ctx->pool.dma + AUX);
 }
 
@@ -1977,6 +2010,9 @@ static int avc_finish(struct vdec_ctx *ctx)
 
 	if (!command || frame_bad)
 		return -EIO;
+	if (ctx->tiled && (check_surface(&live_dst) ||
+			   (dc->depth && check_surface(&live_ref))))
+		return -EFAULT;
 	return export_surface(dc, ctx->pool.cpu, ctx->pool.dma);
 }
 
@@ -2930,6 +2966,7 @@ static void unpin_surface(struct direct_surface *v)
 				  DMA_ATTR_SKIP_CPU_SYNC);
 	if (v->allocated)
 		sg_free_table(&v->alias);
+	kvfree(v->pages);
 	for (i = 0; i < 2; i++) {
 		if (v->pin[i]) {
 			dma_buf_put(v->pin[i]);
@@ -2941,23 +2978,20 @@ static void unpin_surface(struct direct_surface *v)
 
 /* MM21 has two independently exportable planes. The MC range registers
  * describe one linear DMA interval. Alias exactly those coherent pages
- * in plane order, then check every translation before enabling clocks.
+ * in plane order, then check every translation before the first command.
  */
 static int pin_surface(struct decoder_client *dc, struct vb2_buffer *vb,
 		       struct direct_surface *v)
 {
 	struct device *dev = &vdec.pdev->dev;
-	struct iommu_domain *dom = iommu_get_domain_for_dev(dev);
 	u32 sizes[] = { PAGE_ALIGN(LUMA), PAGE_ALIGN(LUMA / 2 + PAGE_SIZE) };
 	u32 span = sizes[0] + sizes[1], offset = sizes[0] - LUMA;
 	unsigned int i, n = 0, count = span / PAGE_SIZE;
-	u32 alias_bytes = 0;
 	struct page **pages;
-	dma_addr_t base;
-	struct scatterlist *sg;
 	int ret = -EINVAL;
 
-	if (!dom || !vb || vb->memory != VB2_MEMORY_MMAP || vb->num_planes != 2)
+	if (!iommu_get_domain_for_dev(dev) || !vb ||
+	    vb->memory != VB2_MEMORY_MMAP || vb->num_planes != 2)
 		return -EINVAL;
 	pages = kvmalloc_array(count, sizeof(*pages), GFP_KERNEL);
 	if (!pages)
@@ -3001,39 +3035,48 @@ static int pin_surface(struct decoder_client *dc, struct vb2_buffer *vb,
 	if (ret)
 		goto fail;
 	v->allocated = true;
-	scoped_guard(mutex, &rephone_codec_iova_lock)
-		ret = dma_map_sgtable(dev, &v->alias, DMA_BIDIRECTIONAL,
-				      DMA_ATTR_SKIP_CPU_SYNC);
-	if (ret)
-		goto fail;
-	v->mapped = true;
-	ret = -EIO;
-	base = sg_dma_address(v->alias.sgl);
-	if (!base || base > U32_MAX - span || !IS_ALIGNED(base, PAGE_SIZE))
-		goto fail;
-	/* Segment limits can split an otherwise contiguous IOVA range. */
-	for_each_sgtable_dma_sg(&v->alias, sg, i) {
-		if (sg_dma_address(sg) != base + alias_bytes ||
-		    sg_dma_len(sg) > span - alias_bytes)
-			goto fail;
-		alias_bytes += sg_dma_len(sg);
-	}
-	if (alias_bytes != span)
-		goto fail;
-	for (i = 0; i < count; i++) {
-		if (iommu_iova_to_phys(dom, base + i * PAGE_SIZE) !=
-		    page_to_phys(pages[i]))
-			goto fail;
-	}
-	v->dma = base + offset;
+	v->pages = pages;
+	v->count = count;
+	v->offset = offset;
 	v->cpu = vb2_plane_vaddr(vb, 0) + offset;
 	v->uv = vb2_plane_vaddr(vb, 1);
-	kvfree(pages);
 	return 0;
 fail:
 	kvfree(pages);
 	unpin_surface(v);
 	return ret;
+}
+
+static int map_surface(struct direct_surface *v)
+{
+	struct device *dev = &vdec.pdev->dev;
+	u32 span = v->count * PAGE_SIZE;
+	u32 alias_bytes = 0;
+	struct scatterlist *sg;
+	dma_addr_t base;
+	unsigned int i;
+	int ret;
+
+	scoped_guard(mutex, &rephone_codec_iova_lock)
+		ret = dma_map_sgtable(dev, &v->alias, DMA_BIDIRECTIONAL,
+				      DMA_ATTR_SKIP_CPU_SYNC);
+	if (ret)
+		return -ENOBUFS;
+	v->mapped = true;
+	base = sg_dma_address(v->alias.sgl);
+	if (!base || base > U32_MAX - span || !IS_ALIGNED(base, PAGE_SIZE))
+		return -EIO;
+	/* Segment limits can split an otherwise contiguous IOVA range. */
+	for_each_sgtable_dma_sg(&v->alias, sg, i) {
+		if (sg_dma_address(sg) != base + alias_bytes ||
+		    sg_dma_len(sg) > span - alias_bytes)
+			return -EIO;
+		alias_bytes += sg_dma_len(sg);
+	}
+	if (alias_bytes != span)
+		return -EIO;
+	v->dma = base + v->offset;
+	return check_surface(v);
 }
 
 static int direct_job(struct decoder_client *dc, struct vb2_buffer *dst,
@@ -3056,8 +3099,9 @@ static int direct_job(struct decoder_client *dc, struct vb2_buffer *dst,
 			goto out;
 		}
 	} else {
-		live_ref = live_dst;
-		live_ref.pin[0] = live_ref.pin[1] = NULL;
+		/* An IDR uses the destination without a second mapping. */
+		live_ref.cpu = live_dst.cpu;
+		live_ref.uv = live_dst.uv;
 	}
 	dma_wmb();
 	*submitted = true;
@@ -3065,6 +3109,8 @@ static int direct_job(struct decoder_client *dc, struct vb2_buffer *dst,
 	dma_rmb();
 	if (vdec_retained)
 		return -EIO;
+	if (ret == -ENOBUFS && !avc_issued())
+		*submitted = false;
 out:
 	if (live_ref.pin[0])
 		unpin_surface(&live_ref);
