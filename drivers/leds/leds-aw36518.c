@@ -4,6 +4,7 @@
 #include <linux/i2c.h>
 #include <linux/leds.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
 
@@ -18,12 +19,21 @@
 struct aw36518 {
 	struct led_classdev cdev;
 	struct regmap *map;
+	/* Serialize both writes with shutdown and other brightness changes. */
+	struct mutex lock;
+	bool shutdown;
 };
 
 static int aw36518_set(struct led_classdev *cdev, enum led_brightness value)
 {
 	struct aw36518 *chip = container_of(cdev, struct aw36518, cdev);
 	int ret;
+
+	guard(mutex)(&chip->lock);
+	if (chip->shutdown && value)
+		return -ESHUTDOWN;
+	if (value > cdev->max_brightness)
+		return -EINVAL;
 
 	if (value) {
 		ret = regmap_write(chip->map, AW36518_TORCH_CURRENT, value - 1);
@@ -39,7 +49,9 @@ static void aw36518_off(void *data)
 {
 	struct aw36518 *chip = data;
 
-	aw36518_set(&chip->cdev, LED_OFF);
+	guard(mutex)(&chip->lock);
+	chip->shutdown = true;
+	regmap_write(chip->map, AW36518_ENABLE, 0);
 }
 
 static void aw36518_shutdown(struct i2c_client *client)
@@ -58,7 +70,7 @@ static int aw36518_probe(struct i2c_client *client)
 	struct led_init_data init = {};
 	struct aw36518 *chip;
 	unsigned int id;
-	u32 max_ua;
+	u32 max_ua, max_brightness, limit;
 	int ret;
 
 	struct fwnode_handle *child __free(fwnode_handle) =
@@ -71,9 +83,20 @@ static int aw36518_probe(struct i2c_client *client)
 	    max_ua > AW36518_MIN_UA + AW36518_STEP_UA * AW36518_MAX_CODE)
 		return dev_err_probe(dev, -EINVAL, "Invalid torch current limit\n");
 
+	/* LED class registration can replace the current-derived maximum. */
+	max_brightness = 1 + (max_ua - AW36518_MIN_UA) / AW36518_STEP_UA;
+	if (fwnode_property_present(child, "max-brightness")) {
+		ret = fwnode_property_read_u32(child, "max-brightness", &limit);
+		if (ret || !limit || limit > max_brightness)
+			return dev_err_probe(dev, -EINVAL, "Invalid torch brightness limit\n");
+	}
+
 	chip = devm_kzalloc(dev, sizeof(*chip), GFP_KERNEL);
 	if (!chip)
 		return -ENOMEM;
+	ret = devm_mutex_init(dev, &chip->lock);
+	if (ret)
+		return ret;
 	chip->map = devm_regmap_init_i2c(client, &aw36518_regmap);
 	if (IS_ERR(chip->map))
 		return PTR_ERR(chip->map);
@@ -93,7 +116,7 @@ static int aw36518_probe(struct i2c_client *client)
 		return ret;
 
 	init.fwnode = child;
-	chip->cdev.max_brightness = 1 + (max_ua - AW36518_MIN_UA) / AW36518_STEP_UA;
+	chip->cdev.max_brightness = max_brightness;
 	chip->cdev.brightness_set_blocking = aw36518_set;
 	chip->cdev.flags = LED_CORE_SUSPENDRESUME;
 

@@ -21,6 +21,7 @@ struct aw2016 {
 	struct regmap *map;
 	/* Serialize PWM and channel-enable updates. */
 	struct mutex lock;
+	bool shutdown;
 };
 
 struct aw2016_led {
@@ -37,6 +38,11 @@ static int aw2016_set(struct led_classdev *cdev, enum led_brightness value)
 	int ret;
 
 	guard(mutex)(&chip->lock);
+	if (chip->shutdown && value)
+		return -ESHUTDOWN;
+	if (value > cdev->max_brightness)
+		return -EINVAL;
+
 	if (value) {
 		ret = regmap_write(chip->map, AW2016_PWM(led->channel), value);
 		if (ret)
@@ -51,6 +57,8 @@ static void aw2016_off(void *data)
 {
 	struct aw2016 *chip = data;
 
+	guard(mutex)(&chip->lock);
+	chip->shutdown = true;
 	regmap_write(chip->map, AW2016_ENABLE, 0);
 	regmap_write(chip->map, AW2016_GCR1, 0);
 }
@@ -106,11 +114,17 @@ static int aw2016_probe(struct i2c_client *client)
 	device_for_each_child_node_scoped(dev, child) {
 		struct led_init_data init = { .fwnode = child };
 		struct aw2016_led *led;
-		u32 channel;
+		u32 channel, limit;
 
 		ret = fwnode_property_read_u32(child, "reg", &channel);
 		if (ret || channel >= AW2016_CHANNELS || (channels & BIT(channel)))
 			return dev_err_probe(dev, -EINVAL, "Invalid LED channel\n");
+
+		if (fwnode_property_present(child, "max-brightness")) {
+			ret = fwnode_property_read_u32(child, "max-brightness", &limit);
+			if (ret || !limit || limit > LED_FULL)
+				return dev_err_probe(dev, -EINVAL, "Invalid PWM limit\n");
+		}
 
 		led = devm_kzalloc(dev, sizeof(*led), GFP_KERNEL);
 		if (!led)
@@ -118,7 +132,7 @@ static int aw2016_probe(struct i2c_client *client)
 
 		led->chip = chip;
 		led->channel = channel;
-		led->cdev.max_brightness = 255;
+		led->cdev.max_brightness = LED_FULL;
 		led->cdev.brightness_set_blocking = aw2016_set;
 		led->cdev.flags = LED_CORE_SUSPENDRESUME;
 		/* Use direct PWM mode and the vendor-board current code. */
