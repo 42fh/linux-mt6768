@@ -454,7 +454,6 @@ static int mt6768_scp_enable_sensor(struct mt6768_scp_sensor *sensor, bool enabl
 		payload[i] = get_unaligned_le32(frame + i * sizeof(u32));
 
 	reinit_completion(&scp->nano_ready);
-	init_completion(&scp->snapshot_ready);
 	/* The mailbox length is in bytes, including the unpadded CRC. */
 	ret = mt6768_scp_send_bytes(scp, SCP_IPI_NANOHUB, payload, 34);
 	if (ret)
@@ -475,7 +474,6 @@ static int mt6768_scp_enable_sensor(struct mt6768_scp_sensor *sensor, bool enabl
 		reason = get_unaligned_le32(reply + 5);
 		ret = reason == SCP_NANOHUB_WRITE && reply[9] == 1 && reply[10] == 1;
 		reinit_completion(&scp->nano_ready);
-	init_completion(&scp->snapshot_ready);
 		if (mt6768_scp_send_bytes(scp, SCP_IPI_NANOHUB_ACK, &size, sizeof(size)))
 			return -EIO;
 		if (reason == SCP_NANOHUB_WRITE)
