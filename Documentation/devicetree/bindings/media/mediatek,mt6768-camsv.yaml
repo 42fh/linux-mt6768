@@ -10,25 +10,31 @@ maintainers:
   - 42fh <telefax-coeval-2m@icloud.com>
 
 description: |
-  CSI-2 receivers routed to a shared CAMSV0 capture engine. The register
-  layout, DMA bus-size enable, PAK numbering and FBC queue differ from
-  MT8365. The driver exposes raw Bayer capture without the full ISP.
+  The SENINF multiplexer can route each of three CSI-2 D-PHY receivers
+  to the CAMSV0 raw Bayer capture engine. A single port represents CSI1.
+  On systems with all three inputs, ports 0, 1 and 2 correspond to CSI1,
+  CSI0 and CSI2 respectively, in the same order as the PHYs.
 
 properties:
   compatible:
     const: mediatek,mt6768-camsv
+
   reg:
     items:
       - description: CAMSV0 registers
       - description: SENINF shared top, input and mux registers
+
   reg-names:
     items:
       - const: camsv
       - const: seninf
+
   interrupts:
     maxItems: 1
+
   clocks:
     maxItems: 6
+
   clock-names:
     items:
       - const: cam
@@ -37,24 +43,32 @@ properties:
       - const: seninf
       - const: seninf-top
       - const: timestamp
+
   phys:
     minItems: 1
     maxItems: 3
+
   phy-names:
     minItems: 1
     items:
       - const: csi
       - const: csi0
       - const: csi2
+
   power-domains:
     maxItems: 1
+
   iommus:
     maxItems: 1
+
   port:
     $ref: '#/$defs/receiver-port'
+
   ports:
     $ref: /schemas/graph.yaml#/properties/ports
     properties:
+      '#address-cells': true
+      '#size-cells': true
       port@0:
         $ref: '#/$defs/receiver-port'
       port@1:
@@ -65,22 +79,33 @@ properties:
       - port@0
       - port@1
       - port@2
-    unevaluatedProperties: false
+    additionalProperties: false
 
 $defs:
   receiver-port:
     $ref: /schemas/graph.yaml#/$defs/port-base
-    unevaluatedProperties: false
+    additionalProperties: false
     properties:
+      reg: true
       endpoint:
         $ref: /schemas/media/video-interfaces.yaml#
         unevaluatedProperties: false
         properties:
+          bus-type:
+            const: 4
+          clock-lanes:
+            const: 2
           data-lanes:
             minItems: 4
             maxItems: 4
+            items:
+              enum: [0, 1, 3, 4]
         required:
+          - clock-lanes
           - data-lanes
+          - remote-endpoint
+    required:
+      - endpoint
 
 required:
   - compatible
@@ -97,15 +122,53 @@ required:
 oneOf:
   - required: [port]
     properties:
+      ports: false
       phys:
         maxItems: 1
       phy-names:
         maxItems: 1
   - required: [ports]
     properties:
+      port: false
       phys:
         minItems: 3
       phy-names:
         minItems: 3
 
 additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6768-camsys.h>
+    #include <dt-bindings/clock/mediatek,mt6768-topckgen.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/memory/mediatek,mt6768-memory-port.h>
+    #include <dt-bindings/power/mediatek,mt6768-power-controller.h>
+
+    camera@1a050000 {
+        compatible = "mediatek,mt6768-camsv";
+        reg = <0x1a050000 0x1000>, <0x1a040000 0x8000>;
+        reg-names = "camsv", "seninf";
+        interrupts = <GIC_SPI 258 IRQ_TYPE_LEVEL_LOW>;
+        clocks = <&camsys CLK_CAM_CAM>,
+                 <&camsys CLK_CAMTG>,
+                 <&camsys CLK_CAMSV0>,
+                 <&camsys CLK_CAM_SENINF>,
+                 <&topckgen CLK_TOP_SENINF_SEL>,
+                 <&topckgen CLK_TOP_CAMTG_SEL>;
+        clock-names = "cam", "camtg", "camsv", "seninf",
+                      "seninf-top", "timestamp";
+        phys = <&csi1_dphy>;
+        phy-names = "csi";
+        power-domains = <&spm MT6768_POWER_DOMAIN_CAM>;
+        iommus = <&iommu M4U_PORT_CAM_SOC0>;
+
+        port {
+            endpoint {
+                remote-endpoint = <&camera_out>;
+                clock-lanes = <2>;
+                data-lanes = <1 3 0 4>;
+            };
+        };
+    };
+...
