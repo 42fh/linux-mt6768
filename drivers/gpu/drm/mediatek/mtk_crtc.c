@@ -68,6 +68,8 @@ struct mtk_crtc {
 	struct cmdq_client		cmdq_client;
 	struct cmdq_pkt			cmdq_handle;
 	u32				cmdq_event;
+	/* Only the callback or a rejected send ends a pending packet. */
+	int				cmdq_status;
 	u32				cmdq_vblank_cnt;
 	wait_queue_head_t		cb_blocking_queue;
 #endif
@@ -360,6 +362,7 @@ out:
 	}
 
 	mtk_crtc->cmdq_vblank_cnt = 0;
+	WRITE_ONCE(mtk_crtc->cmdq_status, data->sta);
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 	wake_up(&mtk_crtc->cb_blocking_queue);
 }
@@ -687,6 +690,7 @@ static int mtk_crtc_submit_cmdq(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 
 	/* A completion can arrive before mbox_send_message() returns. */
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+	WRITE_ONCE(mtk_crtc->cmdq_status, -EINPROGRESS);
 	mtk_crtc->cmdq_vblank_cnt = 3;
 	mtk_crtc->pending_needs_vblank |= needs_vblank;
 	mtk_crtc->config_updating = false;
@@ -698,6 +702,7 @@ static int mtk_crtc_submit_cmdq(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 	if (ret < 0) {
 		spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 		mtk_crtc->cmdq_vblank_cnt = 0;
+		WRITE_ONCE(mtk_crtc->cmdq_status, ret);
 		spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 		pm_runtime_put_autosuspend(dev);
 		wake_up(&mtk_crtc->cb_blocking_queue);
@@ -798,12 +803,19 @@ static void mtk_crtc_ddp_irq(void *data)
 		return;
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	struct drm_device *dev = mtk_crtc->base.dev;
-	if (!priv->data->shadow_register && !mtk_crtc->cmdq_client.chan)
+	if (mtk_crtc->cmdq_client.chan) {
+		unsigned long flags;
+		bool timed_out;
+
+		spin_lock_irqsave(&mtk_crtc->config_lock, flags);
+		timed_out = mtk_crtc->cmdq_vblank_cnt && --mtk_crtc->cmdq_vblank_cnt == 0;
+		spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
+		if (timed_out)
+			drm_err(crtc->dev, "mtk_crtc %d CMDQ execute command timeout!\n",
+				drm_crtc_index(crtc));
+	} else if (!priv->data->shadow_register) {
 		mtk_crtc_ddp_config(crtc, NULL);
-	else if (mtk_crtc->cmdq_vblank_cnt > 0 && --mtk_crtc->cmdq_vblank_cnt == 0)
-		drm_err(dev, "mtk_crtc %d CMDQ execute command timeout!\n",
-			drm_crtc_index(&mtk_crtc->base));
+	}
 #else
 	if (!priv->data->shadow_register)
 		mtk_crtc_ddp_config(crtc, NULL);
@@ -904,7 +916,7 @@ void mtk_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane)
 
 	/* wait for planes to be disabled by CMDQ */
 	wait_event_timeout(mtk_crtc->cb_blocking_queue,
-			   mtk_crtc->cmdq_vblank_cnt == 0,
+			   READ_ONCE(mtk_crtc->cmdq_status) != -EINPROGRESS,
 			   msecs_to_jiffies(500));
 #endif
 }
@@ -1217,7 +1229,7 @@ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
 	/* Wait for planes to be disabled by cmdq */
 	if (mtk_crtc->cmdq_client.chan)
 		wait_event_timeout(mtk_crtc->cb_blocking_queue,
-				   mtk_crtc->cmdq_vblank_cnt == 0,
+				   READ_ONCE(mtk_crtc->cmdq_status) != -EINPROGRESS,
 				   msecs_to_jiffies(500));
 #endif
 	/* Wait for planes to be disabled */
