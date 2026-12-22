@@ -93,6 +93,18 @@ static irqreturn_t st_nci_raw_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static int st_nci_raw_reset(struct st_nci_raw *raw)
+{
+	int ret;
+
+	ret = gpiod_set_value_cansleep(raw->reset, 1);
+	if (ret)
+		return ret;
+
+	msleep(20);
+	return gpiod_set_value_cansleep(raw->reset, 0);
+}
+
 static int st_nci_raw_open(struct nci_dev *ndev)
 {
 	struct st_nci_raw *raw = nci_get_drvdata(ndev);
@@ -102,26 +114,32 @@ static int st_nci_raw_open(struct nci_dev *ndev)
 	if (ret)
 		return ret;
 
-	gpiod_set_value_cansleep(raw->reset, 1);
-	msleep(20);
-	gpiod_set_value_cansleep(raw->reset, 0);
+	ret = st_nci_raw_reset(raw);
+	if (ret)
+		goto err_clk;
 	usleep_range(10000, 11000);
-	gpiod_set_value_cansleep(raw->reset, 1);
-	msleep(20);
-	gpiod_set_value_cansleep(raw->reset, 0);
+	ret = st_nci_raw_reset(raw);
+	if (ret)
+		goto err_clk;
 	msleep(80);
 	enable_irq(raw->client->irq);
 	return 0;
+
+err_clk:
+	gpiod_set_value_cansleep(raw->reset, 1);
+	clk_disable_unprepare(raw->refclk);
+	return ret;
 }
 
 static int st_nci_raw_close(struct nci_dev *ndev)
 {
 	struct st_nci_raw *raw = nci_get_drvdata(ndev);
+	int ret;
 
 	disable_irq(raw->client->irq);
-	gpiod_set_value_cansleep(raw->reset, 1);
+	ret = gpiod_set_value_cansleep(raw->reset, 1);
 	clk_disable_unprepare(raw->refclk);
-	return 0;
+	return ret;
 }
 
 static int st_nci_raw_send(struct nci_dev *ndev, struct sk_buff *skb)
