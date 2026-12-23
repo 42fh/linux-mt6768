@@ -885,66 +885,55 @@ int aw_monitor_parse_fw(struct aw881xx_monitor *monitor,
 	return 0;
 }
 
+static void aw881xx_free_monitor_cfg(struct aw881xx *aw, struct aw_monitor_cfg *cfg)
+{
+	if (cfg->temp_info.aw_table)
+		devm_kfree(aw->dev, cfg->temp_info.aw_table);
+	if (cfg->vol_info.aw_table)
+		devm_kfree(aw->dev, cfg->vol_info.aw_table);
+	memset(cfg, 0, sizeof(*cfg));
+}
+
 void aw881xx_monitor_free_firmware(struct aw881xx_monitor *monitor)
 {
-	struct aw_monitor_cfg *monitor_cfg = &monitor->monitor_cfg;
-	struct aw881xx *aw881xx = container_of(monitor,
-					struct aw881xx, monitor);
+	struct aw881xx *aw = container_of(monitor, struct aw881xx, monitor);
 
-	aw_dev_dbg(aw881xx->dev, "%s: enter\n", __func__);
-
-	monitor_cfg->monitor_status = AW_MON_CFG_ST;
-
-	if (monitor_cfg->temp_info.aw_table != NULL) {
-		devm_kfree(aw881xx->dev, monitor_cfg->temp_info.aw_table);
-		monitor_cfg->temp_info.aw_table = NULL;
-	}
-
-	if (monitor_cfg->vol_info.aw_table != NULL) {
-		devm_kfree(aw881xx->dev, monitor_cfg->vol_info.aw_table);
-		monitor_cfg->vol_info.aw_table = NULL;
-	}
-	memset(monitor_cfg, 0, sizeof(struct aw_monitor_cfg));
+	aw881xx_free_monitor_cfg(aw, &monitor->monitor_cfg);
 }
 
-static int aw_monitor_real_time_update_cfg(struct aw881xx *aw881xx)
+static int aw_monitor_real_time_update_cfg(struct aw881xx *aw)
 {
-	const struct firmware *cont = NULL;
-	struct aw881xx_container *aw_monitor_cnt = NULL;
+	struct aw_monitor_cfg *cfg = &aw->monitor.monitor_cfg;
+	struct aw_monitor_cfg old;
+	const struct firmware *firmware;
+	u8 *data;
 	int ret;
 
-	ret = request_firmware(&cont, AW_MONITOR_FILE, aw881xx->dev);
-	if (ret < 0) {
-		aw_dev_err(aw881xx->dev, "%s:failed to read %s\n",
-			__func__, AW_MONITOR_FILE);
-		release_firmware(cont);
+	ret = request_firmware(&firmware, AW_MONITOR_FILE, aw->dev);
+	if (ret)
 		return ret;
+
+	data = kmemdup(firmware->data, firmware->size, GFP_KERNEL);
+	if (!data) {
+		release_firmware(firmware);
+		return -ENOMEM;
 	}
 
-	aw_monitor_cnt = devm_kzalloc(aw881xx->dev,
-			cont->size + sizeof(uint32_t), GFP_KERNEL);
-	if (aw_monitor_cnt == NULL) {
-		aw_dev_err(aw881xx->dev, "%s:alloc failed!\n", __func__);
-		release_firmware(cont);
-		return ret;
+	/* Keep the current protection tables until both replacements load. */
+	old = *cfg;
+	memset(cfg, 0, sizeof(*cfg));
+	ret = aw_monitor_parse_fw(&aw->monitor, data, firmware->size);
+	if (ret) {
+		aw881xx_free_monitor_cfg(aw, cfg);
+		*cfg = old;
+	} else {
+		aw881xx_free_monitor_cfg(aw, &old);
 	}
 
-	aw_monitor_cnt->len = cont->size;
-	memcpy(aw_monitor_cnt->data, cont->data, cont->size);
-	release_firmware(cont);
-
-	ret = aw_monitor_parse_fw(&aw881xx->monitor, aw_monitor_cnt->data,
-				aw_monitor_cnt->len);
-	if (ret < 0)
-		aw_dev_err(aw881xx->dev, "%s:parse monitor firmware failed!\n",
-			__func__);
-
-	devm_kfree(aw881xx->dev, aw_monitor_cnt);
-	aw_monitor_cnt = NULL;
-
+	kfree(data);
+	release_firmware(firmware);
 	return ret;
 }
-
 
 #ifdef AW_DEBUG
 static ssize_t aw881xx_vol_store(struct device *dev,
@@ -1030,7 +1019,7 @@ static ssize_t aw881xx_monitor_store(struct device *dev,
 		return ret;
 
 	guard(mutex)(&aw881xx->lock);
-	if (!aw881xx->initialized)
+	if (!READ_ONCE(aw881xx->initialized))
 		return -EAGAIN;
 	if (aw881xx->monitor.monitor_cfg.monitor_switch == databuf[0])
 		return count;
@@ -1078,16 +1067,15 @@ static ssize_t aw881xx_monitor_update_store(struct device *dev,
 		return count;
 
 	guard(mutex)(&aw881xx->lock);
-	if (!aw881xx->initialized)
+	if (!READ_ONCE(aw881xx->initialized))
 		return -EAGAIN;
 
 	aw881xx_monitor_stop(monitor);
-	aw881xx_monitor_free_firmware(monitor);
 	ret = aw_monitor_real_time_update_cfg(aw881xx);
-	if (ret < 0)
-		return ret;
 	if (aw881xx->status == AW881XX_PW_ON)
 		aw881xx_monitor_start(monitor);
+	if (ret)
+		return ret;
 
 	return count;
 }
