@@ -3326,8 +3326,9 @@ static INT32 mtk_wcn_soc_patch_dwn(UINT32 index)
 	/* Set FW patch buildtime into EMI for debugging */
 	if (emiInfo->emi_patch_mcu_buildtime_offset) {
 #ifdef REPHONE_NATIVE_CONSYS
-  if (!iRet) iRet = rephone_consys_memory_write(emiInfo->emi_patch_mcu_buildtime_offset,
-                                               cDataTime, PATCH_BUILD_TIME_SIZE);
+		if (!iRet)
+			iRet = rephone_consys_memory_write(emiInfo->emi_patch_mcu_buildtime_offset,
+							   cDataTime, PATCH_BUILD_TIME_SIZE);
 #else
 		patchBuildTimeAddr = ioremap(emiInfo->emi_ap_phy_addr +
 				emiInfo->emi_patch_mcu_buildtime_offset, PATCH_BUILD_TIME_SIZE);
@@ -3676,7 +3677,8 @@ INT32 mtk_wcn_soc_rom_patch_dwn(UINT32 ip_ver, UINT32 fw_ver)
 				patchBuildTimeOffset = emiInfo->emi_ram_mcu_buildtime_offset;
 			/* Set ROM patch buildtime into EMI for debugging */
 			if (!iRet && patchBuildTimeOffset) {
-				if (!wmt_fw_range_valid(emiInfo->emi_size, patchBuildTimeOffset, PATCH_BUILD_TIME_SIZE)) {
+				if (!wmt_fw_range_valid(emiInfo->emi_size, patchBuildTimeOffset,
+							PATCH_BUILD_TIME_SIZE)) {
 					iRet = -EFBIG;
 					goto restore_mpu;
 				}

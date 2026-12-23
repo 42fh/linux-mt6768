@@ -21,8 +21,8 @@ static inline bool wmt_native_patch_valid(const u8 *data, size_t size)
 
 /* Subtraction avoids overflow; an empty firmware transfer is never valid. */
 static inline bool wmt_fw_range_valid(unsigned long long window,
-                                     unsigned long long offset,
-                                     unsigned long long length)
+				      unsigned long long offset,
+				      unsigned long long length)
 {
 	return length && offset < window && length <= window - offset;
 }
