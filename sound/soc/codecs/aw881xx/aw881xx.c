@@ -22,9 +22,7 @@
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/firmware.h>
-#include <linux/i2c.h>
 #include <linux/debugfs.h>
-#include <linux/version.h>
 #include <linux/input.h>
 #include <linux/timer.h>
 #include <linux/workqueue.h>
@@ -83,53 +81,6 @@ static char aw881xx_cfg_name[][AW881XX_CFG_NAME_MAX] = {
 	{"aw881xx_pid_01_ui_fw_i2c"},
 	{"aw881xx_pid_01_ui_cfg_i2c"},
 };
-
-/******************************************************
- *
- * aw881xx distinguish between codecs and components by version
- *
- ******************************************************/
-static struct snd_soc_component *aw_kcontrol_component(struct snd_kcontrol *control)
-{
-    return snd_kcontrol_chip(control);
-}
-
-static int aw_register_component(struct device *dev,
-                                 const struct snd_soc_component_driver *driver,
-                                 struct snd_soc_dai_driver *dai, int count)
-{
-    return snd_soc_register_component(dev, driver, dai, count);
-}
-
-static void aw_unregister_component(struct device *dev)
-{
-    snd_soc_unregister_component(dev);
-}
-
-#ifdef AW_KERNEL_VER_OVER_4_19_1
-static const struct aw_componet_codec_ops aw_componet_codec_ops = {
-	.aw_snd_soc_kcontrol_codec = aw_kcontrol_component,
-	.aw_snd_soc_codec_get_drvdata = snd_soc_component_get_drvdata,
-	.aw_snd_soc_unregister_codec = aw_unregister_component,
-	.aw_snd_soc_register_codec = aw_register_component,
-};
-#else
-static const struct aw_componet_codec_ops aw_componet_codec_ops = {
-	.aw_snd_soc_kcontrol_codec = snd_soc_kcontrol_codec,
-	.aw_snd_soc_codec_get_drvdata = snd_soc_codec_get_drvdata,
-	.aw_snd_soc_unregister_codec = snd_soc_unregister_codec,
-	.aw_snd_soc_register_codec = snd_soc_register_codec,
-};
-#endif
-
-static aw_snd_soc_codec_t *aw_get_codec(struct snd_soc_dai *dai)
-{
-#ifdef AW_KERNEL_VER_OVER_4_19_1
-	return dai->component;
-#else
-	return dai->codec;
-#endif
-}
 
 /* Temporary, memory-only stage timing; never performs diagnostic hardware I/O. */
 static void aw881xx_record_timing(struct aw881xx *aw, unsigned int stage, u64 start)
@@ -1626,8 +1577,8 @@ static int aw881xx_volume_info(struct snd_kcontrol *kcontrol,
 static int aw881xx_volume_get(struct snd_kcontrol *kcontrol,
 			     struct snd_ctl_elem_value *ucontrol)
 {
-	aw_snd_soc_codec_t *codec = aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw = aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 
 	ucontrol->value.integer.value[0] = AW_FADE_OUT_TARGET_VOL -
 		min_t(u32, READ_ONCE(aw->db_offset), AW_FADE_OUT_TARGET_VOL);
@@ -1637,8 +1588,8 @@ static int aw881xx_volume_get(struct snd_kcontrol *kcontrol,
 static int aw881xx_volume_put(struct snd_kcontrol *kcontrol,
 			     struct snd_ctl_elem_value *ucontrol)
 {
-	aw_snd_soc_codec_t *codec = aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
-	struct aw881xx *aw = aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 	long value = ucontrol->value.integer.value[0];
 	u32 old, attenuation, hardware_attenuation, protection = 0;
 	int ret, muted;
@@ -1693,7 +1644,7 @@ static const struct snd_kcontrol_new aw881xx_volume = {
 static int aw881xx_profile_info(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_info *uinfo)
 {
-	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 	const char *names[AW_PROFILE_MAX];
 	int i;
@@ -1714,7 +1665,7 @@ static int aw881xx_profile_info(struct snd_kcontrol *kcontrol,
 static int aw881xx_profile_get(struct snd_kcontrol *kcontrol,
 			       struct snd_ctl_elem_value *ucontrol)
 {
-	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 
 	guard(mutex)(&aw->lock);
@@ -1726,7 +1677,7 @@ static int aw881xx_profile_get(struct snd_kcontrol *kcontrol,
 static int aw881xx_profile_set(struct snd_kcontrol *kcontrol,
 			       struct snd_ctl_elem_value *ucontrol)
 {
-	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 	unsigned int index = ucontrol->value.enumerated.item[0];
 	unsigned int old;
@@ -1761,7 +1712,7 @@ static int aw881xx_switch_info(struct snd_kcontrol *kcontrol,
 static int aw881xx_switch_get(struct snd_kcontrol *kcontrol,
 			      struct snd_ctl_elem_value *ucontrol)
 {
-	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 
 	guard(mutex)(&aw->lock);
@@ -1773,7 +1724,7 @@ static int aw881xx_switch_get(struct snd_kcontrol *kcontrol,
 static int aw881xx_switch_set(struct snd_kcontrol *kcontrol,
 			      struct snd_ctl_elem_value *ucontrol)
 {
-	struct snd_soc_component *component = aw_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 	unsigned int enable = ucontrol->value.enumerated.item[0];
 	int ret;
@@ -1897,9 +1848,7 @@ static struct snd_kcontrol_new aw881xx_controls[] = {
 static int aw881xx_startup(struct snd_pcm_substream *substream,
 			struct snd_soc_dai *dai)
 {
-	aw_snd_soc_codec_t *codec = aw_get_codec(dai);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct aw881xx *aw881xx = snd_soc_component_get_drvdata(dai->component);
 	int ret;
 
 	/* Firmware work owns the mutex; opening a PCM must not wait for upload. */
@@ -1915,9 +1864,7 @@ static int aw881xx_startup(struct snd_pcm_substream *substream,
 
 static int aw881xx_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 {
-	aw_snd_soc_codec_t *codec = aw_get_codec(dai);
-	/*struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec); */
+	struct snd_soc_component *codec = dai->component;
 
 	aw_dev_info(codec->dev, "%s: fmt=0x%x\n", __func__, fmt);
 
@@ -1943,9 +1890,7 @@ static int aw881xx_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
 static int aw881xx_set_dai_sysclk(struct snd_soc_dai *dai,
 				  int clk_id, unsigned int freq, int dir)
 {
-	aw_snd_soc_codec_t *codec = aw_get_codec(dai);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct aw881xx *aw881xx = snd_soc_component_get_drvdata(dai->component);
 
 	aw_dev_info(aw881xx->dev, "%s: freq=%d\n", __func__, freq);
 
@@ -1966,9 +1911,7 @@ static int aw881xx_hw_params(struct snd_pcm_substream *substream,
 
 static int aw881xx_mute(struct snd_soc_dai *dai, int mute, int stream)
 {
-	aw_snd_soc_codec_t *codec = aw_get_codec(dai);
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct aw881xx *aw881xx = snd_soc_component_get_drvdata(dai->component);
 
 	aw_dev_info(aw881xx->dev, "%s: mute state=%d\n", __func__, mute);
 
@@ -1999,7 +1942,7 @@ static int aw881xx_mute(struct snd_soc_dai *dai, int mute, int stream)
 static void aw881xx_shutdown(struct snd_pcm_substream *substream,
 				struct snd_soc_dai *dai)
 {
-	aw_snd_soc_codec_t *codec = aw_get_codec(dai);
+	struct snd_soc_component *codec = dai->component;
 
 	aw_dev_info(codec->dev, "%s:enter\n", __func__);
 }
@@ -2635,11 +2578,9 @@ static void aw881xx_codec_remove(struct snd_soc_component *component)
 	aw->work_queue = NULL;
 }
 
-static unsigned int aw881xx_codec_read(aw_snd_soc_codec_t *codec,
-					unsigned int reg)
+static unsigned int aw881xx_codec_read(struct snd_soc_component *codec, unsigned int reg)
 {
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct aw881xx *aw881xx = snd_soc_component_get_drvdata(codec);
 	uint16_t value = 0;
 	int ret = -1;
 
@@ -2660,12 +2601,11 @@ static unsigned int aw881xx_codec_read(aw_snd_soc_codec_t *codec,
 	return value;
 }
 
-static int aw881xx_codec_write(aw_snd_soc_codec_t *codec,
-				unsigned int reg, unsigned int value)
+static int aw881xx_codec_write(struct snd_soc_component *codec,
+			       unsigned int reg, unsigned int value)
 {
 	int ret = -1;
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
+	struct aw881xx *aw881xx = snd_soc_component_get_drvdata(codec);
 
 	aw_dev_dbg(aw881xx->dev, "%s: enter, reg is 0x%x value is 0x%x\n",
 			__func__, reg, value);
@@ -2680,7 +2620,6 @@ static int aw881xx_codec_write(aw_snd_soc_codec_t *codec,
 	return ret;
 }
 
-#ifdef AW_KERNEL_VER_OVER_4_19_1
 static const struct snd_soc_component_driver soc_codec_dev_aw881xx = {
 	.dapm_widgets = aw881xx_dapm_widgets,
 	.num_dapm_widgets = ARRAY_SIZE(aw881xx_dapm_widgets),
@@ -2691,16 +2630,6 @@ static const struct snd_soc_component_driver soc_codec_dev_aw881xx = {
 	.read = aw881xx_codec_read,
 	.write = aw881xx_codec_write,
 };
-#else
-static struct snd_soc_codec_driver soc_codec_dev_aw881xx = {
-	.probe = aw881xx_codec_probe,
-	.remove = aw881xx_codec_remove,
-	.read = aw881xx_codec_read,
-	.write = aw881xx_codec_write,
-	.reg_cache_size = AW881XX_REG_MAX,
-	.reg_word_size = 2,
-};
-#endif
 
 /******************************************************
  *
@@ -3589,9 +3518,8 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 
 	memcpy(dai, aw881xx_dai, sizeof(aw881xx_dai));
 
-	ret = aw_componet_codec_ops.aw_snd_soc_register_codec(&i2c->dev,
-					&soc_codec_dev_aw881xx,
-					dai, ARRAY_SIZE(aw881xx_dai));
+	ret = snd_soc_register_component(&i2c->dev, &soc_codec_dev_aw881xx, dai,
+					 ARRAY_SIZE(aw881xx_dai));
 	if (ret < 0) {
 		aw_dev_err(&i2c->dev, "%s failed to register aw881xx: %d\n",
 				__func__, ret);
@@ -3628,7 +3556,7 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 
 err_irq:
 err_irq_append_suffix:
-	aw_componet_codec_ops.aw_snd_soc_unregister_codec(&i2c->dev);
+	snd_soc_unregister_component(&i2c->dev);
 	return ret;
 }
 
@@ -3636,7 +3564,7 @@ static void aw881xx_i2c_remove(struct i2c_client *i2c)
 {
 	struct aw881xx *aw881xx = i2c_get_clientdata(i2c);
 
-	aw_componet_codec_ops.aw_snd_soc_unregister_codec(&i2c->dev);
+	snd_soc_unregister_component(&i2c->dev);
 	aw881xx_monitor_stop(&aw881xx->monitor);
 	aw881xx_device_deinit(aw881xx);
 

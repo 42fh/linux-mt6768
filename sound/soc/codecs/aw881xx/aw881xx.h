@@ -1,17 +1,11 @@
 #ifndef __AW881XX_H__
 #define __AW881XX_H__
 
-#include <linux/version.h>
 #include <sound/control.h>
 #include <sound/soc.h>
 #include "aw881xx_monitor.h"
 #include "aw881xx_cali.h"
 #include "aw_data_type.h"
-
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 1)
-#define AW_KERNEL_VER_OVER_4_19_1
-#endif
 
 /********************************************
  *
@@ -140,29 +134,6 @@ enum {
 #define aw_dev_info dev_dbg
 #define aw_dev_dbg dev_dbg
 
-/********************************************
- *
- * Compatible with codec and component
- *
- *******************************************/
-#ifdef AW_KERNEL_VER_OVER_4_19_1
-typedef struct snd_soc_component aw_snd_soc_codec_t;
-typedef struct snd_soc_component_driver aw_snd_soc_codec_driver_t;
-#else
-typedef struct snd_soc_codec aw_snd_soc_codec_t;
-typedef struct snd_soc_codec_driver aw_snd_soc_codec_driver_t;
-#endif
-
-struct aw_componet_codec_ops {
-	aw_snd_soc_codec_t *(*aw_snd_soc_kcontrol_codec)(struct snd_kcontrol *kcontrol);
-	void *(*aw_snd_soc_codec_get_drvdata)(aw_snd_soc_codec_t *codec);
-	void (*aw_snd_soc_unregister_codec)(struct device *dev);
-	int (*aw_snd_soc_register_codec)(struct device *dev,
-			const aw_snd_soc_codec_driver_t *codec_drv,
-			struct snd_soc_dai_driver *dai_drv,
-			int num_dai);
-};
-
 struct aw881xx_container {
 	uint32_t len;
 	uint8_t data[];
@@ -194,7 +165,7 @@ struct aw881xx {
 	u64 init_finished_ns;
 	struct aw881xx_monitor monitor;
 	struct aw881xx_cali_attr cali_attr;
-	aw_snd_soc_codec_t *codec;
+	struct snd_soc_component *codec;
 	struct aw_prof_info prof_info;
 
 	int sysclk;
