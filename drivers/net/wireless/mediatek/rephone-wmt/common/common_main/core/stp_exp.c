@@ -225,14 +225,12 @@ INT32 _mtk_wcn_stp_register_event_cb(INT32 type, MTK_WCN_STP_EVENT_CB func)
 INT32 mtk_wcn_stp_register_event_cb(INT32 type, MTK_WCN_STP_EVENT_CB func)
 #endif
 {
-	if ((type < MTKSTP_MAX_TASK_NUM) && (type >= BT_TASK_INDX)) {
-		rcu_assign_pointer(event_callback_tbl[type], func);
-		synchronize_srcu(&event_srcu);
+	if (type < BT_TASK_INDX || type >= MTKSTP_MAX_TASK_NUM)
+		return -EINVAL;
 
-		/*clear rx queue */
-		mtk_wcn_stp_flush_rx_queue(type);
-	}
-
+	rcu_assign_pointer(event_callback_tbl[type], func);
+	synchronize_srcu(&event_srcu);
+	mtk_wcn_stp_flush_rx_queue(type);
 	return 0;
 }
 #if !STP_EXP_HID_API_EXPORT
