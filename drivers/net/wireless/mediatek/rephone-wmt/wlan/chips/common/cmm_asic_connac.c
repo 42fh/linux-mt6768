@@ -686,10 +686,10 @@ void asicPdmaConfig(struct GLUE_INFO *prGlueInfo, u_int8_t fgEnable,
 	uint32_t u4Val = 0;
 
 #ifdef REPHONE_NATIVE_CONSYS
- if (fgEnable && rephone_axi_dma_enable(prGlueInfo)) {
-  DBGLOG(INIT, ERROR, "Native DMA permission/arm refused\n");
-  return;
- }
+	if (fgEnable && rephone_axi_dma_enable(prGlueInfo)) {
+		DBGLOG(INIT, ERROR, "Native DMA permission/arm refused\n");
+		return;
+	}
 #endif
 
 	asicPdmaIntMaskConfig(prGlueInfo, fgEnable);
@@ -712,10 +712,10 @@ void asicPdmaConfig(struct GLUE_INFO *prGlueInfo, u_int8_t fgEnable,
 
 	kalDevRegWrite(prGlueInfo, WPDMA_GLO_CFG, GloCfg.word);
 #ifdef REPHONE_NATIVE_CONSYS
- if (!fgEnable && rephone_axi_dma_idle(prGlueInfo)) {
-  DBGLOG(INIT, ERROR, "Native DMA idle proof failed\n");
-  return;
- }
+	if (!fgEnable && rephone_axi_dma_idle(prGlueInfo)) {
+		DBGLOG(INIT, ERROR, "Native DMA idle proof failed\n");
+		return;
+	}
 #endif
 
 	kalDevRegWrite(prGlueInfo, WPDMA_PAUSE_TX_Q, 0);

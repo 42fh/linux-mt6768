@@ -6530,20 +6530,22 @@ static void wlanOffNotifyCfg80211Disconnect(IN struct GLUE_INFO *prGlueInfo)
  */
 static void wlanAbortPendingScan(struct GLUE_INFO *glue)
 {
- struct cfg80211_scan_request *request;
- struct wiphy *wiphy = wlanGetWiphy();
- GLUE_SPIN_LOCK_DECLARATION();
+	struct cfg80211_scan_request *request;
+	struct wiphy *wiphy = wlanGetWiphy();
 
- /* Serialize against an in-flight cfg80211 operation that passed ReadyFlag
-  * before removal cleared it. The event workers have already been joined.
-  */
- wiphy_lock(wiphy);
- GLUE_ACQUIRE_SPIN_LOCK(glue, SPIN_LOCK_NET_DEV);
- request = glue->prScanRequest;
- glue->prScanRequest = NULL;
- GLUE_RELEASE_SPIN_LOCK(glue, SPIN_LOCK_NET_DEV);
- if (request) kalCfg80211ScanDone(request, TRUE);
- wiphy_unlock(wiphy);
+	GLUE_SPIN_LOCK_DECLARATION();
+
+	/* Serialize against an in-flight cfg80211 operation that passed ReadyFlag
+	 * before removal cleared it. The event workers have already been joined.
+	 */
+	wiphy_lock(wiphy);
+	GLUE_ACQUIRE_SPIN_LOCK(glue, SPIN_LOCK_NET_DEV);
+	request = glue->prScanRequest;
+	glue->prScanRequest = NULL;
+	GLUE_RELEASE_SPIN_LOCK(glue, SPIN_LOCK_NET_DEV);
+	if (request)
+		kalCfg80211ScanDone(request, TRUE);
+	wiphy_unlock(wiphy);
 }
 #endif
 
@@ -6691,7 +6693,7 @@ static void wlanRemove(void)
 
 	wlanOffStopWlanThreads(prGlueInfo);
 #ifdef REPHONE_NATIVE_CONSYS
- wlanAbortPendingScan(prGlueInfo);
+	wlanAbortPendingScan(prGlueInfo);
 #endif
 
 

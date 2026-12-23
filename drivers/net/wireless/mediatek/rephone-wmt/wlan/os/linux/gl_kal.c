@@ -10911,7 +10911,7 @@ void kalBatNotifierUnReg(void)
 /* Use the exported mainline task dump rather than Android built-in glue. */
 void connectivity_export_show_stack(struct task_struct *task, unsigned long *sp)
 {
- (void)sp;
- sched_show_task(task ? task : current);
+	(void)sp;
+	sched_show_task(task ? task : current);
 }
 #endif

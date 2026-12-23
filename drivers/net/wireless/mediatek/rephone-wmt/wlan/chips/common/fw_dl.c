@@ -2594,7 +2594,8 @@ void wlanReadRamCodeReleaseManifest(uint8_t *pucManifestBuffer,
 
 	glGetChipInfo((void **)&prChipInfo);
 
- if (!prChipInfo || !prChipInfo->pdev) goto exit;
+	if (!prChipInfo || !prChipInfo->pdev)
+		goto exit;
 
 	for (idx = 0; idx < FW_FILE_NAME_TOTAL; idx++)
 		aucFwName[idx] = (uint8_t *)(aucFwNameBody + idx);

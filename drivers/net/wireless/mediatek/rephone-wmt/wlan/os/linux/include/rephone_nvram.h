@@ -6,8 +6,7 @@
 /* Rephone's audited CONNAC1x record, not the newer three-byte fragment tags.
  * Interpret only framing; factory calibration values remain opaque/unchanged.
  */
-static inline bool rephone_nvram_valid(const unsigned char *data,
-                                      unsigned long length)
+static inline bool rephone_nvram_valid(const unsigned char *data, unsigned long length)
 {
 	unsigned long pos = 256;
 	unsigned int tag = 0;
