@@ -12,11 +12,14 @@ struct md1_irq_observation {
 	struct md1_rx_event *runtime;
 	bool masked;
 };
+
 static irqreturn_t md1_power_irq(int irq, void *data)
 {
 	struct md1_irq_observation *o = data;
+	/* Pair with md1_irq_runtime_enable() before using the receive event. */
 	struct md1_rx_event *event = smp_load_acquire(&o->runtime);
 	u32 bits = readl(o->ap + 0x10);
+
 	if (!bits)
 		return IRQ_NONE;
 	atomic_inc(&o->count);
@@ -44,13 +47,16 @@ static irqreturn_t md1_power_irq(int irq, void *data)
 		pm_system_wakeup();
 	return IRQ_HANDLED;
 }
+
 static void md1_irq_runtime_enable(int irq, struct md1_irq_observation *o,
 				   struct md1_rx_event *event)
 {
+	/* Publish the initialized event before the IRQ can deliver packets. */
 	smp_store_release(&o->runtime, event);
 	if (xchg(&o->masked, false))
 		enable_irq(irq);
 }
+
 static void md1_irq_quiesce(int irq, struct md1_irq_observation *o)
 {
 	if (!xchg(&o->masked, true))

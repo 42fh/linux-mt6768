@@ -5,7 +5,8 @@
 static void md1_boot_stage_snapshot(struct device *dev, void __iomem *md)
 {
 	u32 normal = readl(md + 0x2dc), extended = readl(md + 0x2b8);
-	unsigned i;
+	unsigned int i;
+
 	dev_dbg(dev, "MD1 boot-stage tags normal=%08x extended=%08x\n", normal,
 		extended);
 	if (normal == 0x30305f49)

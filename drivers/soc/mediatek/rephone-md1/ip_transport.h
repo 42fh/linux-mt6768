@@ -6,28 +6,31 @@
  */
 #include "wwan_transport.h"
 
-static bool probe_ip_allowed(const u8 *p, unsigned len, bool tx,
+static bool probe_ip_allowed(const u8 *p, unsigned int len, bool tx,
 			     const u8 *address)
 {
-	/* The negotiated bearer owns a single IPv4 address. Match it in both
-  * directions and reject invalid lengths before transferring ownership. */
+	/*
+	 * The negotiated bearer owns a single IPv4 address. Match it in both
+	 * directions and reject invalid lengths before transferring ownership.
+	 */
 	return len >= 20 && len <= 1500 && (p[0] >> 4) == 4 &&
 	       (p[0] & 15) >= 5 && (p[0] & 15) * 4U <= len &&
 	       p[2] * 256U + p[3] == len &&
 	       !memcmp(p + (tx ? 12 : 16), address, 4);
 }
 
-static int probe_ip_tx(struct md1_cldma *d, const u8 *p, unsigned len)
+static int probe_ip_tx(struct md1_cldma *d, const u8 *p, unsigned int len)
 {
-	unsigned slot = d->tx_count % 4;
-	unsigned off = MD1_CLDMA_RX_COUNT * MD1_CLDMA_RX_BYTES + slot * 1536;
+	unsigned int slot = d->tx_count % 4;
+	unsigned int off = MD1_CLDMA_RX_COUNT * MD1_CLDMA_RX_BYTES + slot * 1536;
 	u8 *g = d->desc + MD1_CLDMA_TX_BASE + slot * 16;
+
 	if (!d->data_open || !probe_ip_allowed(p, len, true, d->address))
 		return -EPERM;
 	if (READ_ONCE(g[0]) & 1)
 		return -EBUSY;
 	dma_rmb();
-	for (unsigned j = 0; j < len; j++)
+	for (unsigned int j = 0; j < len; j++)
 		WRITE_ONCE(d->buffers[off + j], p[j]);
 	g[1] = 1;
 	g[2] = 0;
@@ -38,7 +41,8 @@ static int probe_ip_tx(struct md1_cldma *d, const u8 *p, unsigned len)
 	WRITE_ONCE(g[0], 0x81);
 	dma_wmb();
 	if (!(readl(d->pdn + 0x28) & 1)) {
-		unsigned reg = d->tx_count ? 0x34 : 0x30;
+		unsigned int reg = d->tx_count ? 0x34 : 0x30;
+
 		writel(1, d->pdn + reg);
 		readl(d->pdn + reg);
 	}
@@ -50,19 +54,21 @@ static int probe_ip_tx(struct md1_cldma *d, const u8 *p, unsigned len)
 
 static int probe_ip_rx(struct md1_cldma *d, struct socket *port)
 {
-	unsigned i;
+	unsigned int i;
 	/* MT6293 ccci_hif_cldma.c TX empty and RX done handlers, polled. */
 	u32 done = readl(d->pdn + 0x800) & 0x11;
+
 	if (done) {
 		writel(done, d->pdn + 0x800);
 		if ((done & 0x10) && !(readl(d->pdn + 0x28) & 1))
 			writel(readl(d->pdn + 0x860), d->pdn + 0x860);
 	}
 	for (i = 0; i < MD1_CLDMA_RX_COUNT; i++) {
-		unsigned slot = d->rx_count % MD1_CLDMA_RX_COUNT;
+		unsigned int slot = d->rx_count % MD1_CLDMA_RX_COUNT;
 		u8 *g = d->desc + slot * 16,
 		   *b = d->buffers + slot * MD1_CLDMA_RX_BYTES;
-		unsigned len;
+		unsigned int len;
+
 		if (READ_ONCE(g[0]) & 1)
 			break;
 		dma_rmb();
@@ -80,6 +86,7 @@ static int probe_ip_rx(struct md1_cldma *d, struct socket *port)
 			struct msghdr msg = { .msg_flags = MSG_NOSIGNAL |
 							   MSG_DONTWAIT };
 			int ret = kernel_sendmsg(port, &msg, &data, 1, len - 4);
+
 			if (ret == -EAGAIN)
 				break;
 			if (ret != len - 4)

@@ -11,16 +11,18 @@ static bool md1_pc_boot_allowed(u32 state, u32 sram_length)
 	return state == 0x54430007 || !state ||
 	       (state >= 0x53310000 && state <= 0x533100ff);
 }
+
 static int md1_pc_snapshot(struct device *dev, void __iomem *spm, u32 state,
 			   u32 sram_length)
 {
 	void __iomem *pc;
 	u32 old, value, after, before[8], last[8], extra[48], *words;
-	unsigned i, group, changed_history = 0, changed_extra = 0,
+	unsigned int i, group, changed_history = 0, changed_extra = 0,
 			   changed_control = 0, per_history[2] = { 0 },
 			   per_extra[2] = { 0 };
 	u32 later_extra[48], later_control[8];
 	int ret;
+
 	if (!md1_pc_boot_allowed(state, sram_length))
 		return -EPERM;
 	words = devm_kmalloc(dev, 1024 * sizeof(u32), GFP_KERNEL);
@@ -41,14 +43,17 @@ static int md1_pc_snapshot(struct device *dev, void __iomem *spm, u32 state,
 		ret = -ENOMEM;
 		goto restore;
 	}
-	/* Source-backed debug CLKSW alias, under the existing source-clock ACK.
-  * MediaTek MT6768 md_sys1_platform.h documents these offsets/ready bits;
-  * md_sys1_platform.c PLL dump reads this range at MD_CLKSW_BASE0d0d6000.
-  * No writes to clock muxes, gates or the debug window. */
+	/*
+	 * Source-backed debug CLKSW alias, under the existing source-clock ACK.
+	 * MediaTek MT6768 md_sys1_platform.h documents these offsets/ready bits;
+	 * md_sys1_platform.c PLL dump reads this range at MD_CLKSW_BASE0d0d6000.
+	 * No writes to clock muxes, gates or the debug window.
+	 */
 	{
 		static const u32 offsets[] = { 0x24, 0x28, 0x30, 0x34,
 					       0x40, 0x48, 0x84 };
 		void __iomem *clock = devm_ioremap(dev, 0x0d0d6000, 0x1000);
+
 		if (!clock) {
 			ret = -ENOMEM;
 			goto restore;
@@ -105,6 +110,7 @@ static int md1_pc_snapshot(struct device *dev, void __iomem *spm, u32 state,
 			i, before[i], last[i]);
 	for (group = 0; group < 64; group++) {
 		u32 *r = words + group * 8;
+
 		dev_dbg(dev,
 			"MD1 PC core=%u index=%u words=%08x/%08x/%08x/%08x/%08x/%08x/%08x/%08x\n",
 			group / 32, (group % 32) * 8, r[0], r[1], r[2], r[3],
@@ -112,6 +118,7 @@ static int md1_pc_snapshot(struct device *dev, void __iomem *spm, u32 state,
 	}
 	for (group = 0; group < 6; group++) {
 		u32 *r = extra + group * 8;
+
 		dev_dbg(dev,
 			"MD1 PC extra core=%u index=%u words=%08x/%08x/%08x/%08x/%08x/%08x/%08x/%08x\n",
 			group / 3, (group % 3) * 8, r[0], r[1], r[2], r[3],
@@ -123,6 +130,7 @@ static int md1_pc_snapshot(struct device *dev, void __iomem *spm, u32 state,
 			i, per_history[i], per_extra[i]);
 	for (group = 0; group < 64; group++) {
 		u32 *r = words + 512 + group * 8;
+
 		dev_dbg(dev,
 			"MD1 PC later core=%u index=%u words=%08x/%08x/%08x/%08x/%08x/%08x/%08x/%08x\n",
 			group / 32, (group % 32) * 8, r[0], r[1], r[2], r[3],
@@ -130,6 +138,7 @@ static int md1_pc_snapshot(struct device *dev, void __iomem *spm, u32 state,
 	}
 	for (group = 0; group < 6; group++) {
 		u32 *r = later_extra + group * 8;
+
 		dev_dbg(dev,
 			"MD1 PC later-extra core=%u index=%u words=%08x/%08x/%08x/%08x/%08x/%08x/%08x/%08x\n",
 			group / 3, (group % 3) * 8, r[0], r[1], r[2], r[3],

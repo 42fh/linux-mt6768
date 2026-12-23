@@ -7,6 +7,7 @@ static int md1_stock_sram_down(struct device *dev, void __iomem *spm)
 {
 	int ret;
 	u32 control, sram, extra;
+
 	md1_set(spm + 0x398, BIT(0));
 	md1_set(spm + 0x320, BIT(4));
 	md1_set(spm + 0x320, BIT(1));
@@ -29,12 +30,14 @@ static int md1_stock_sram_down(struct device *dev, void __iomem *spm)
 	return (control & 0x11f) == 0x112 && !(sram & 1) && (extra & 1) ? 0 :
 									  -EIO;
 }
+
 /* Only after shutdown acknowledgements and verified stopped/reset DMA.
  * Restore the independently checked entry state, preserving unrelated bits.
  */
 static int md1_restore_sram_baseline(struct device *dev, void __iomem *spm)
 {
 	u32 control, sram, extra;
+
 	if ((readl(spm + 0x180) | readl(spm + 0x184)) & 1)
 		return -EBUSY;
 	md1_clear(spm + 0x320, BIT(8));

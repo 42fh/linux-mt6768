@@ -9,12 +9,13 @@ static int md1_port_connect(struct socket **result, bool at)
 	struct sockaddr_un address = { .sun_family = AF_UNIX,
 				       .sun_path = "/run/md1-fs/port" };
 	struct socket *socket;
+	int ret;
+
 	if (at)
 		memcpy(address.sun_path, "/run/md1-fs/at",
 		       sizeof("/run/md1-fs/at"));
-	int ret = sock_create_kern(&init_net, AF_UNIX, SOCK_SEQPACKET, 0,
-				   &socket);
 
+	ret = sock_create_kern(&init_net, AF_UNIX, SOCK_SEQPACKET, 0, &socket);
 	if (ret)
 		return ret;
 	socket->sk->sk_rcvtimeo = msecs_to_jiffies(3000);
@@ -70,10 +71,11 @@ static int md1_fs_exchange(struct device *dev, struct socket *socket,
 		ret = md1_sequence_tx(sequence, frame, bytes);
 		if (ret)
 			return ret;
-		/* A multipart response may arrive before the previous doorbell clears.
-   * Both transient errors precede all writes in md1_ring_send. Retry only
-   * the unsent frame, never the userspace operation or sequence commit.
-   */
+		/*
+		 * A multipart response may arrive before the previous doorbell clears.
+		 * Both transient errors precede all writes in md1_ring_send. Retry only
+		 * the unsent frame, never the userspace operation or sequence commit.
+		 */
 		for (unsigned int attempt = 0;; attempt++) {
 			ret = md1_ring_send(ap, ring, 4, frame, bytes);
 			if ((ret != -EBUSY && ret != -ENOSPC) ||

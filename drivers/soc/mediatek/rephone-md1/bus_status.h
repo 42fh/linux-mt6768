@@ -5,11 +5,12 @@
 static int md1_bus_status(struct device *dev)
 {
 	static const u32 bases[2] = { 0x0d0c6000, 0x0d0c8000 };
-	static const unsigned offsets[5] = { 0, 0x200, 0x300, 0x400, 0x500 };
-	static const unsigned lengths[5] = { 0x104, 0x18, 0x30, 0x18, 0x30 };
+	static const unsigned int offsets[5] = { 0, 0x200, 0x300, 0x400, 0x500 };
+	static const unsigned int lengths[5] = { 0x104, 0x18, 0x30, 0x18, 0x30 };
 	void __iomem *bus;
-	unsigned block, range, i;
+	unsigned int block, range, i;
 	u32 value;
+
 	for (block = 0; block < 2; block++) {
 		bus = devm_ioremap(dev, bases[block], 0x1000);
 		if (!bus)

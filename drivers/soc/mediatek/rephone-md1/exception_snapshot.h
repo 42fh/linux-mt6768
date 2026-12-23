@@ -6,6 +6,7 @@ static void md1_exception_snapshot(struct device *dev, void __iomem *shared)
 {
 	void __iomem *b = shared + 0x800, *brief = b + 104, *info = brief + 8;
 	u32 version = readl(b), cores = readl(b + 4), kind;
+
 	dev_dbg(dev, "MD1 EE overview version=%08x cores=%u\n", version, cores);
 	/* LR12A cc_ex_item.h describes eight packed 12-byte reason records. */
 	if (version == 0xab000002 && cores == 8) {

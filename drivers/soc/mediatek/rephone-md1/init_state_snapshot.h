@@ -10,6 +10,7 @@ static int md1_init_state_snapshot(struct device *dev)
 	u32 done, fn, id, a, b, count, pointer, stages[4], phases[4];
 	unsigned int i;
 	u8 flag, phase;
+
 	boot = devm_ioremap(dev, 0xb09b2000, 0x1000);
 	if (!boot)
 		return -ENOMEM;

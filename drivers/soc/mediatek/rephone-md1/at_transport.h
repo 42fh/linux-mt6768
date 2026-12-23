@@ -36,6 +36,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 	struct kvec data = { .iov_base = command, .iov_len = 1500 };
 	struct msghdr message = { 0 };
 	int ret;
+
 	if (w || dma->data_open) {
 		ret = probe_ip_rx(dma, port);
 		if (ret)
@@ -199,6 +200,7 @@ static int md1_at_receive(struct device *dev, struct socket *port,
 	struct kvec data = { .iov_base = frame + 16, .iov_len = bytes - 16 };
 	struct msghdr msg = { .msg_flags = MSG_NOSIGNAL };
 	int ret;
+
 	if (bytes <= 16 || md1_u32(frame + 4) != bytes)
 		return -EPROTO;
 	dev_dbg(dev, "MD1 AT RX q=5 channel=10 bytes=%u sequence=%04x\n",

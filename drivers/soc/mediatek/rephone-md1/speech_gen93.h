@@ -23,6 +23,7 @@ static int md1_sph_params(void __iomem *p, const u8 *data, u32 *index)
 	memcpy_toio(p + 0x80 + w, data, first);
 	if (first < SPH_PARAMS)
 		memcpy_toio(p + 0x80, data + first, SPH_PARAMS - first);
+	/* Finish both halves of a wrapped profile before updating the cursor. */
 	wmb();
 	writel((w + SPH_PARAMS) % 0x3000, p + 0x34);
 	*index = w;
@@ -46,6 +47,7 @@ static bool md1_sph_codec(void __iomem *p, const u32 *h)
 	if (md1_u32(hdr) != 0x00141234 || hdr[4] != 184 || hdr[5] ||
 	    hdr[6] != hdr[8] || hdr[7] != hdr[9])
 		return false;
+	/* Finish reading the codec record before returning space to the modem. */
 	mb();
 	writel((r + SPH_CODEC_SIZE) % 0x7f60, p + 0x50);
 	return true;

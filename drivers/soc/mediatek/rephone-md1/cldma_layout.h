@@ -13,13 +13,16 @@
 #define MD1_CLDMA_RX_BYTES 3584
 static void md1_cldma_le32(u8 *p, u32 v)
 {
-	unsigned i;
+	unsigned int i;
+
 	for (i = 0; i < 4; i++)
 		p[i] = v >> (8 * i);
 }
+
 static int md1_cldma_rx_layout(u8 *descs, u64 desc_dma, u64 buffer_dma)
 {
-	unsigned i;
+	unsigned int i;
+
 	if ((desc_dma & 15) || (buffer_dma & 63))
 		return -EINVAL;
 	if (desc_dma > 0xffffffffULL - (MD1_CLDMA_RX_COUNT * 16 - 1) ||
@@ -29,6 +32,7 @@ static int md1_cldma_rx_layout(u8 *descs, u64 desc_dma, u64 buffer_dma)
 	memset(descs, 0, MD1_CLDMA_RX_COUNT * 16);
 	for (i = 0; i < MD1_CLDMA_RX_COUNT; i++) {
 		u8 *p = descs + i * 16;
+
 		p[0] = 0x81; /* IOC|HWO; publish only after dma_wmb in hardware driver. */
 		p[2] = MD1_CLDMA_RX_BYTES & 255;
 		p[3] = MD1_CLDMA_RX_BYTES >> 8;
@@ -38,9 +42,11 @@ static int md1_cldma_rx_layout(u8 *descs, u64 desc_dma, u64 buffer_dma)
 	}
 	return 0;
 }
-static int md1_cldma_tx_layout(u8 *descs, u64 desc_dma, unsigned count)
+
+static int md1_cldma_tx_layout(u8 *descs, u64 desc_dma, unsigned int count)
 {
-	unsigned i;
+	unsigned int i;
+
 	if (count < 2 || count > 256 || (desc_dma & 15))
 		return -EINVAL;
 	if (desc_dma > 0xffffffffULL - (count * 16 - 1))
@@ -48,6 +54,7 @@ static int md1_cldma_tx_layout(u8 *descs, u64 desc_dma, unsigned count)
 	memset(descs, 0, count * 16);
 	for (i = 0; i < count; i++) {
 		u8 *p = descs + i * 16;
+
 		p[0] = 0x80; /* IOC, no HWO, no buffer owned by hardware. */
 		md1_cldma_le32(p + 4, desc_dma + ((i + 1) % count) * 16);
 	}

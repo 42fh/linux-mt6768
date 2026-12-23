@@ -14,15 +14,17 @@ struct md1_cldma {
 	dma_addr_t desc_dma, buffer_dma;
 	u32 old_cfg, old_mtu, old_ctrl;
 	bool programmed, quiesced;
-	unsigned tx_count, rx_count, delivered, tx_bytes, rx_bytes;
+	unsigned int tx_count, rx_count, delivered, tx_bytes, rx_bytes;
 	struct md1_wwan *wwan;
 	bool data_open;
 	u8 address[4], netif;
 };
+
 static int md1_cldma_allocate(struct md1_cldma *d)
 {
-	unsigned q;
+	unsigned int q;
 	int ret;
+
 	ret = dma_set_mask_and_coherent(d->dev, DMA_BIT_MASK(32));
 	if (ret)
 		return ret;
@@ -48,6 +50,7 @@ static int md1_cldma_allocate(struct md1_cldma *d)
 		&d->desc_dma, &d->buffer_dma);
 	return 0;
 }
+
 static void md1_cldma_free(struct md1_cldma *d)
 {
 	if (d->programmed && !d->quiesced) {
@@ -66,6 +69,7 @@ static void md1_cldma_free(struct md1_cldma *d)
 	d->buffers = NULL;
 	d->desc = NULL;
 }
+
 static int md1_cldma_mask(struct md1_cldma *d)
 {
 	writel(0xffffffff, d->pdn + 0x80c); /* TX L2 mask set */
@@ -81,6 +85,7 @@ static int md1_cldma_mask(struct md1_cldma *d)
 		return -EIO;
 	return 0;
 }
+
 static void md1_cldma_reset_hw(struct md1_cldma *d)
 {
 	/* Write-one reset controls: never replay unrelated readback bits. */
@@ -93,9 +98,11 @@ static void md1_cldma_reset_hw(struct md1_cldma *d)
 	writel(BIT(2), d->infra + 0x154);
 	readl(d->infra + 0x154);
 }
+
 static int md1_cldma_program(struct md1_cldma *d)
 {
-	unsigned q;
+	unsigned int q;
+
 	if (readl(d->pdn + 0x28) || readl(d->ao + 0x414))
 		return -EBUSY;
 	d->old_cfg = readl(d->ao + 0x400);
@@ -109,10 +116,13 @@ static int md1_cldma_program(struct md1_cldma *d)
 	d->quiesced = false;
 	if (md1_cldma_mask(d))
 		return -EIO;
-	/* The entire coherent allocation and all next pointers are published before
-  * the queue start command. Upper address nibbles are explicitly zero. */
+	/*
+	 * The entire coherent allocation and all next pointers are published before
+	 * the queue start command. Upper address nibbles are explicitly zero.
+	 */
 	for (q = 0; q < 4; q++) {
 		u32 addr = d->desc_dma + MD1_CLDMA_TX_BASE + q * 64;
+
 		writel(addr, d->pdn + q * 4);
 		writel(addr, d->ao + 4 + q * 4);
 	}
@@ -123,6 +133,7 @@ static int md1_cldma_program(struct md1_cldma *d)
 	dma_wmb();
 	for (q = 0; q < 4; q++) {
 		u32 addr = d->desc_dma + MD1_CLDMA_TX_BASE + q * 64;
+
 		if (readl(d->pdn + q * 4) != addr ||
 		    readl(d->ao + 4 + q * 4) != addr)
 			return -EIO;
@@ -134,9 +145,11 @@ static int md1_cldma_program(struct md1_cldma *d)
 		"MD1 CLDMA reset and descriptor pointers verified; queues remain stopped\n");
 	return 0;
 }
+
 static int md1_cldma_start_rx(struct md1_cldma *d)
 {
-	unsigned i;
+	unsigned int i;
+
 	writel(MD1_CLDMA_RX_BYTES, d->ao + 0x418);
 	writel(readl(d->ao + 0x400) | 1, d->ao + 0x400);
 	if (readl(d->ao + 0x418) != MD1_CLDMA_RX_BYTES ||
@@ -156,10 +169,12 @@ static int md1_cldma_start_rx(struct md1_cldma *d)
 	}
 	return -ETIMEDOUT;
 }
+
 static int md1_cldma_stop_rx(struct md1_cldma *d)
 {
-	unsigned i, done = 0;
+	unsigned int i, done = 0;
 	int mask_ret;
+
 	if (!d->programmed)
 		return 0;
 	mask_ret = md1_cldma_mask(d);
@@ -197,18 +212,23 @@ static int md1_cldma_stop_rx(struct md1_cldma *d)
 	return mask_ret;
 }
 
-/* MT6293 vendor stop deliberately skips legacy status waits. If status stays
+/*
+ * MT6293 vendor stop deliberately skips legacy status waits. If status stays
  * active, keep buffers until MD1 is verified off and the AP engine is reset.
- * This function must only be invoked after md1_stop succeeds. */
+ * This function must only be invoked after md1_stop succeeds.
+ */
 static int md1_cldma_reset_after_md_off(struct md1_cldma *d)
 {
-	unsigned i, attempt;
+	unsigned int i, attempt;
 	u32 ul = 0, dl = 0, enabled = 0, pointers = 0;
+
 	if (!d->programmed || d->quiesced)
 		return 0;
 	md1_cldma_reset_hw(d);
-	/* Keep buffers pinned until all of the original reset conditions are
-  * satisfied in one sample. Bound the wait and retain fail-closed reset. */
+	/*
+	 * Keep buffers pinned until all of the original reset conditions are
+	 * satisfied in one sample. Bound the wait and retain fail-closed reset.
+	 */
 	for (attempt = 0; attempt < 100; attempt++) {
 		ul = readl(d->pdn + 0x28);
 		dl = readl(d->ao + 0x414);

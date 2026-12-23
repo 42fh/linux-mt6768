@@ -8,9 +8,11 @@ struct md1_pmic_clock_control {
 	u32 before, after;
 	bool touched;
 };
+
 static int md1_pmic_clock_begin(struct md1_pmic_clock_control *s)
 {
 	int ret;
+
 	s->touched = false;
 	ret = regmap_read(s->map, MD1_PMIC_CW23, &s->before);
 	if (ret)
@@ -24,10 +26,12 @@ static int md1_pmic_clock_begin(struct md1_pmic_clock_control *s)
 		return ret;
 	return s->after == (s->before & ~1U) ? 0 : -EIO;
 }
+
 static int md1_pmic_clock_restore(struct md1_pmic_clock_control *s)
 {
 	u32 value;
 	int ret;
+
 	if (!s->touched)
 		return 0;
 	ret = regmap_update_bits(s->map, MD1_PMIC_CW23, 1, s->before & 1);

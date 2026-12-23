@@ -9,19 +9,25 @@ static u32 md1_u32(const u8 *p)
 	return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) |
 	       ((u32)p[3] << 24);
 }
+
 static void md1_put32(u8 *p, u32 value)
 {
 	u32 i;
+
 	for (i = 0; i < 4; i++)
 		p[i] = value >> (8 * i);
 }
+
 static int md1_rpc_eint_reply(const u8 *request, u32 bytes, u8 response[40],
 			      u32 *socket, u32 *kind)
 {
 	const u8 *arg[3];
 	u32 sizes[3], pos = 24, i, type, sim, result = 0;
-	const char *names[] = { "MD1_SIM1_HOT_PLUG_EINT",
-				"MD1_SIM2_HOT_PLUG_EINT" };
+	static const char * const names[] = {
+		"MD1_SIM1_HOT_PLUG_EINT",
+		"MD1_SIM2_HOT_PLUG_EINT",
+	};
+
 	if (bytes < 24 || bytes > 2072 || md1_u32(request + 8) % 65536 != 32 ||
 	    md1_u32(request + 4) != bytes || md1_u32(request + 12) > 1)
 		return -EINVAL;
@@ -46,6 +52,7 @@ static int md1_rpc_eint_reply(const u8 *request, u32 bytes, u8 response[40],
 		return -EOPNOTSUPP;
 	for (sim = 0; sim < 2; sim++) {
 		u32 len = strlen(names[sim]);
+
 		if ((sizes[0] == len ||
 		     (sizes[0] == len + 1 && arg[0][len] == 0)) &&
 		    !memcmp(arg[0], names[sim], len))
@@ -67,10 +74,12 @@ static int md1_rpc_eint_reply(const u8 *request, u32 bytes, u8 response[40],
 	*kind = type;
 	return 0;
 }
+
 static void md1_ring_put(void __iomem *buffer, u32 at, u32 length,
 			 const u8 *data, u32 bytes)
 {
 	u32 i;
+
 	for (i = 0; i < bytes; i++)
 		writeb(data[i], buffer + ((at + i) % length));
 }

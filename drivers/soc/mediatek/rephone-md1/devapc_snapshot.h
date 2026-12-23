@@ -5,8 +5,9 @@
 static int md1_devapc_snapshot(struct device *dev, void __iomem *infra,
 			       void __iomem *pd, const char *phase)
 {
-	unsigned i;
+	unsigned int i;
 	u32 gate = readl(infra + 0x94);
+
 	if (gate & BIT(20))
 		return -EAGAIN;
 	for (i = 0; i < 9; i++)
@@ -23,6 +24,7 @@ static int md1_devapc_snapshot(struct device *dev, void __iomem *infra,
 static int md1_devapc_fifo(struct device *dev, u32 phase)
 {
 	struct arm_smccc_res res;
+
 	arm_smccc_smc(0xc200050b, 6, 1, phase, 0, 0, 0, 0, &res);
 	dev_dbg(dev, "MD1 DEVAPC FIFO extraction phase=%u result=%016lx\n",
 		phase, res.a0);

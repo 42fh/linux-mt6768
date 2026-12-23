@@ -62,6 +62,7 @@ static void md1_release_port(void *port)
 static void md1_stop_worker(struct platform_device *pdev)
 {
 	struct md1 *md = platform_get_drvdata(pdev);
+
 	if (md->worker) {
 		kthread_stop_put(md->worker);
 		md->worker = NULL;
@@ -140,6 +141,7 @@ static int md1_resume(struct device *dev)
 
 	return ret ?: other;
 }
+
 static DEFINE_SIMPLE_DEV_PM_OPS(md1_pm, md1_suspend, md1_resume);
 
 /* Only the pinned speech profiles are accepted. No raw CCIF access. */
@@ -194,6 +196,7 @@ static ssize_t speech_params_write(struct file *file, struct kobject *kobj,
 	mutex_unlock(&md->speech_lock);
 	return count;
 }
+
 static const BIN_ATTR_WO(speech_params, SPH_PARAMS);
 
 static ssize_t speech_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -203,8 +206,8 @@ static ssize_t speech_show(struct device *dev, struct device_attribute *attr, ch
 	ssize_t ret;
 
 	mutex_lock(&md->speech_lock);
-	ret = sysfs_emit(buf, "online=%u loaded=%u phase=%u tx=%u rx=%u ack=%04x "
-			 "timeouts=%u codecs=%u errors=%u speaker_loaded=%u bt_loaded=%u\n",
+	ret = sysfs_emit(buf,
+			 "online=%u loaded=%u phase=%u tx=%u rx=%u ack=%04x timeouts=%u codecs=%u errors=%u speaker_loaded=%u bt_loaded=%u\n",
 			 s->online, s->loaded, s->phase, s->tx, s->rx, s->last_ack,
 			 s->timeouts, s->codecs, s->errors, s->speaker_loaded, s->bt_loaded);
 	mutex_unlock(&md->speech_lock);
@@ -241,19 +244,23 @@ static ssize_t speech_store(struct device *dev, struct device_attribute *attr,
 		return ret;
 	return count;
 }
+
 static DEVICE_ATTR_ADMIN_RW(speech);
 
 static struct attribute *md1_attrs[] = {
 	&dev_attr_speech.attr,
 	NULL,
 };
+
 static const struct bin_attribute *const md1_bin_attrs[] = {
 	&bin_attr_speech_params, NULL,
 };
+
 static const struct attribute_group md1_group = {
 	.attrs = md1_attrs,
 	.bin_attrs = md1_bin_attrs,
 };
+
 static const struct attribute_group *md1_groups[] = { &md1_group, NULL };
 
 static int rephone_ccif_probe(struct platform_device *pdev)

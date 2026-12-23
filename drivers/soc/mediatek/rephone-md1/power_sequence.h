@@ -23,16 +23,19 @@ static int md1_cldma_snapshot(struct device *dev, void __iomem *ao,
 			      void __iomem *pdn, const char *phase)
 {
 	u32 ul = readl(pdn + 0x28), dl = readl(ao + 0x414);
+
 	dev_dbg(dev,
 		"MD1 CLDMA phase=%s UL=%08x DL=%08x CFG=%08x MTU=%08x TXIRQ=%08x RXIRQ=%08x RXMASK=%08x\n",
 		phase, ul, dl, readl(ao + 0x400), readl(ao + 0x418),
 		readl(pdn + 0x800), readl(pdn + 0x830), readl(ao + 0x800));
 	return ul || dl ? -EBUSY : 0;
 }
+
 static int md1_emi_snapshot(struct device *dev, const char *phase)
 {
 	struct arm_smccc_res res;
 	unsigned int i;
+
 	for (i = 0; i < 35; i++) {
 		arm_smccc_smc(0xc200050b, 4, 1, i, 0, 0, 0, 0, &res);
 		if (res.a0 > 0xffffffffUL)
@@ -50,13 +53,16 @@ static void md1_set(void __iomem *p, u32 mask)
 {
 	writel(readl(p) | mask, p);
 }
+
 static void md1_clear(void __iomem *p, u32 mask)
 {
 	writel(readl(p) & ~mask, p);
 }
+
 static int md1_poll(void __iomem *p, u32 mask, u32 expected)
 {
 	u32 value;
+
 	return readl_poll_timeout(p, value, (value & mask) == expected, 10,
 				  1000000);
 }
@@ -67,6 +73,7 @@ static bool md1_off(void __iomem *spm)
 	return !((readl(spm + 0x180) | readl(spm + 0x184)) & 1) &&
 	       readl(spm + 0x320) == 0x12;
 }
+
 static int md1_check_policy(struct device *dev, void __iomem *infra)
 {
 	const u32 maps[] = { 0xb100af, 0xb500b3, 0xb900b7, 0xbd00bb,
@@ -74,6 +81,7 @@ static int md1_check_policy(struct device *dev, void __iomem *infra)
 	const u32 type[] = { 0, 1, 2, 2 }, group[] = { 0, 0, 0, 1 };
 	struct arm_smccc_res res;
 	unsigned int r, f;
+
 	for (r = 0; r < 32; r++)
 		for (f = 0; f < 4; f++) {
 			arm_smccc_smc(0xc200050b, 2, type[f], r, group[f], 0, 0,
@@ -94,6 +102,7 @@ static int md1_check_policy(struct device *dev, void __iomem *infra)
 					     "MD map mismatch slot=%u\n", r);
 	return 0;
 }
+
 static int md1_stop(void __iomem *spm, void __iomem *infra)
 {
 	int ret;
@@ -119,6 +128,7 @@ static int md1_stop(void __iomem *spm, void __iomem *infra)
 		return ret;
 	return md1_poll(spm + 0x184, 1, 0);
 }
+
 static int md1_pll(struct device *dev, void __iomem *pll, void __iomem *sw,
 		   void __iomem *mixed)
 {
@@ -148,11 +158,14 @@ static int md1_pll(struct device *dev, void __iomem *pll, void __iomem *sw,
 	ret = md1_poll(pll + 0x10, ~0U, 0x00100010);
 	if (ret)
 		return ret;
-	/* Actual pinned4.19 always sleeps20ms after the final PLL read,
-  * even on the first successful read. Preserve that settle interval. */
+	/*
+	 * The Android 4.19 driver sleeps 20 ms after the final PLL read,
+	 * even on the first successful read. Preserve that settle interval.
+	 */
 	{
 		ktime_t settle_start = ktime_get();
 		s64 elapsed;
+
 		msleep(20);
 		elapsed = ktime_us_delta(ktime_get(), settle_start);
 		dev_dbg(dev,
@@ -173,6 +186,7 @@ static int md1_pll(struct device *dev, void __iomem *pll, void __iomem *sw,
 	writel(0x62930000, pll + 0xf00);
 	return 0;
 }
+
 static int md1_run(struct md1 *md)
 {
 	struct platform_device *pdev = md->pdev;
@@ -244,6 +258,7 @@ static int md1_run(struct md1 *md)
 	if (!dhl)
 		return -ENOMEM;
 	memset_io(dhl, 0, 0x1400000);
+	/* Finish clearing the log area before checking both ends. */
 	wmb();
 	if (readl(dhl) || readl(dhl + 0x13ffffc))
 		return -EIO;
@@ -254,6 +269,7 @@ static int md1_run(struct md1 *md)
 		return -ENOMEM;
 	{
 		struct arm_smccc_res log_result;
+
 		arm_smccc_smc(0xc200050b, 5, 1, 0, 0, 0, 0, 0, &log_result);
 		dev_dbg(dev, "MD1 DEVAPC secure logging result=%016lx\n",
 			log_result.a0);
@@ -327,8 +343,10 @@ static int md1_run(struct md1 *md)
 	old_mixed = readl(mixed);
 	md1_clear(top, BIT(8) | BIT(9));
 	md1_clear(infra + 0x370, BIT(0));
-	/* Keep MD-to-AP protection asserted throughout; allow AP access only.
-  * Fixed EMI isolation is independently verified before domain power. */
+	/*
+	 * Keep MD-to-AP protection asserted and allow AP access only.
+	 * Fixed EMI isolation is independently verified before domain power.
+	 */
 	if (readl(spm) != 1) {
 		ret = -EINVAL;
 		goto stop;
@@ -431,8 +449,10 @@ static int md1_run(struct md1 *md)
 		ret = md1_runtime_reply(dev, ap, shared, pmic.control.map,
 					md_commands);
 		if (!ret) {
-			/* Packet parsing/TX stays serialized in this process; hard IRQ only
-    * ACKs and completes an event. No periodic ring polling fallback. */
+			/*
+			 * The worker handles packets. The hard IRQ only
+			 * acknowledges events and wakes the worker.
+			 */
 			ret = md1_runtime_receive(dev, ap, rings, &event,
 						  supply, pmic.control.map,
 						  md_commands, spm, md->fs,
@@ -494,7 +514,7 @@ stop:
 		if (!stopped && !dma_stopped)
 			stopped = md1_restore_sram_baseline(dev, spm);
 		if (stopped || dma_stopped) {
-			/* Keep clocks live if protection failed. Initramfs must reset immediately. */
+			/* Keep clocks live until initramfs resets the system. */
 			dev_emerg(
 				dev,
 				"MD1 cleanup FAILED ret=%d dma=%d; reset required\n",
@@ -529,6 +549,7 @@ clocks_off:
 	clk_bulk_disable_unprepare(md->count, md->clocks);
 pmic_restore: {
 	int restored = md1_pmic_clock_put(dev, &pmic);
+
 	if (restored)
 		ret = restored;
 }

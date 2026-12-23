@@ -13,15 +13,18 @@ struct md1_ring {
 	void __iomem *base;
 	u32 rx, tx;
 };
+
 static const u32 md1_rx_sizes[8] = { 81920, 81920, 40960, 81920,
 				     20480, 20480, 65536, 0 };
 static const u32 md1_tx_sizes[8] = { 131072, 40960, 8192,  40960,
 				     20480,  20480, 65536, 0 };
+
 static int md1_ring_set(void __iomem *shared, u32 offset, u32 limit,
 			const u32 *rx, const u32 *tx, struct md1_ring *rings)
 {
 	unsigned int i;
 	u32 size, used = 0;
+
 	for (i = 0; i < 8; i++) {
 		size = 40 + rx[i] + tx[i];
 		if (used > limit || size > limit - used)
@@ -40,11 +43,13 @@ static int md1_ring_set(void __iomem *shared, u32 offset, u32 limit,
 	}
 	return 0;
 }
+
 static int md1_rings_init(struct device *dev, void __iomem *shared,
 			  struct md1_ring *rings)
 {
 	const u32 exp[8] = { 12288, 32768, 8192, 0, 0, 0, 8192, 0 };
 	int ret;
+
 	ret = md1_audio_init(shared);
 	if (ret)
 		return ret;
@@ -61,10 +66,12 @@ static int md1_rings_init(struct device *dev, void __iomem *shared,
 			"MD1 eight normal/exception rings initialized within reserved smem\n");
 	return ret;
 }
+
 static void md1_runtime_feature(void __iomem *where, u32 *offset, u8 id,
 				u8 state, const u32 *data, u32 words)
 {
 	u32 i;
+
 	writel(id | ((u32)state << 8), where + *offset);
 	writel(words * 4, where + *offset + 4);
 	for (i = 0; i < words; i++)
@@ -90,6 +97,7 @@ static void md1_vmodem_readback(struct device *dev, struct regmap *map,
 		dev_dbg(dev, "MD1 VMODEM %s ELR0=%04x DBG0=%04x DBG1=%04x\n",
 			phase, request, applied, status);
 }
+
 static void md1_voltage_commands(struct device *dev, void __iomem *base,
 				 const char *phase)
 {
@@ -101,6 +109,7 @@ static void md1_voltage_commands(struct device *dev, void __iomem *base,
 	dev_dbg(dev, "MD1 DVFS %s cmd16..20=%08x/%08x/%08x/%08x/%08x\n", phase,
 		words[0], words[1], words[2], words[3], words[4]);
 }
+
 static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 			     void __iomem *shared, struct regmap *map,
 			     void __iomem *md_commands)
@@ -124,10 +133,11 @@ static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 	const u32 image[2] = { 0xae000000, 0x1307500 };
 	const u32 ccb[4] = { 0x40018000, 0x1000, 0x46000000, 0x178000 };
 	u32 clib_time[4] = { 0 }, seed[4] = { 0 }, offset = 0, i, state, words;
+	const u32 *data;
 	u64 seconds = ktime_get_real_seconds();
+
 	clib_time[0] = (u32)seconds;
 	clib_time[1] = seconds >> 32; /* AP UTC, no DST */
-	const u32 *data;
 	/* Refuse any mandatory feature that this diagnostic cannot provide. */
 	for (i = 0; i < 64; i++) {
 		state = readb(ap + 0x114 + i);
@@ -251,9 +261,11 @@ static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 	writel(0x46000000, query + 0x60);
 	writel(0x1600000, query + 0x64);
 	writel(0x43434349, query + 0x98);
-	/* md_cd_smem_sub_region_init, MD6293 DBM starts at 64KiB-176: guard + 160-byte DBM + guard.
-  * Temporary diagnostic uses vendor DISABLE_PBM_FEATURE payload, not a
-  * claim of native power-budget/thermal integration. */
+	/*
+	 * md_cd_smem_sub_region_init places a 160-byte DBM between two
+	 * guards at 64 KiB minus 176 bytes. This diagnostic uses the vendor
+	 * DISABLE_PBM_FEATURE payload and lacks native power budgeting.
+	 */
 	writel(0x44444444, shared + 0xff50);
 	writel(0x44444444, shared + 0xff54);
 	for (i = 0; i < 40; i++)
@@ -262,6 +274,7 @@ static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 	writel(0x44444444, shared + 0xfffc);
 	dev_dbg(dev,
 		"MD1 DBM guards initialized; diagnostic PBM-disabled payload\n");
+	/* Order the shared runtime data before notifying the modem. */
 	wmb();
 	if (readl(ap + 4) & BIT(15))
 		return -EBUSY;
@@ -280,14 +293,17 @@ static int md1_runtime_reply(struct device *dev, void __iomem *ap,
 		offset);
 	return 0;
 }
+
 /* Wrap-safe little-endian word read, including unaligned protocol data. */
 static u32 md1_ring_word(void __iomem *data, u32 at, u32 length)
 {
 	u32 value = 0, i;
+
 	for (i = 0; i < 4; i++)
 		value |= (u32)readb(data + ((at + i) % length)) << (i * 8);
 	return value;
 }
+
 static int md1_ring_take(struct md1_ring *ring, u32 header[4], u32 *bytes,
 			 u8 *packet, u32 capacity)
 {
@@ -310,6 +326,7 @@ static int md1_ring_take(struct md1_ring *ring, u32 header[4], u32 *bytes,
 		return 0;
 	if (available < 32)
 		return -EAGAIN;
+	/* Sample the producer cursor before reading the frame it covers. */
 	rmb();
 	if (md1_ring_word(data, read, ring->rx) != 0xaabbaabb)
 		return -EBADMSG;
@@ -430,6 +447,7 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 	struct md1_sequence *sequence =
 		devm_kmalloc(dev, sizeof(*sequence), GFP_KERNEL);
 	u8 *packet = devm_kmalloc(dev, 8192, GFP_KERNEL), reply[104];
+
 	if (!packet || !sequence)
 		return -ENOMEM;
 	memset(sequence, 0, sizeof(*sequence));
@@ -455,9 +473,10 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 		if (kthread_should_stop())
 			break;
 
-		/* MT6768 D2H_EXCEPTION_INIT is sticky until the exception handshake.
-   * Check before accepting an AT command, even when the data IRQ is quiet.
-   */
+		/*
+		 * MT6768 D2H_EXCEPTION_INIT is sticky until the exception handshake.
+		 * Check before accepting an AT command, even when the data IRQ is quiet.
+		 */
 		if (readl(ap + 0x10) & BIT(16)) {
 			dev_err(dev,
 				"MD1 exception init observed: HS2=%u AT_sent=%u q5_tx=%u/%u\n",

@@ -7,11 +7,13 @@ struct md1_pmic_clock {
 	struct platform_device *pdev;
 	struct md1_pmic_clock_control control;
 };
+
 static int md1_pmic_clock_get(struct device *dev, struct md1_pmic_clock *s)
 {
 	struct device_node *node;
 	struct mt6397_chip *chip;
 	int ret, restored;
+
 	node = of_find_compatible_node(NULL, NULL, "mediatek,mt6358");
 	if (!node)
 		return -ENODEV;
@@ -43,10 +45,12 @@ release:
 	s->pdev = NULL;
 	return ret;
 }
+
 /* Caller must have verified MD1 off before restoring the low-power selector. */
 static int md1_pmic_clock_put(struct device *dev, struct md1_pmic_clock *s)
 {
 	int ret = md1_pmic_clock_restore(&s->control);
+
 	dev_dbg(dev, "MD1 PMIC clock restore: before=%04x after=%04x ret=%d\n",
 		s->control.before, s->control.after, ret);
 	put_device(&s->pdev->dev);

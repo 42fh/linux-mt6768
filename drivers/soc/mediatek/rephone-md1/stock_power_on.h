@@ -8,6 +8,7 @@ static int md1_stock_power_on(struct device *dev, void __iomem *spm)
 {
 	int ret;
 	u32 control, sram, extra;
+
 	md1_clear(spm + 0x320, BIT(0)); /* PWR_RST_B=0 */
 	md1_set(spm + 0x320, BIT(2));
 	md1_set(spm + 0x320, BIT(3));

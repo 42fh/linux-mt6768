@@ -25,6 +25,7 @@ static int md1_audio_init(void __iomem *shared)
 		writel(regions[i][1], p + 0x2c + 16 * i);
 	}
 	writel(0x7c, p + 0x7c);
+	/* Publish the Gen93 layout before setting the ready bit. */
 	wmb();
 	writel(1, p + 0x20);
 	if (readl(p + 0x20) != 1 || readl(p + 0x7c) != 0x7c ||
