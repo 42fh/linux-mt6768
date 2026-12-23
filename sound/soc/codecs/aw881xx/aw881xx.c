@@ -1155,9 +1155,12 @@ static int aw881xx_reg_container_update(struct aw881xx *aw, const u8 *data, u32 
 			return ret;
 	}
 
-	ret = aw881xx_get_volume(aw, &aw->db_offset);
-	if (ret)
-		return ret;
+	/* Only the initial profile supplies the default mixer setting. */
+	if (!READ_ONCE(aw->initialized)) {
+		ret = aw881xx_get_volume(aw, &aw->db_offset);
+		if (ret)
+			return ret;
+	}
 
 	return aw881xx_get_dsp_config(aw);
 }
@@ -1653,46 +1656,43 @@ static int aw881xx_volume_put(struct snd_kcontrol *kcontrol,
 	aw_snd_soc_codec_t *codec = aw_componet_codec_ops.aw_snd_soc_kcontrol_codec(kcontrol);
 	struct aw881xx *aw = aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
 	long value = ucontrol->value.integer.value[0];
-	u32 old, attenuation, hardware_attenuation = 0, protection = 0;
-	int ret = 0, muted = 1;
+	u32 old, attenuation, hardware_attenuation, protection = 0;
+	int ret, muted;
 
 	if (value < 0 || value > AW_FADE_OUT_TARGET_VOL)
 		return -EINVAL;
 	attenuation = AW_FADE_OUT_TARGET_VOL - value;
-	mutex_lock(&aw->lock);
-	if (aw->io_error) {
-		ret = aw->io_error;
-		goto out;
-	}
-	if (!aw->initialized) {
-		ret = -EAGAIN;
-		goto out;
-	}
+	guard(mutex)(&aw->lock);
+	if (aw->io_error)
+		return aw->io_error;
+	if (!READ_ONCE(aw->initialized))
+		return -EAGAIN;
+
+	/* The monitor may update the protection gain on its own workqueue. */
+	guard(mutex)(&aw->volume_lock);
 	old = aw->db_offset;
 	if (old == attenuation)
-		goto out;
+		return 0;
+
 	if (aw->status == AW881XX_PW_ON) {
 		muted = aw881xx_get_hmute(aw);
-		if (muted < 0) {
-			ret = muted;
-			goto out;
-		}
+		if (muted < 0)
+			return muted;
 		if (!muted) {
 			ret = aw881xx_get_volume(aw, &hardware_attenuation);
 			if (ret)
-				goto out;
+				return ret;
 			if (hardware_attenuation > old)
 				protection = hardware_attenuation - old;
+
+			ret = aw881xx_set_volume(aw, attenuation + protection);
+			if (ret)
+				return ret;
 		}
 	}
+
 	WRITE_ONCE(aw->db_offset, attenuation);
-	if (aw->status == AW881XX_PW_ON && !muted)
-		ret = aw881xx_set_volume(aw, attenuation + protection);
-	if (!ret)
-		ret = 1;
-out:
-	mutex_unlock(&aw->lock);
-	return ret;
+	return 1;
 }
 
 static const struct snd_kcontrol_new aw881xx_volume = {
@@ -3596,6 +3596,7 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 	i2c_set_clientdata(i2c, aw881xx);
 	mutex_init(&aw881xx->lock);
 	mutex_init(&aw881xx->i2c_lock);
+	mutex_init(&aw881xx->volume_lock);
 
 	/* aw881xx rst & int */
 	if (np) {

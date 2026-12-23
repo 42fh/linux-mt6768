@@ -184,6 +184,7 @@ struct aw881xx {
 	struct device *dev;
 	struct mutex lock;
 	struct mutex i2c_lock;
+	struct mutex volume_lock; /* Serialize monitor and mixer gain updates. */
 	int io_error; /* Fatal transport fault: reset asserted until reprobe. */
 	u8 io_reg;
 	u16 io_len;

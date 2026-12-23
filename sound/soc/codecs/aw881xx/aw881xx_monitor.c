@@ -42,7 +42,9 @@ static void aw881xx_monitor_set_gain_value(struct aw881xx *aw881xx,
 	if (gain_value == AW_GAIN_NONE || (!monitor_cfg->gain_switch))
 		return;
 
-	aw881xx_get_volume(aw881xx, &read_volume);
+	guard(mutex)(&aw881xx->volume_lock);
+	if (aw881xx_get_volume(aw881xx, &read_volume))
+		return;
 
 	gain_db = aw881xx_reg_val_to_db(gain_value);
 
