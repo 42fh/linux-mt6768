@@ -3372,26 +3372,34 @@ static ssize_t bringup_show(struct device *dev, struct device_attribute *attr,
 	u16 values[ARRAY_SIZE(addresses)] = {};
 	bool initialized;
 	unsigned int i;
+	int io_error;
+	u16 io_len;
+	u8 io_reg;
 	int ret = 0;
 	ssize_t n;
 
 	mutex_lock(&aw->lock);
+	mutex_lock(&aw->i2c_lock);
 	for (i = 0; i < ARRAY_SIZE(addresses); i++) {
-		ret = aw881xx_reg_read(aw, addresses[i], &values[i]);
+		ret = aw881xx_i2c_read(aw, addresses[i], &values[i]);
 		if (ret)
 			break;
 	}
+	io_error = aw->io_error;
+	io_reg = aw->io_reg;
+	io_len = aw->io_len;
+	mutex_unlock(&aw->i2c_lock);
 
 	/* Pair with the firmware worker before sampling its completion status. */
 	initialized = smp_load_acquire(&aw->initialized);
 	n = sysfs_emit(buf, "{\"io_error\":%d,\"read_error\":%d,\"firmware_status\":%u,",
-		       READ_ONCE(aw->io_error), ret, aw->fw_status);
+		       io_error, ret, aw->fw_status);
 	n += sysfs_emit_at(buf, n, "\"power_status\":%u,\"bringup_mute\":%u,\"id\":%u,",
 			   aw->status, READ_ONCE(bringup_mute), values[0]);
 	n += sysfs_emit_at(buf, n, "\"sysst\":%u,\"sysctrl\":%u,\"i2sctrl\":%u,",
 			   values[1], values[2], values[3]);
 	n += sysfs_emit_at(buf, n, "\"pwmctrl\":%u,\"wdt\":%u,\"io_reg\":%u,\"io_len\":%u,",
-			   values[4], values[5], aw->io_reg, aw->io_len);
+			   values[4], values[5], io_reg, io_len);
 	n += sysfs_emit_at(buf, n, "\"initialization_error\":%d,\"initialized\":%u,",
 			   READ_ONCE(aw->initialization_error), initialized);
 	n += sysfs_emit_at(buf, n, "\"probed_id\":%u,\"product_id\":%u,", aw->chipid, aw->pid);
