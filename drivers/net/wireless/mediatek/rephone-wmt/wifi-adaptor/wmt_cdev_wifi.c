@@ -29,6 +29,7 @@
 #include <linux/inetdevice.h>
 #include <linux/string.h>
 #include <linux/version.h>
+#include <rephone_wifi.h>
 
 #if !IS_ENABLED(CFG_SUPPORT_CONNAC1X)
 #include "wifi_pwr_on.h"
@@ -120,26 +121,10 @@ static uint8_t  write_processing;
 static uint8_t  pre_cal_ongoing;
 static uint8_t  whole_chip_rst_ongoing;
 #endif
-/*******************************************************************
- */
-enum ENUM_RESET_STATUS {
-	RESET_FAIL,
-	RESET_SUCCESS
-};
+static int (*pf_set_p2p_mode)(struct net_device *dev, struct PARAM_CUSTOM_P2P_SET_STRUCT mode);
 
-/*
- *  enable = 1, mode = 0  => init P2P network
- *  enable = 1, mode = 1  => init Soft AP network
- *  enable = 0  => uninit P2P/AP network
- */
-struct PARAM_CUSTOM_P2P_SET_STRUCT {
-	uint32_t u4Enable;
-	uint32_t u4Mode;
-};
-typedef int32_t(*set_p2p_mode) (struct net_device *netdev, struct PARAM_CUSTOM_P2P_SET_STRUCT p2pmode);
-
-static set_p2p_mode pf_set_p2p_mode;
-void register_set_p2p_mode_handler(set_p2p_mode handler)
+void register_set_p2p_mode_handler(int (*handler)(struct net_device *dev,
+						  struct PARAM_CUSTOM_P2P_SET_STRUCT mode))
 {
 	WIFI_INFO_FUNC("(pid %d) register set p2p mode handler %p\n", current->pid, handler);
 	pf_set_p2p_mode = handler;
@@ -153,9 +138,9 @@ void register_set_wifi_test_mode_fwdl_handler(void (*handler)(const int))
 }
 EXPORT_SYMBOL(register_set_wifi_test_mode_fwdl_handler);
 
-typedef uint8_t (*is_wifi_in_test_mode) (struct net_device *netdev);
-static is_wifi_in_test_mode pf_is_wifi_in_test_mode;
-void register_is_wifi_in_test_mode_handler(is_wifi_in_test_mode handler)
+static u8 (*pf_is_wifi_in_test_mode)(struct net_device *dev);
+
+void register_is_wifi_in_test_mode_handler(u8 (*handler)(struct net_device *dev))
 {
 	pf_is_wifi_in_test_mode = handler;
 }
@@ -285,25 +270,17 @@ int32_t update_wr_mtx_down_up_status(uint8_t ucDownUp, uint8_t ucIsBlocking)
 }
 EXPORT_SYMBOL(update_wr_mtx_down_up_status);
 
-enum ENUM_WLAN_DRV_BUF_TYPE_T {
-	BUF_TYPE_NVRAM,
-	BUF_TYPE_DRV_CFG,
-	BUF_TYPE_FW_CFG,
-	BUF_TYPE_XONV,
-	BUF_TYPE_NUM
-};
-
-typedef uint8_t(*file_buf_handler)(void *ctx, const char __user *buf, uint16_t length);
-static file_buf_handler buf_handler[BUF_TYPE_NUM];
+static u8 (*buf_handler[BUF_TYPE_NUM])(void *ctx, const char __user *buf, u16 len);
 static void *buf_handler_ctx[BUF_TYPE_NUM];
-void register_file_buf_handler(file_buf_handler handler, void *handler_ctx, uint8_t ucType)
+
+void register_file_buf_handler(u8 (*handler)(void *ctx, const char __user *buf, u16 len),
+			       void *ctx, u8 type)
 {
- mutex_lock(&wr_mtx);
-	if (ucType < BUF_TYPE_NUM) {
-		buf_handler[ucType] = handler;
-		buf_handler_ctx[ucType] = handler_ctx;
+	guard(mutex)(&wr_mtx);
+	if (type < BUF_TYPE_NUM) {
+		buf_handler[type] = handler;
+		buf_handler_ctx[type] = ctx;
 	}
- mutex_unlock(&wr_mtx);
 }
 EXPORT_SYMBOL(register_file_buf_handler);
 
@@ -657,7 +634,7 @@ static ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t coun
 		} else if (!strncmp(local, "WR-BUF:", 7)) {
 			retval = wifi_write_buffer(local, buf, count);
 		} else if (!strncmp(local, "RM-BUF:", 7)) {
-			file_buf_handler handler = NULL;
+			typeof(buf_handler[0]) handler = NULL;
 			void *ctx = NULL;
 
 			if (!strncmp(&local[7], "DRVCFG", 6)) {

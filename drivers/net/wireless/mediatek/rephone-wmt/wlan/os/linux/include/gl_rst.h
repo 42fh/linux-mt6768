@@ -72,6 +72,7 @@
  *******************************************************************************
  */
 #include "gl_typedef.h"
+#include <rephone_wifi.h>
 
 #if CFG_MTK_ANDROID_WMT && (CFG_SUPPORT_CONNINFRA == 0)
 #include "wmt_exp.h"
@@ -123,11 +124,6 @@
  *                             D A T A   T Y P E S
  *******************************************************************************
  */
-enum ENUM_RESET_STATUS {
-	RESET_FAIL,
-	RESET_SUCCESS
-};
-
 enum _ENUM_CHIP_RESET_REASON_TYPE_T {
 	RST_PROCESS_ABNORMAL_INT = 1,
 	RST_DRV_OWN_FAIL,
@@ -215,8 +211,6 @@ enum ENUM_WF_RST_SOURCE {
 #if CFG_CHIP_RESET_SUPPORT
 
 #if CFG_WMT_RESET_API_SUPPORT
-extern int wifi_reset_start(void);
-extern int wifi_reset_end(enum ENUM_RESET_STATUS);
 extern int mtk_wcn_get_host_assert_info(unsigned int *type,
 	unsigned int *reason, unsigned int *en);
 #if (CFG_SUPPORT_CONNINFRA == 1)

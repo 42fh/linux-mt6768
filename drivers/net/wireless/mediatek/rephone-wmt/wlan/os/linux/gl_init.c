@@ -3389,7 +3389,7 @@ static void wlanCreateWirelessDevice(void)
 	}
 #if CFG_WLAN_ASSISTANT_NVRAM
 	register_file_buf_handler(wlanNvramBufHandler, (void *)NULL,
-			ENUM_BUF_TYPE_NVRAM);
+			BUF_TYPE_NVRAM);
 #endif
 	DBGLOG(INIT, INFO, "Create wireless device success\n");
 	return;
@@ -3428,7 +3428,7 @@ static void wlanDestroyAllWdev(void)
  /* Adapter writes and retirement share wr_mtx; drain the handler before
   * freeing its module text and wireless-device state.
   */
- register_file_buf_handler(NULL, NULL, ENUM_BUF_TYPE_NVRAM);
+	register_file_buf_handler(NULL, NULL, BUF_TYPE_NVRAM);
 #endif
 
 	WIPHY_PRIV(wlanGetWiphy(), prGlueInfo);

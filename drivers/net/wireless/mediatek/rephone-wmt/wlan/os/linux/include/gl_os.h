@@ -130,6 +130,7 @@
  *                    E X T E R N A L   R E F E R E N C E S
  *******************************************************************************
  */
+#include <rephone_wifi.h>
 #include <linux/version.h>	/* constant of kernel version */
 
 #include <linux/kernel.h>	/* bitops.h */
@@ -304,10 +305,6 @@ extern ssize_t wifi_ics_fwlog_write(char *buf, size_t count);
 extern void wifi_ics_event_func_register(ics_fwlog_event_func_cb pfFwlog);
 #endif /* CFG_SUPPORT_ICS */
 
-#if CFG_MTK_ANDROID_WMT
-extern void update_driver_loaded_status(uint8_t loaded);
-#endif
-
 /*******************************************************************************
  *                              C O N S T A N T S
  *******************************************************************************
@@ -472,13 +469,6 @@ enum ENUM_PKT_FLAG {
 	ENUM_PKT_ICMPV6,	/* ICMPV6 */
 	ENUM_PKT_IPV6_HOP_BY_HOP,
 	ENUM_PKT_FLAG_NUM
-};
-
-enum ENUM_WLAN_DRV_BUF_TYPE_T {
-	ENUM_BUF_TYPE_NVRAM,
-	ENUM_BUF_TYPE_DRV_CFG,
-	ENUM_BUF_TYPE_FW_CFG,
-	ENUM_BUF_TYPE_NUM
 };
 
 enum ENUM_NVRAM_STATE {
@@ -1396,12 +1386,6 @@ void wlanRegisterInetAddrNotifier(void);
 void wlanUnregisterInetAddrNotifier(void);
 void wlanRegisterNetdevNotifier(void);
 void wlanUnregisterNetdevNotifier(void);
-#if CFG_MTK_ANDROID_WMT
-typedef int (*set_p2p_mode) (struct net_device *netdev,
-			     struct PARAM_CUSTOM_P2P_SET_STRUCT p2pmode);
-extern void register_set_p2p_mode_handler(
-	set_p2p_mode handler);
-#endif
 
 #if CFG_ENABLE_EARLY_SUSPEND
 extern int glRegisterEarlySuspend(struct early_suspend
@@ -1449,16 +1433,6 @@ extern void connectivity_export_show_stack(struct task_struct *tsk,
 #endif
 
 netdev_tx_t wlanHardStartXmit(struct sk_buff *prSkb, struct net_device *prDev);
-
-typedef uint8_t (*file_buf_handler) (void *ctx,
-			const char __user *buf,
-			uint16_t length);
-extern void register_file_buf_handler(file_buf_handler handler,
-			void *ctx,
-			uint8_t ucType);
-
-/* extern from wifi wmt cdev wifi */
-extern uint32_t get_low_latency_mode(void);
 
 extern const uint8_t *kalFindIeMatchMask(uint8_t eid,
 				const uint8_t *ies, int len,

@@ -63,6 +63,8 @@
 #ifndef _WLAN_OID_H
 #define _WLAN_OID_H
 
+#include <rephone_wifi.h>
+
 /*******************************************************************************
  *                         C O M P I L E R   F L A G S
  *******************************************************************************
@@ -1626,11 +1628,6 @@ struct PARAM_CUSTOM_UAPSD_PARAM_STRUCT {
 	uint8_t fgEnAPSD_AcVi;
 	uint8_t ucMaxSpLen;
 	uint8_t aucResv[2];
-};
-
-struct PARAM_CUSTOM_P2P_SET_STRUCT {
-	uint32_t u4Enable;
-	uint32_t u4Mode;
 };
 
 #define MAX_NUMBER_OF_ACL 20
