@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Native MT6768 CONSYS resource ownership, initially reset-held only.
- * Resource sequence derives from the Rephone-verified identity diagnostic.
- * MPU/remap ABI: MediaTek mt6768.c (pinned in ../SOURCE.json), Rephone vendor
- * kernel-4.14 mpu_v1.c and the verified read/SET/restore hardware experiment.
+/*
+ * MT6768 CONSYS power, firmware and DMA resource owner. The resource
+ * sequence follows the reset-held identity diagnostic verified on Rephone.
+ * The MPU and remap ABI follows MediaTek mt6768.c (pinned in ../SOURCE.json),
+ * the vendor kernel-4.14 mpu_v1.c and the read/SET/restore hardware trial.
  */
 #include <linux/arm-smccc.h>
 #include <linux/clk.h>
 #include <linux/firmware.h>
 #include <linux/io.h>
-#include <linux/unaligned.h>
 #include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
@@ -22,13 +22,15 @@
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
 #include <linux/sizes.h>
+#include <linux/unaligned.h>
 
-#include "consys_memory_types.h"
+#include "consys_boot_types.h"
 #include "consys_dma_types.h"
+#include "consys_memory_types.h"
 #include "consys_native.h"
 #include "consys_rom.h"
-#include "consys_boot_types.h"
 
+/* Protect owner publication and serialize resource transitions with sleep. */
 static DEFINE_MUTEX(owner_lock);
 static bool sleep_preparing;
 static struct device_node *held_node;
@@ -36,7 +38,10 @@ static struct reset_control *held_reset;
 
 struct consys_native {
 	struct device *dev;
-	void __iomem *mcu, *misc, *misc_on, *afe;
+	void __iomem *mcu;
+	void __iomem *misc;
+	void __iomem *misc_on;
+	void __iomem *afe;
 	void __iomem *shared_mmio;
 	struct device *mmio_consumer;
 	struct device_link *mmio_link;
@@ -44,20 +49,30 @@ struct consys_native {
 	struct clk *clock;
 	struct regulator_bulk_data rails[3];
 	struct pinctrl *pinctrl;
-	struct pinctrl_state *active_pins, *sleep_pins;
+	struct pinctrl_state *active_pins;
+	struct pinctrl_state *sleep_pins;
 	struct regmap *infra;
 	struct consys_memory memory;
 	struct consys_dma dma;
 	struct consys_boot boot;
 	void __iomem *rom_map;
 	u8 *rom_check;
-	bool active, quarantined, pinned;
-	bool staged, retained;
+	bool active;
+	bool quarantined;
+	bool pinned;
+	bool staged;
+	bool retained;
 	u32 policy[32][4];
-	bool rails_on, clock_on, pins_dirty, domain_on;
-	u32 ip, hw, fw;
+	bool rails_on;
+	bool clock_on;
+	bool pins_dirty;
+	bool domain_on;
+	u32 ip;
+	u32 hw;
+	u32 fw;
 	unsigned int cycles;
-	unsigned int staging_runs, staged_images;
+	unsigned int staging_runs;
+	unsigned int staged_images;
 	int staging_error;
 	int last_error;
 };
@@ -68,7 +83,7 @@ static int native_mpu_read(u32 table[32][4])
 {
 	unsigned int r, f;
 
-	for (r = 0; r < 32; r++)
+	for (r = 0; r < 32; r++) {
 		for (f = 0; f < 4; f++) {
 			struct arm_smccc_res res;
 
@@ -78,6 +93,7 @@ static int native_mpu_read(u32 table[32][4])
 				return -EOPNOTSUPP;
 			table[r][f] = res.a0;
 		}
+	}
 	return 0;
 }
 
@@ -414,7 +430,8 @@ static int finish_roms(struct consys_native *d, void __iomem *emi, u8 *check, bo
 	if (start) {
 		cleanup = native_mcu_stop(d);
 		if (cleanup) {
-			d->rom_map = emi; /* retain mapping/lease until recovery, never clear live EMI */
+			/* Keep live EMI mapped until recovery. */
+			d->rom_map = emi;
 			return cleanup;
 		}
 	}
@@ -496,10 +513,11 @@ static int stage_roms(struct consys_native *d, bool start, bool keep)
 		ret = native_mcu_start(d);
 		d->boot.start_error = ret;
 		if (!ret && keep) {
+			/* Only session_stop() can release the live firmware. */
 			d->rom_map = emi;
 			d->rom_check = check;
 			check = NULL;
-			goto free; /* runtime lease persists; only the typed session_stop may release */
+			goto free;
 		}
 	}
 restore:
@@ -800,9 +818,10 @@ int rephone_consys_wlan_dma_quiesce(struct device *consumer)
 	}
 	if (!owner->dma.armed)
 		goto out;
-	/* MT6768 CONNAC host WPDMA_GLO_CFG: AP aperture0x4208, enable/busy0..3.
-	 * Caller has just disabled DMA in this accessible bank; do not defer the
-	 * read until after firmware shutdown/sleep-protection has closed the bus.
+	/*
+	 * WPDMA_GLO_CFG bits 0 through 3 indicate DMA enable and busy.
+	 * Poll immediately after disabling DMA, while the bank is accessible.
+	 * Firmware shutdown and sleep protection can close the bus.
 	 */
 	ret = readl_poll_timeout(owner->shared_mmio + 0x4208, value, !(value & 0xf), 10, 100000);
 	if (ret)
@@ -1038,9 +1057,9 @@ static ssize_t dma_cycle_store(struct device *dev, struct device_attribute *attr
 	if (!ret)
 		ret = dma_permission_acquire(d);
 	cleanup = dma_permission_restore(d);
-	if (cleanup)
+	if (cleanup) {
 		ret = quarantine(d, cleanup);
-	else if (!d->quarantined && d->active) {
+	} else if (!d->quarantined && d->active) {
 		cleanup = release_resources(d);
 		if (cleanup)
 			ret = cleanup;
@@ -1070,7 +1089,7 @@ static struct attribute *native_attrs[] = {
 	&dev_attr_before.attr,
 	&dev_attr_programmed.attr,
 	&dev_attr_after.attr,
-	NULL
+	NULL,
 };
 ATTRIBUTE_GROUPS(native);
 

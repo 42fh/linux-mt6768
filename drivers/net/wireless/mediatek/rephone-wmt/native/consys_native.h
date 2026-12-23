@@ -4,16 +4,20 @@
 
 #include <linux/types.h>
 
-/* Exclusive board-local resource lease. MCU reset is never released by this API.
+struct device;
+
+/*
+ * Exclusive board-local resource lease. This API keeps MCU reset asserted.
  * WMT must not invoke its legacy platform/MMIO owner alongside this provider.
  */
 int rephone_consys_get(void);
 int rephone_consys_put(void);
 int rephone_consys_memory_info(phys_addr_t *base, u64 *size);
 
-/* Persistent MCU runtime lease. Consumer must stop its IRQ/work/transport/DMA
- * before stop. Never mix with get/put. Accessors serialize against power-off;
- * no raw mapped pointer escapes the owner. Firmware files use fixed descriptors.
+/*
+ * A consumer must stop IRQs, work, transport and DMA before ending a
+ * firmware session. Never mix sessions with get/put. The memory accessors
+ * serialize against power-off and keep the raw mapping private.
  */
 int rephone_consys_session_start(void);
 int rephone_consys_session_stop(void);
@@ -25,16 +29,16 @@ int rephone_consys_msbc(const u8 tx[180], u8 rx[180]);
 int rephone_consys_memory_read(u32 offset, void *data, size_t size);
 int rephone_consys_memory_write(u32 offset, const void *data, size_t size);
 
-struct device;
-
-/* Single WLAN borrower of the parent's AP1MiB register aperture. The borrower
- * pins the parent module and device link until put; access is legal only while
- * its WMT firmware/function lease is active. This does not grant DMA access.
+/*
+ * A single WLAN client can borrow the parent's 1 MiB AP register aperture.
+ * The borrower pins the parent module and device link until put. Access
+ * requires an active WMT firmware and function lease.
  */
 int rephone_consys_mmio_get(struct device *consumer, void __iomem **base, size_t *size);
 int rephone_consys_mmio_put(struct device *consumer);
 
-/* Host DMA is a separate permission lease. Arm precedes engine enable;
+/*
+ * Host DMA has a separate permission lease. Arm precedes engine enable and
  * quiesce follows engine disable while its registers are still accessible.
  * Put never reads a powered-down WLAN bank and refuses an armed engine.
  * On a staged MD1 boot, the first verified two-pool policy keeps this

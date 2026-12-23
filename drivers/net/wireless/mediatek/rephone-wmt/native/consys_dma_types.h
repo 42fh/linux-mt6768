@@ -6,9 +6,16 @@
 #define CONSYS_DMA_MPU_REGION 27
 
 struct consys_dma {
-	u64 base, size;
-	u32 before[32][4], programmed[32][4], after[32][4];
-	bool before_valid, programmed_valid, after_valid, dirty, armed;
+	u64 base;
+	u64 size;
+	u32 before[32][4];
+	u32 programmed[32][4];
+	u32 after[32][4];
+	bool before_valid;
+	bool programmed_valid;
+	bool after_valid;
+	bool dirty;
+	bool armed;
 	unsigned int tests;
 	int error;
 };

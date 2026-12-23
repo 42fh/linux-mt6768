@@ -1,18 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Private prelude derives from MediaTek mt6768.c pinned in ../SOURCE.json;
- * cross-checked against the UART handset stock wmt_drv.ko disassembly. Shared
- * RGU/SPM/infra remain owned by reset/genpd/syscon, not raw MMIO here.
+/*
+ * The MCU startup sequence derives from MediaTek mt6768.c, pinned in
+ * ../SOURCE.json and checked against the stock wmt_drv.ko on UART handset.
+ * Reset, genpd and syscon own the shared RGU, SPM and infra registers.
  */
 struct consys_boot_reg {
 	unsigned int bank;
-	u32 offset, mask, value, read_mask;
+	u32 offset;
+	u32 mask;
+	u32 value;
+	u32 read_mask;
 };
 
-/* 180c1204: vendor explicitly names bit0 as ACK_ENABLE. The vendor writes
- * 0x600 in the upper byte without checking retention. Rephone readback was0,
- * while bit0 was changed and restored correctly. Preserve that vendor write,
- * but do not invent readable semantics for the undocumented upper field.
- * Raw before/programmed/after words stay available for review.
+/*
+ * At 0x180c1204 the vendor sets ACK_ENABLE (bit 0) and writes 0x600
+ * without checking the upper field. On Rephone the upper field read back
+ * as zero while bit 0 changed and restored correctly. Keep the vendor
+ * write and verify only ACK_ENABLE.
  */
 static const struct consys_boot_reg boot_regs[CONSYS_BOOT_REGS] = {
 	{ 0, 0x200, 0x0000ffff, 0x00000708, 0x0000ffff }, /* co-clock: WMT_SOC.cfg flag1 */
@@ -25,6 +29,7 @@ static const struct consys_boot_reg boot_regs[CONSYS_BOOT_REGS] = {
 static void __iomem *boot_register(struct consys_native *d, unsigned int i)
 {
 	void __iomem *banks[] = { d->misc_on, d->mcu, d->afe };
+
 	return banks[boot_regs[i].bank] + boot_regs[i].offset;
 }
 

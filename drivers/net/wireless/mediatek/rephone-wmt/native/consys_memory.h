@@ -36,7 +36,9 @@ static int memory_acquire(struct consys_native *d)
 
 	if (m->mpu_dirty || m->remap_dirty[0] || m->remap_dirty[1])
 		return -EBUSY;
-	m->before_valid = m->programmed_valid = m->restored_valid = false;
+	m->restored_valid = false;
+	m->programmed_valid = false;
+	m->before_valid = false;
 	ret = native_mpu_read(m->original);
 	if (ret)
 		return ret;
@@ -124,7 +126,7 @@ static int memory_release(struct consys_native *d)
 		return first ?: ret;
 	}
 	for (i = 1; i >= 0; i--) {
-		/* Original region26 is required to be all-zero at acquisition. */
+		/* Region 26 must be empty at acquisition. */
 		ret = native_mpu_set(0x40000000ULL, 0x4000ffffULL, i, 0);
 		if (ret && !first)
 			first = ret;

@@ -2,17 +2,21 @@
 #ifndef REPHONE_CONSYS_ROM_H
 #define REPHONE_CONSYS_ROM_H
 
-/* ROM layout derives from pinned MediaTek WMT structs and the UART handset stock
- * images. The low address byte is sequence metadata, not an EMI offset.
- * This validates structure/ranges, not authenticity or the undocumented CRC.
- * The 28-byte MCU patch is a different BTIF protocol and is not accepted here.
+/*
+ * ROM layout derives from the pinned MediaTek WMT structs and the stock
+ * images on UART handset. The low address byte holds sequence metadata.
+ * Validate only structure and ranges. Authenticity and the undocumented
+ * CRC are outside this check. BTIF handles the separate 28-byte MCU patch.
  */
 #define CONSYS_ROM_COUNT 3
 #define CONSYS_ROM_HEADER 48
 
 struct consys_rom_spec {
 	const char *name;
-	u32 type, address, offset, limit;
+	u32 type;
+	u32 address;
+	u32 offset;
+	u32 limit;
 };
 
 static const struct consys_rom_spec consys_roms[CONSYS_ROM_COUNT] = {
