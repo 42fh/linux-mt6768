@@ -3,6 +3,10 @@ config SND_SOC_AW881XX
 	depends on I2C && GPIOLIB
 	select FW_LOADER
 	help
-	  Development port for the AW881xx amplifier with chip ID 0x1806.
-	  Uses the vendor ACF DSP/protection profile and active-low reset GPIO.
-	  Currently constrained to 48 kHz stereo with 32-bit I2S slots.
+	  Enable the Awinic AW881xx I2C speaker amplifier with chip ID
+	  0x1806. The driver requires an active-low reset GPIO and the
+	  board-specific aw881xx_acf.bin firmware for the DSP and speaker
+	  protection. It supports 48 kHz stereo with 32-bit I2S slots.
+
+	  To compile this driver as a module, choose M here. The module
+	  will be called snd-soc-rephone-aw881xx.
