@@ -10,12 +10,10 @@ maintainers:
   - 42fh <telefax-coeval-2m@icloud.com>
 
 description: |
-  Local bring-up description of the 1080x2340 four-lane RGB888 sync-pulse
-  display assembly identified by Rephone boot firmware as TD4321 AUO.
-  Timing is explicit because native timing policy remains under validation.
-  Logic power must remain available independently of the two bias supplies;
-  complete logic-rail sequencing is not described by this draft binding.
-  The separate enable signal must remain asserted during panel operation.
+  Rephone boot firmware identifies this 1080x2340 four-lane RGB888
+  sync-pulse display assembly as TD4321 AUO. It requires logic power
+  independently of the two bias supplies. The separate enable signal
+  must remain asserted during panel operation.
 
 allOf:
   - $ref: panel-common.yaml#
@@ -37,16 +35,14 @@ properties:
     maxItems: 1
     description: |
       Active-high panel enable. Rephone boot firmware asserts GPIO23 before
-      panel reset and retains it across sleep/reset cycles. When supplied,
-      the driver holds it asserted for the device lifetime. Its underlying
-      electrical rail/reset implementation is not specified here.
+      panel reset and retains it across sleep and reset cycles.
 
   gigaset,retain-for-gestures:
     type: boolean
     description: |
-      Keep the display assembly out of reset and DCS sleep and retain its
-      bias references during DRM blanking so the integrated touch controller
-      can detect wake gestures with the backlight off.
+      Keep both bias supplies on and the assembly out of reset and DCS
+      sleep while the backlight is off so the integrated touch controller
+      can detect wake gestures.
 
   reset-gpios:
     maxItems: 1
@@ -60,7 +56,24 @@ properties:
 
   backlight: true
   port: true
-  panel-timing: true
+
+  panel-timing:
+    $ref: panel-timing.yaml#
+    properties:
+      clock-frequency:
+        minimum: 1
+      hactive:
+        const: 1080
+      vactive:
+        const: 2340
+      hsync-len:
+        items:
+          minimum: 1
+      vsync-len:
+        items:
+          minimum: 1
+      interlaced: false
+      doublescan: false
 
 required:
   - compatible
@@ -95,15 +108,14 @@ examples:
             height-mm = <145>;
             backlight = <&backlight>;
 
-            /* Schema fixture only; this is not a verified native mode. */
             panel-timing {
-                clock-frequency = <161095000>;
+                clock-frequency = <168333000>;
                 hactive = <1080>;
-                hfront-porch = <17>;
+                hfront-porch = <20>;
                 hsync-len = <8>;
                 hback-porch = <10>;
                 vactive = <2340>;
-                vfront-porch = <4>;
+                vfront-porch = <8>;
                 vsync-len = <4>;
                 vback-porch = <60>;
             };
