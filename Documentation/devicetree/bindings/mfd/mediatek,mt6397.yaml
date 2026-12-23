@@ -181,8 +181,25 @@ properties:
                   - mediatek,mt6365-codec
               - const: mediatek,mt6359-codec
 
+      mediatek,amic-wakeup-delay-ms:
+        description:
+          Settling time for an AC-coupled analog microphone path after
+          powering the codec input and restoring the preamplifier gain.
+        maximum: 1000
+        default: 0
+
     required:
       - compatible
+
+    if:
+      properties:
+        compatible:
+          not:
+            contains:
+              const: mediatek,mt6358-sound
+    then:
+      properties:
+        mediatek,amic-wakeup-delay-ms: false
 
   clocks:
     type: object
@@ -649,6 +666,7 @@ examples:
         audio-codec {
             compatible = "mediatek,mt6358-sound";
             Avdd-supply = <&mt6358_vaud28_reg>;
+            mediatek,amic-wakeup-delay-ms = <50>;
             mediatek,dmic-mode = <0>;
         };
 
