@@ -59,6 +59,10 @@ properties:
           data-lanes:
             minItems: 4
             maxItems: 4
+          lane-polarities:
+            minItems: 5
+            maxItems: 5
+          line-orders: false
         required:
           - data-lanes
     required:
