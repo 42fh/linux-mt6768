@@ -1198,7 +1198,7 @@ static int aw881xx_dsp_fw_update(struct aw881xx *aw881xx,
 
 	if (len && (data != NULL)) {
 		ret = aw881xx_dsp_container_update(aw881xx, data,
-						 len, AW881XX_DSP_FW_ADDR);
+						   len, AW881XX_DSP_FW_ADDR);
 		if (ret)
 			return ret;
 		aw881xx->dsp_fw_len = len;
@@ -1392,7 +1392,6 @@ pll_check_fail:
 	return ret;
 }
 
-
 static int aw881xx_device_start(struct aw881xx *aw881xx)
 {
  u64 started = ktime_get_ns();
@@ -1561,7 +1560,6 @@ static void aw881xx_stop_untimed(struct aw881xx *aw881xx)
 
 	aw881xx_run_pwd(aw881xx, true);
 }
-
 
 static void aw881xx_stop(struct aw881xx *aw881xx)
 {
@@ -2069,48 +2067,54 @@ static uint8_t aw881xx_crc8_check(unsigned char *data , uint32_t data_size)
 
 static int aw881xx_check_cfg_by_hdr(struct aw881xx_container *aw_cfg)
 {
-    struct aw_cfg_hdr *hdr;
-    struct aw_cfg_dde *entry;
-    size_t end;
-    unsigned int i;
+	struct aw_cfg_hdr *hdr;
+	struct aw_cfg_dde *entry;
+	size_t end;
+	unsigned int i;
 
-    if (!aw_cfg || aw_cfg->len < sizeof(*hdr))
-        return -EINVAL;
-    hdr = (struct aw_cfg_hdr *)aw_cfg->data;
-    if (hdr->a_id != ACF_FILE_ID ||
-        hdr->a_hdr_offset != sizeof(*hdr) || !hdr->a_ddt_num ||
-        hdr->a_ddt_num > (aw_cfg->len - sizeof(*hdr)) / sizeof(*entry) ||
-        hdr->a_ddt_size != hdr->a_ddt_num * sizeof(*entry))
-        return -EINVAL;
-    entry = (struct aw_cfg_dde *)(aw_cfg->data + hdr->a_hdr_offset);
-    end = hdr->a_hdr_offset + hdr->a_ddt_size;
-    for (i = 0; i < hdr->a_ddt_num; i++) {
-        if (entry[i].data_offset != end || !entry[i].data_size ||
-            entry[i].data_size > aw_cfg->len - end)
-            return -EINVAL;
-        if (entry[i].data_type == ACF_SEC_TYPE_MONITOR) {
-            if (entry[i].dev_profile != 255)
-                return -EINVAL;
-        } else {
-            if (entry[i].dev_profile >= AW_PROFILE_MAX)
-                return -EINVAL;
-            if (entry[i].data_type == ACF_SEC_TYPE_REG) {
-                if (entry[i].data_size % 4)
-                    return -EINVAL;
-            } else if (entry[i].data_type == ACF_SEC_TYPE_DSP_CFG ||
-                       entry[i].data_type == ACF_SEC_TYPE_DSP_FW) {
-                if (entry[i].data_size % 2)
-                    return -EINVAL;
-            } else {
-                return -EINVAL;
-            }
-        }
-        if (aw881xx_crc8_check(aw_cfg->data + end, entry[i].data_size) !=
-            entry[i].data_crc)
-            return -EINVAL;
-        end += entry[i].data_size;
-    }
-    return end == aw_cfg->len ? 0 : -EINVAL;
+	if (!aw_cfg || aw_cfg->len < sizeof(*hdr))
+		return -EINVAL;
+
+	hdr = (struct aw_cfg_hdr *)aw_cfg->data;
+	if (hdr->a_id != ACF_FILE_ID ||
+	    hdr->a_hdr_offset != sizeof(*hdr) || !hdr->a_ddt_num ||
+	    hdr->a_ddt_num > (aw_cfg->len - sizeof(*hdr)) / sizeof(*entry) ||
+	    hdr->a_ddt_size != hdr->a_ddt_num * sizeof(*entry))
+		return -EINVAL;
+
+	entry = (struct aw_cfg_dde *)(aw_cfg->data + hdr->a_hdr_offset);
+	end = hdr->a_hdr_offset + hdr->a_ddt_size;
+
+	for (i = 0; i < hdr->a_ddt_num; i++) {
+		if (entry[i].data_offset != end || !entry[i].data_size ||
+		    entry[i].data_size > aw_cfg->len - end)
+			return -EINVAL;
+
+		if (entry[i].data_type == ACF_SEC_TYPE_MONITOR) {
+			if (entry[i].dev_profile != 255)
+				return -EINVAL;
+		} else {
+			if (entry[i].dev_profile >= AW_PROFILE_MAX)
+				return -EINVAL;
+			if (entry[i].data_type == ACF_SEC_TYPE_REG) {
+				if (entry[i].data_size % 4)
+					return -EINVAL;
+			} else if (entry[i].data_type == ACF_SEC_TYPE_DSP_CFG ||
+				   entry[i].data_type == ACF_SEC_TYPE_DSP_FW) {
+				if (entry[i].data_size % 2)
+					return -EINVAL;
+			} else {
+				return -EINVAL;
+			}
+		}
+
+		if (aw881xx_crc8_check(aw_cfg->data + end, entry[i].data_size) !=
+		    entry[i].data_crc)
+			return -EINVAL;
+		end += entry[i].data_size;
+	}
+
+	return end == aw_cfg->len ? 0 : -EINVAL;
 }
 
 static int aw881xx_load_acf_check(struct aw881xx_container *aw_cfg)
@@ -2513,7 +2517,7 @@ static void aw881xx_load_fw_work(struct work_struct *work)
 
 /* The speaker route owns the I2S supplies; PCM unmute alone is insufficient. */
 static int aw881xx_dapm_event(struct snd_soc_dapm_widget *w,
-			     struct snd_kcontrol *kcontrol, int event)
+			      struct snd_kcontrol *kcontrol, int event)
 {
 	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
 	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
@@ -3568,8 +3572,8 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 
 	/* Establish mute before the profile loader can enable amplifier power. */
 	ret = aw881xx_reg_write_bits(aw881xx, AW881XX_REG_PWMCTRL,
-				    AW881XX_BIT_PWMCTRL_HMUTE_MASK,
-				    AW881XX_BIT_PWMCTRL_HMUTE_ENABLE);
+				     AW881XX_BIT_PWMCTRL_HMUTE_MASK,
+				     AW881XX_BIT_PWMCTRL_HMUTE_ENABLE);
 	if (ret)
 		return ret;
 
@@ -3595,8 +3599,7 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 	}
 
 	/* aw881xx irq */
-	if (aw881xx->irq_gpio &&
-		!(aw881xx->flags & AW881XX_FLAG_SKIP_INTERRUPTS)) {
+	if (aw881xx->irq_gpio && !(aw881xx->flags & AW881XX_FLAG_SKIP_INTERRUPTS)) {
 		ret = aw881xx_append_suffix("%s_%x_%x",
 			&aw881xx_irq_name, aw881xx);
 		if (ret < 0)
