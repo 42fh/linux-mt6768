@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Native PIO owner for the MT6768 AP BTIF. Register layout/initialization derive
- * from MediaTek btif_plat.c / btif_priv.h (copyright2019 MediaTek), imported at
- * ../SOURCE.json pin98ed03615457ba6648858a42f6f90cb049fd1b53. No Android platform
- * driver, raw shared clock writer, AP DMA mapping or DMA buffer is used here.
- * WMT/STP compatibility exports retain the original public protocol signatures.
+/*
+ * Native PIO transport for the MT6768 AP BTIF. Register definitions and
+ * initialization derive from btif_plat.c and btif_priv.h (copyright 2019
+ * MediaTek) at the revision in ../SOURCE.json,
+ * 98ed03615457ba6648858a42f6f90cb049fd1b53.
+ *
+ * Keep the WMT/STP calling convention. The clock framework owns the shared
+ * gate and the transport uses only the BTIF FIFOs.
  */
 #include <linux/clk.h>
 #include <linux/completion.h>
@@ -23,47 +26,56 @@
 #include "mtk_btif_exp.h"
 #include "rephone_btif.h"
 
-#define DATA 0x00
-#define IER 0x04
-#define IIR 0x08
-#define LCR 0x0c
-#define LSR 0x14
-#define DMA_EN 0x4c
-#define TRIGGER 0x60
-#define WAKE 0x64
-#define HANDSHAKE 0x6c
-#define RX_READY BIT(0)
-#define TX_READY BIT(5)
-#define TX_EMPTY BIT(6)
-#define FIFO_BYTES 65536
+#define DATA		0x00
+#define IER		0x04
+#define IIR		0x08
+#define LCR		0x0c
+#define LSR		0x14
+#define DMA_EN		0x4c
+#define TRIGGER		0x60
+#define WAKE		0x64
+#define HANDSHAKE	0x6c
 
-static unsigned long next_id;
+#define RX_READY	BIT(0)
+#define TX_READY	BIT(5)
+#define TX_EMPTY	BIT(6)
+#define FIFO_BYTES	65536
 
 struct btif {
 	struct device *dev;
 	void __iomem *regs;
 	struct clk *clk;
-	int irq, error;
+	int irq;
+	int error;
+	/* Protect the active session, FIFOs and RX history against the IRQ. */
 	spinlock_t lock;
+	/* Serialize callback replacement with delivery from the RX thread. */
 	struct mutex rx_lock;
-	struct kfifo tx, rx;
+	struct kfifo tx;
+	struct kfifo rx;
 	struct work_struct tx_work;
 	wait_queue_head_t rx_wait;
 	struct task_struct *rx_thread;
 	MTK_WCN_BTIF_RX_CB callback;
-	bool open, pinned;
+	bool open;
+	bool pinned;
 	unsigned long id;
-	unsigned int interrupts, tx_bytes, rx_bytes;
+	unsigned int interrupts;
+	unsigned int tx_bytes;
+	unsigned int rx_bytes;
 	u8 history[256];
 	unsigned int history_size;
 	struct completion test_done;
 	u8 test_rx[32];
-	unsigned int test_size, tests;
+	unsigned int test_size;
+	unsigned int tests;
 	int test_error;
 };
 
+/* Serialize port publication, session transitions and wake pulses. */
 static DEFINE_MUTEX(port_lock);
 static struct btif *port;
+static unsigned long next_id;
 
 static void update(struct btif *d, u32 reg, u32 mask, u32 value)
 {
@@ -78,7 +90,7 @@ static void reset_fifos(struct btif *d)
 	update(d, IIR, BIT(2), 0);
 }
 
-static void transmit(struct work_struct *work)
+static void btif_tx_work(struct work_struct *work)
 {
 	struct btif *d = container_of(work, struct btif, tx_work);
 	unsigned long flags;
@@ -319,7 +331,7 @@ int mtk_wcn_btif_wakeup_consys(unsigned long id)
 	d->history_size = 0;
 	spin_unlock_irqrestore(&d->lock, flags);
 	update(d, WAKE, 1, 0);
-	usleep_range(128, 160); /* vendor wake pulse, longer than one32kHz period */
+	usleep_range(128, 160); /* Longer than one 32 kHz clock period. */
 	update(d, WAKE, 1, 1);
 	ret = 0;
 out:
@@ -456,7 +468,7 @@ static DEVICE_ATTR_RO(state);
 
 static const u8 test_bytes[] = {
 	0x55, 0xaa, 0x00, 0xff, 0x12, 0x34, 0x56, 0x78,
-	0x9a, 0xbc, 0xde, 0xf0, 1, 2, 3, 4
+	0x9a, 0xbc, 0xde, 0xf0, 1, 2, 3, 4,
 };
 
 static int test_receive(unsigned char *bytes, unsigned int n)
@@ -509,9 +521,10 @@ static DEVICE_ATTR_WO(loopback);
 static struct attribute *btif_attrs[] = {
 	&dev_attr_state.attr,
 	&dev_attr_loopback.attr,
-	NULL
+	NULL,
 };
 ATTRIBUTE_GROUPS(btif);
+
 static int btif_probe(struct platform_device *pdev)
 {
 	struct btif *d;
@@ -535,7 +548,7 @@ static int btif_probe(struct platform_device *pdev)
 	spin_lock_init(&d->lock);
 	mutex_init(&d->rx_lock);
 	init_waitqueue_head(&d->rx_wait);
-	INIT_WORK(&d->tx_work, transmit);
+	INIT_WORK(&d->tx_work, btif_tx_work);
 	init_completion(&d->test_done);
 	ret = kfifo_alloc(&d->tx, FIFO_BYTES, GFP_KERNEL);
 	if (ret)
@@ -590,7 +603,7 @@ static struct platform_driver btif_driver = {
 		.name = "rephone-btif",
 		.of_match_table = btif_of_match,
 		.dev_groups = btif_groups,
-		.suppress_bind_attrs = true
+		.suppress_bind_attrs = true,
 	},
 };
 module_platform_driver(btif_driver);
