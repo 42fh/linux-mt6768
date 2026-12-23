@@ -28,6 +28,16 @@ enum {
 	AW881XX_FW_OK,
 };
 
+enum aw881xx_stage {
+	AW881XX_STAGE_REGISTERS,
+	AW881XX_STAGE_DSP_FW,
+	AW881XX_STAGE_DSP_CFG,
+	AW881XX_STAGE_INIT,
+	AW881XX_STAGE_START,
+	AW881XX_STAGE_STOP,
+	AW881XX_STAGE_COUNT,
+};
+
 enum aw881xx_dev_status {
 	AW881XX_PW_OFF = 0,
 	AW881XX_PW_ON,
@@ -158,9 +168,9 @@ struct aw881xx {
 	bool initialized;
 	bool reset_on_bind;
 	struct aw881xx_container *acf;
-	u64 timing_total_ns[6];
-	u64 timing_last_ns[6];
-	u64 timing_calls[6];
+	u64 timing_total_ns[AW881XX_STAGE_COUNT];
+	u64 timing_last_ns[AW881XX_STAGE_COUNT];
+	u64 timing_calls[AW881XX_STAGE_COUNT];
 	u64 init_started_ns;
 	u64 init_finished_ns;
 	struct aw881xx_monitor monitor;
