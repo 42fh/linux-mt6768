@@ -3361,16 +3361,19 @@ static DEVICE_ATTR(pa_sync_en, S_IWUSR | S_IRUGO,
 			aw881xx_pa_sync_enable_show, aw881xx_pa_sync_enable_store);
 
 static ssize_t bringup_show(struct device *dev, struct device_attribute *attr,
-                            char *buf)
+			    char *buf)
 {
+	static const u8 addresses[] = {
+		AW881XX_REG_ID, AW881XX_REG_SYSST, AW881XX_REG_SYSCTRL,
+		AW881XX_REG_I2SCTRL, AW881XX_REG_PWMCTRL, AW881XX_REG_WDT,
+		AW881XX_REG_HAGCCFG7,
+	};
 	struct aw881xx *aw = dev_get_drvdata(dev);
-	const u8 addresses[] = { AW881XX_REG_ID, AW881XX_REG_SYSST,
-		AW881XX_REG_SYSCTRL, AW881XX_REG_I2SCTRL, AW881XX_REG_PWMCTRL,
-		AW881XX_REG_WDT, AW881XX_REG_HAGCCFG7 };
 	u16 values[ARRAY_SIZE(addresses)] = {};
+	bool initialized;
 	unsigned int i;
 	int ret = 0;
-	ssize_t count;
+	ssize_t n;
 
 	mutex_lock(&aw->lock);
 	for (i = 0; i < ARRAY_SIZE(addresses); i++) {
@@ -3378,18 +3381,29 @@ static ssize_t bringup_show(struct device *dev, struct device_attribute *attr,
 		if (ret)
 			break;
 	}
-	count = sysfs_emit(buf,
-		"{\"io_error\":%d,\"read_error\":%d,\"firmware_status\":%u,"
-		"\"power_status\":%u,\"bringup_mute\":%u,\"id\":%u,"
-		"\"sysst\":%u,\"sysctrl\":%u,\"i2sctrl\":%u,\"pwmctrl\":%u,\"wdt\":%u,\"io_reg\":%u,\"io_len\":%u,\"initialization_error\":%d,\"initialized\":%u,\"probed_id\":%u,\"product_id\":%u,\"requested_attenuation\":%u,\"hardware_attenuation\":%u}\n",
-		aw->io_error, ret, aw->fw_status, aw->status, READ_ONCE(bringup_mute),
-		values[0], values[1], values[2], values[3], values[4], values[5],
-		aw->io_reg, aw->io_len, aw->initialization_error, aw->initialized,
-		aw->chipid, aw->pid, READ_ONCE(aw->db_offset),
-		aw881xx_reg_val_to_db(values[6] >> AW881XX_VOL_REG_SHIFT));
+
+	/* Pair with the firmware worker before sampling its completion status. */
+	initialized = smp_load_acquire(&aw->initialized);
+	n = sysfs_emit(buf, "{\"io_error\":%d,\"read_error\":%d,\"firmware_status\":%u,",
+		       READ_ONCE(aw->io_error), ret, aw->fw_status);
+	n += sysfs_emit_at(buf, n, "\"power_status\":%u,\"bringup_mute\":%u,\"id\":%u,",
+			   aw->status, READ_ONCE(bringup_mute), values[0]);
+	n += sysfs_emit_at(buf, n, "\"sysst\":%u,\"sysctrl\":%u,\"i2sctrl\":%u,",
+			   values[1], values[2], values[3]);
+	n += sysfs_emit_at(buf, n, "\"pwmctrl\":%u,\"wdt\":%u,\"io_reg\":%u,\"io_len\":%u,",
+			   values[4], values[5], aw->io_reg, aw->io_len);
+	n += sysfs_emit_at(buf, n, "\"initialization_error\":%d,\"initialized\":%u,",
+			   READ_ONCE(aw->initialization_error), initialized);
+	n += sysfs_emit_at(buf, n, "\"probed_id\":%u,\"product_id\":%u,", aw->chipid, aw->pid);
+	n += sysfs_emit_at(buf, n, "\"requested_attenuation\":%u,\"hardware_attenuation\":%u}\n",
+			   READ_ONCE(aw->db_offset),
+			   aw881xx_reg_val_to_db(values[6] >> AW881XX_VOL_REG_SHIFT));
 	mutex_unlock(&aw->lock);
-	return count;
+
+	return n;
 }
+static DEVICE_ATTR_RO(bringup);
+
 static ssize_t timing_show(struct device *dev, struct device_attribute *attr,
                           char *buf)
 {
@@ -3412,8 +3426,6 @@ static ssize_t timing_show(struct device *dev, struct device_attribute *attr,
  return n;
 }
 static DEVICE_ATTR_RO(timing);
-
-static DEVICE_ATTR_RO(bringup);
 
 static struct attribute *aw881xx_attributes[] = {
 	&dev_attr_bringup.attr,
