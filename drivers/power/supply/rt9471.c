@@ -1170,11 +1170,40 @@ static const struct regmap_config rt9471_regmap_config = {
 	.readable_reg = rt9471_accessible_reg,
 };
 
+static int rt9471_init_charge_enable(struct rt9471_chip *chip)
+{
+	struct device *dev = chip->dev;
+	bool active_low;
+	int ret;
+
+	chip->ce_gpio = devm_gpiod_get_optional(dev, "charge-enable",
+						chip->rephone_policy ? GPIOD_ASIS : GPIOD_OUT_HIGH);
+	if (IS_ERR(chip->ce_gpio))
+		return dev_err_probe(dev, PTR_ERR(chip->ce_gpio),
+				     "Failed to get charge enable GPIO\n");
+
+	if (!chip->rephone_policy)
+		return 0;
+
+	if (!chip->ce_gpio)
+		return dev_err_probe(dev, -EINVAL, "Rephone requires charge-enable GPIO\n");
+
+	/* Hold CE physically high until battery monitoring can allow charging. */
+	active_low = gpiod_is_active_low(chip->ce_gpio);
+	ret = gpiod_direction_output(chip->ce_gpio, !active_low);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to disable charging\n");
+
+	if (!active_low)
+		return dev_err_probe(dev, -EINVAL, "Rephone requires active-low CE\n");
+
+	return 0;
+}
+
 static int rt9471_probe(struct i2c_client *i2c)
 {
 	struct device *dev = &i2c->dev;
 	struct rt9471_chip *chip;
-	struct gpio_desc *ce_gpio;
 	struct regmap *regmap;
 	int ret;
 
@@ -1187,16 +1216,10 @@ static int rt9471_probe(struct i2c_client *i2c)
 	mutex_init(&chip->var_lock);
 	i2c_set_clientdata(i2c, chip);
 
-	/* Default pull charge enable gpio to make 'CHG_EN' by SW control only */
-	ce_gpio = devm_gpiod_get_optional(dev, "charge-enable",
-					  chip->rephone_policy ? GPIOD_OUT_LOW : GPIOD_OUT_HIGH);
-	if (IS_ERR(ce_gpio))
-		return dev_err_probe(dev, PTR_ERR(ce_gpio),
-				     "Failed to config charge enable gpio\n");
+	ret = rt9471_init_charge_enable(chip);
+	if (ret)
+		return ret;
 
-	if (chip->rephone_policy && !ce_gpio)
-		return dev_err_probe(dev, -EINVAL, "Rephone requires charge-enable GPIO\n");
-	chip->ce_gpio = ce_gpio;
 	if (chip->rephone_policy) {
 		enum iio_chan_type type;
 
