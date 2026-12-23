@@ -296,8 +296,13 @@ static int md1_run(struct md1 *md)
 	if (ret)
 		goto irq1_free;
 	/* Wait while MD1 remains off; never delay a firmware handshake for CRNG. */
-	for (i = 0; i < 500 && !rng_is_initialized(); i++)
+	for (i = 0; i < 500 && !rng_is_initialized(); i++) {
+		if (kthread_should_stop())
+			goto irq1_free;
 		msleep(20);
+	}
+	if (kthread_should_stop())
+		goto irq1_free;
 	if (!rng_is_initialized()) {
 		ret = -ETIMEDOUT;
 		goto irq1_free;
@@ -382,6 +387,8 @@ static int md1_run(struct md1 *md)
 	if (ret)
 		goto stop;
 	for (i = 0; i < 100; i++) {
+		if (kthread_should_stop())
+			goto stop;
 		if (atomic_read(&o0.count) || atomic_read(&o1.count))
 			break;
 		msleep(100);
@@ -431,6 +438,8 @@ static int md1_run(struct md1 *md)
 						  md_commands, spm, md->fs,
 						  hdr[2], md->at, &dma);
 			md1_wwan_destroy(dma.wwan);
+			if (kthread_should_stop())
+				goto stop;
 			runtime_rx = ret == 0;
 			md1_vmodem_readback(dev, pmic.control.map, "endpoint");
 			dev_dbg(dev, "MD1 VMODEM endpoint_uv=%d\n",

@@ -452,6 +452,9 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 				return ret;
 		}
 #endif
+		if (kthread_should_stop())
+			break;
+
 		/* MT6768 D2H_EXCEPTION_INIT is sticky until the exception handshake.
    * Check before accepting an AT command, even when the data IRQ is quiet.
    */
@@ -717,6 +720,8 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 		atomic_read(&event->notifications));
 	md1_latency_summary(dev, rpc_count, began, first_reply, last_reply,
 			    max_gap);
+	if (kthread_should_stop())
+		return 0;
 	dev_dbg(dev,
 		"MD1 filesystem receive timed out; pending=%08x RPC replies=%u\n",
 		readl(ap + 0x10), rpc_count);
