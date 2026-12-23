@@ -24,6 +24,7 @@ struct md1 {
 	struct task_struct *worker;
 	struct socket *fs, *at;
 	struct clk_bulk_data *clocks;
+	struct regulator *supply;
 	void __iomem *spm, *ap;
 	int count, irq0, irq1;
 	struct notifier_block pm;
@@ -39,8 +40,7 @@ struct md1 {
 static int md1_worker(void *arg)
 {
 	struct md1 *md = arg;
-	int ret = md1_run(md->pdev, md->clocks, md->count, md->spm, md->ap,
-			  md->irq0, md->irq1, md->fs, md->at);
+	int ret = md1_run(md);
 
 	mutex_lock(&md->speech_lock);
 	md->speech->online = false;
@@ -326,6 +326,10 @@ static int rephone_ccif_probe(struct platform_device *pdev)
 	md->speech = devm_kzalloc(&pdev->dev, sizeof(*md->speech), GFP_KERNEL);
 	if (!md->speech)
 		return -ENOMEM;
+	md->supply = devm_regulator_get(&pdev->dev, "vmodem");
+	if (IS_ERR(md->supply))
+		return dev_err_probe(&pdev->dev, PTR_ERR(md->supply), "VMODEM lookup\n");
+
 	mutex_init(&md->speech_lock);
 	md->pdev = pdev;
 	md->clocks = clocks;

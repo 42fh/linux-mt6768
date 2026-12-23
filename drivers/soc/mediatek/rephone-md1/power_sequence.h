@@ -173,21 +173,22 @@ static int md1_pll(struct device *dev, void __iomem *pll, void __iomem *sw,
 	writel(0x62930000, pll + 0xf00);
 	return 0;
 }
-static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
-		   int count, void __iomem *spm, void __iomem *ap, int irq0,
-		   int irq1, struct socket *fs_socket, struct socket *at_socket)
+static int md1_run(struct md1 *md)
 {
+	struct platform_device *pdev = md->pdev;
+	struct regulator *supply = md->supply;
+	void __iomem *spm = md->spm, *ap = md->ap;
+	int irq0 = md->irq0, irq1 = md->irq1;
 	struct device *dev = &pdev->dev;
 	struct md1_cldma dma = { .dev = dev };
 	void __iomem *md_commands;
 	bool md_bclk_changed = false;
 	struct md1_pmic_clock pmic = { 0 };
 	int dma_stopped = 0;
-	struct regulator *supply;
 	struct md1_irq_observation o0 = { .count = ATOMIC_INIT(0), .ap = ap,
-					   .md = platform_get_drvdata(pdev) };
+					   .md = md };
 	struct md1_irq_observation o1 = { .count = ATOMIC_INIT(0), .ap = ap,
-					   .md = platform_get_drvdata(pdev) };
+					   .md = md };
 	void __iomem *infra, *top, *mixed, *pll, *sw, *boot, *rgu, *shared,
 		*stats;
 	void __iomem *cldma_ao, *cldma_pdn, *dhl, *devapc, *mdccif;
@@ -269,9 +270,6 @@ static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
 	if (ret)
 		return ret;
 	/* Preserve existing always-on voltage; never guess or change PMIC VOSEL. */
-	supply = devm_regulator_get(dev, "vmodem");
-	if (IS_ERR(supply))
-		return PTR_ERR(supply);
 	if (regulator_is_enabled(supply) != 1 ||
 	    regulator_get_voltage(supply) != 750000)
 		return dev_err_probe(dev, -EINVAL,
@@ -285,7 +283,7 @@ static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
 	if (ret)
 		return ret;
 	md1_vmodem_readback(dev, pmic.control.map, "entry");
-	ret = clk_bulk_prepare_enable(count, clocks);
+	ret = clk_bulk_prepare_enable(md->count, md->clocks);
 	if (ret)
 		goto pmic_restore;
 	ret = request_irq(irq0, md1_power_irq, 0, "md1-power0", &o0);
@@ -423,8 +421,8 @@ static int md1_run(struct platform_device *pdev, struct clk_bulk_data *clocks,
     * ACKs and completes an event. No periodic ring polling fallback. */
 			ret = md1_runtime_receive(dev, ap, rings, &event,
 						  supply, pmic.control.map,
-						  md_commands, spm, fs_socket,
-						  hdr[2], at_socket, &dma);
+						  md_commands, spm, md->fs,
+						  hdr[2], md->at, &dma);
 			md1_wwan_destroy(dma.wwan);
 			runtime_rx = ret == 0;
 			md1_vmodem_readback(dev, pmic.control.map, "endpoint");
@@ -512,7 +510,7 @@ irq1_free:
 irq0_free:
 	free_irq(irq0, &o0);
 clocks_off:
-	clk_bulk_disable_unprepare(count, clocks);
+	clk_bulk_disable_unprepare(md->count, md->clocks);
 pmic_restore: {
 	int restored = md1_pmic_clock_put(dev, &pmic);
 	if (restored)
