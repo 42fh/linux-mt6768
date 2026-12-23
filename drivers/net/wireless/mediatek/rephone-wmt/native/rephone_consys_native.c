@@ -368,50 +368,69 @@ static ssize_t remap_show(struct device *dev, struct device_attribute *attr, cha
 }
 static DEVICE_ATTR_RO(remap);
 
-static ssize_t table_show(struct device *dev, struct device_attribute *attr, char *buf)
+static ssize_t emit_mpu_table(char *buf, const u32 table[][4], const bool *valid)
 {
-	struct consys_native *d = dev_get_drvdata(dev);
-	const u32 (*table)[4];
-	bool valid;
 	unsigned int r;
 	ssize_t size;
 
-	mutex_lock(&owner_lock);
-	if (!strncmp(attr->attr.name, "dma_", 4)) {
-		if (!strcmp(attr->attr.name, "dma_before")) {
-			table = d->dma.before;
-			valid = d->dma.before_valid;
-		} else if (!strcmp(attr->attr.name, "dma_programmed")) {
-			table = d->dma.programmed;
-			valid = d->dma.programmed_valid;
-		} else {
-			table = d->dma.after;
-			valid = d->dma.after_valid;
-		}
-	} else if (!strcmp(attr->attr.name, "before")) {
-		table = d->memory.original;
-		valid = d->memory.before_valid;
-	} else if (!strcmp(attr->attr.name, "programmed")) {
-		table = d->memory.programmed;
-		valid = d->memory.programmed_valid;
-	} else {
-		table = d->memory.restored;
-		valid = d->memory.restored_valid;
-	}
-	size = sysfs_emit(buf, "valid=%u\n", valid);
-	if (valid)
-		for (r = 0; r < 32; r++)
-			size += sysfs_emit_at(buf, size, "%u %08x %08x %08x %08x\n", r, table[r][0],
-					      table[r][1], table[r][2], table[r][3]);
-	mutex_unlock(&owner_lock);
+	guard(mutex)(&owner_lock);
+	size = sysfs_emit(buf, "valid=%u\n", *valid);
+	if (!*valid)
+		return size;
+
+	for (r = 0; r < 32; r++)
+		size += sysfs_emit_at(buf, size, "%u %08x %08x %08x %08x\n",
+				      r, table[r][0], table[r][1], table[r][2], table[r][3]);
 	return size;
 }
-static DEVICE_ATTR(before, 0444, table_show, NULL);
-static DEVICE_ATTR(programmed, 0444, table_show, NULL);
-static DEVICE_ATTR(after, 0444, table_show, NULL);
-static DEVICE_ATTR(dma_before, 0444, table_show, NULL);
-static DEVICE_ATTR(dma_programmed, 0444, table_show, NULL);
-static DEVICE_ATTR(dma_after, 0444, table_show, NULL);
+
+static ssize_t before_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct consys_native *d = dev_get_drvdata(dev);
+
+	return emit_mpu_table(buf, d->memory.original, &d->memory.before_valid);
+}
+static DEVICE_ATTR_RO(before);
+
+static ssize_t programmed_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct consys_native *d = dev_get_drvdata(dev);
+
+	return emit_mpu_table(buf, d->memory.programmed, &d->memory.programmed_valid);
+}
+static DEVICE_ATTR_RO(programmed);
+
+static ssize_t after_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct consys_native *d = dev_get_drvdata(dev);
+
+	return emit_mpu_table(buf, d->memory.restored, &d->memory.restored_valid);
+}
+static DEVICE_ATTR_RO(after);
+
+static ssize_t dma_before_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct consys_native *d = dev_get_drvdata(dev);
+
+	return emit_mpu_table(buf, d->dma.before, &d->dma.before_valid);
+}
+static DEVICE_ATTR_RO(dma_before);
+
+static ssize_t dma_programmed_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct consys_native *d = dev_get_drvdata(dev);
+
+	return emit_mpu_table(buf, d->dma.programmed, &d->dma.programmed_valid);
+}
+static DEVICE_ATTR_RO(dma_programmed);
+
+static ssize_t dma_after_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct consys_native *d = dev_get_drvdata(dev);
+
+	return emit_mpu_table(buf, d->dma.after, &d->dma.after_valid);
+}
+static DEVICE_ATTR_RO(dma_after);
 
 /* All files are validated before power/MPU acquisition. Stage-only keeps MCU
  * reset held; the separately triggered start test runs a bounded MCU handshake.
