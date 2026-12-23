@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "consys_memory_types.h"
+
 static int memory_validate(struct consys_memory *m, const u32 table[32][4])
 {
 	unsigned int r;

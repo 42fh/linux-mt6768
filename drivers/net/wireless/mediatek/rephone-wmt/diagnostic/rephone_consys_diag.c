@@ -77,8 +77,7 @@ static int diag_cycle(struct consys_diag *d)
 		goto restore;
 	powered = true;
 	/* The MCU stays in reset. No EMI mapping, MPU change, firmware or radio TX. */
-	ret = readl_poll_timeout(d->misc + 0x10, d->ip,
-                          d->ip == 0x10020501, 20000, 200000);
+	ret = readl_poll_timeout(d->misc + 0x10, d->ip, d->ip == 0x10020501, 20000, 200000);
 	if (!ret) {
 		d->hw = readl(d->mcu);
 		d->fw = readl(d->mcu + 4);
@@ -106,21 +105,21 @@ restore:
 	return ret;
 }
 
-static ssize_t identity_show(struct device *dev, struct device_attribute *attr,
-                             char *buf)
+static ssize_t identity_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct consys_diag *d = dev_get_drvdata(dev);
 	ssize_t ret;
+
 	mutex_lock(&d->lock);
 	ret = sysfs_emit(buf, "runs=%u error=%d quarantined=%u ip=%08x hw=%08x fw=%08x\n",
-                  d->runs, d->last_error, d->quarantined, d->ip, d->hw, d->fw);
+			 d->runs, d->last_error, d->quarantined, d->ip, d->hw, d->fw);
 	mutex_unlock(&d->lock);
 	return ret;
 }
 static DEVICE_ATTR_RO(identity);
 
-static ssize_t run_store(struct device *dev, struct device_attribute *attr,
-			 const char *buf, size_t count)
+static ssize_t run_store(struct device *dev, struct device_attribute *attr, const char *buf,
+			 size_t count)
 {
 	struct consys_diag *d = dev_get_drvdata(dev);
 	int ret;
@@ -152,7 +151,9 @@ static ssize_t run_store(struct device *dev, struct device_attribute *attr,
 static DEVICE_ATTR_WO(run);
 
 static struct attribute *diag_attrs[] = {
-	&dev_attr_identity.attr, &dev_attr_run.attr, NULL,
+	&dev_attr_identity.attr,
+	&dev_attr_run.attr,
+	NULL,
 };
 ATTRIBUTE_GROUPS(diag);
 
@@ -209,7 +210,7 @@ static int consys_diag_probe(struct platform_device *pdev)
 	mem = of_reserved_mem_lookup(node);
 	of_node_put(node);
 	if (!mem || mem->size != SZ_4M || !IS_ALIGNED(mem->base, SZ_16M) ||
-     mem->base < 0x40000000 || mem->base + mem->size > 0xc0000000)
+	    mem->base < 0x40000000 || mem->base + mem->size > 0xc0000000)
 		return dev_err_probe(d->dev, -EINVAL, "invalid reserved firmware memory\n");
 	platform_set_drvdata(pdev, d);
 	ret = devm_pm_runtime_set_active_enabled(d->dev);
@@ -225,9 +226,11 @@ static int consys_diag_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id consys_diag_of_match[] = {
-	{ .compatible = "mediatek,mt6768-consys-diagnostic" }, { }
+	{ .compatible = "mediatek,mt6768-consys-diagnostic" },
+	{ }
 };
 MODULE_DEVICE_TABLE(of, consys_diag_of_match);
+
 static struct platform_driver consys_diag_driver = {
 	.probe = consys_diag_probe,
 	.driver = {
@@ -237,14 +240,14 @@ static struct platform_driver consys_diag_driver = {
 		.suppress_bind_attrs = true,
 	},
 };
+
 static int __init consys_diag_init(void)
 {
 	struct platform_device *pdev;
 	struct device_node *other;
 	int ret;
 
-	held_node = of_find_compatible_node(NULL, NULL,
-					   "mediatek,mt6768-consys-diagnostic");
+	held_node = of_find_compatible_node(NULL, NULL, "mediatek,mt6768-consys-diagnostic");
 	if (!held_node)
 		return -ENODEV;
 	other = of_find_compatible_node(of_node_get(held_node), NULL,
@@ -290,7 +293,9 @@ static void __exit consys_diag_exit(void)
 	of_node_put(held_node);
 	held_node = NULL;
 }
+
 module_init(consys_diag_init);
 module_exit(consys_diag_exit);
+
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Bounded Rephone MT6768 CONSYS identity diagnostic");
