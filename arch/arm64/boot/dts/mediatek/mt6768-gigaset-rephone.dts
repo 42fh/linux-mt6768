@@ -435,6 +435,10 @@
 	regulator-coupled-max-spread = <100000>;
 };
 
+&mt6358codec {
+	Avdd-supply = <&mt6358_vaud28_reg>;
+};
+
 &pio {
 	front_camera_i2c: front-camera-i2c-pins {
 		pins {
