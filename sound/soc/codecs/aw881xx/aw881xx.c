@@ -48,11 +48,6 @@
 
 #define AW881XX_DRIVER_VERSION "v1.3.0"
 
-#define AW881XX_RATES SNDRV_PCM_RATE_8000_48000
-#define AW881XX_FORMATS (SNDRV_PCM_FMTBIT_S16_LE | \
-			SNDRV_PCM_FMTBIT_S24_LE | \
-			SNDRV_PCM_FMTBIT_S32_LE)
-
 #define AW_READ_CHIPID_RETRIES 5
 #define AW_READ_CHIPID_RETRY_DELAY 5	/* 5ms */
 
@@ -1992,13 +1987,14 @@ static int aw881xx_set_dai_sysclk(struct snd_soc_dai *dai,
 }
 
 static int aw881xx_hw_params(struct snd_pcm_substream *substream,
-                             struct snd_pcm_hw_params *params,
-                             struct snd_soc_dai *dai)
+			     struct snd_pcm_hw_params *params,
+			     struct snd_soc_dai *dai)
 {
-    if (params_rate(params) != 48000 || params_channels(params) != 2 ||
-        params_format(params) != SNDRV_PCM_FORMAT_S32_LE)
-        return -EINVAL;
-    return 0;
+	if (params_rate(params) != 48000 || params_channels(params) != 2 ||
+	    params_format(params) != SNDRV_PCM_FORMAT_S32_LE)
+		return -EINVAL;
+
+	return 0;
 }
 
 static int aw881xx_mute(struct snd_soc_dai *dai, int mute, int stream)
@@ -2052,24 +2048,24 @@ static const struct snd_soc_dai_ops aw881xx_dai_ops = {
 
 static struct snd_soc_dai_driver aw881xx_dai[] = {
 	{
-	.name = "aw881xx-aif",
-	.id = 1,
-	.playback = {
+		.name = "aw881xx-aif",
+		.id = 1,
+		.playback = {
 			.stream_name = "Speaker_Playback",
-			.channels_min = 1,
+			.channels_min = 2,
 			.channels_max = 2,
-			.rates = AW881XX_RATES,
-			.formats = AW881XX_FORMATS,
-			},
-	 .capture = {
+			.rates = SNDRV_PCM_RATE_48000,
+			.formats = SNDRV_PCM_FMTBIT_S32_LE,
+		},
+		.capture = {
 			.stream_name = "Speaker_Capture",
-			.channels_min = 1,
+			.channels_min = 2,
 			.channels_max = 2,
-			.rates = AW881XX_RATES,
-			.formats = AW881XX_FORMATS,
-			},
-	.ops = &aw881xx_dai_ops,
-	.symmetric_rate = 1,
+			.rates = SNDRV_PCM_RATE_48000,
+			.formats = SNDRV_PCM_FMTBIT_S32_LE,
+		},
+		.ops = &aw881xx_dai_ops,
+		.symmetric_rate = 1,
 	},
 };
 
