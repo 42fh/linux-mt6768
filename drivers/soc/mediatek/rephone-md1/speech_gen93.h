@@ -9,7 +9,7 @@ static bool md1_sph_layout(void __iomem *p)
 	       readl(p + 0x7c) == 0x7c && readl(p + 0xcffc) == 0x0a0a0a0a;
 }
 
-/* Publish exactly once, including when a busy doorbell delays SpeechOn. */
+/* Called once the worker has reserved space for SpeechOn. */
 static int md1_sph_params(void __iomem *p, const u8 *data, u32 *index)
 {
 	u32 r = readl(p + 0x30), w = readl(p + 0x34), first;

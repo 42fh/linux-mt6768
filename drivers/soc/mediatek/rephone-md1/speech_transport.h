@@ -21,7 +21,7 @@ struct md1_speech {
 	u64 deadline;
 	u64 lease;
 	u32 rx, tx, timeouts, last_ack, param, value;
-	bool online, loaded, published, speaker_loaded, bt_loaded;
+	bool online, loaded, speaker_loaded, bt_loaded;
 	enum md1_sph_route route;
 	void __iomem *memory;
 	u32 index, codecs, errors;
@@ -50,7 +50,6 @@ static int md1_sph_request(struct md1_speech *s, u64 now, bool on)
 	if (s->phase == SPH_IDLE) {
 		if (!s->loaded || !s->memory || s->errors)
 			return -EINVAL;
-		s->published = false;
 		s->phase = SPH_QUEUE_ON;
 		s->deadline = now + SPH_WAIT_NS;
 	} else if (s->phase != SPH_ACKED || now >= s->lease) {
@@ -101,7 +100,7 @@ static void md1_sph_tick(struct md1_speech *s, u64 now, void __iomem *ap,
 {
 	u8 frame[150] = {};
 	bool on;
-	u32 bytes;
+	u32 bytes, write;
 	int ret;
 
 	if (s->codec_deadline) {
@@ -143,27 +142,10 @@ static void md1_sph_tick(struct md1_speech *s, u64 now, void __iomem *ap,
 		md1_put32(frame + 12, (SPH_ON << 16) | (bytes - 16));
 		md1_put32(frame + 16, 0x0019a2a2);
 		frame[20] = 128;
-		if (!s->published) {
-			const u8 *profile = s->params;
-
-			if (s->route == SPH_SPEAKER)
-				profile = s->handsfree;
-			else if (s->route == SPH_BT)
-				profile = s->bluetooth;
-
-			if (md1_sph_params(s->memory, profile, &s->index)) {
-				s->errors++;
-				s->phase = SPH_IDLE;
-				return;
-			}
-			s->published = true;
-		}
 		frame[22 + 4] = 1;
 		frame[22 + 5] = 1;
 		frame[22 + 6] = SPH_PARAMS & 0xff;
 		frame[22 + 7] = SPH_PARAMS >> 8;
-		frame[22 + 8] = s->index & 0xff;
-		frame[22 + 9] = s->index >> 8;
 		frame[22 + 18] = 2;
 		frame[22 + 84] = 1;
 	} else {
@@ -172,9 +154,28 @@ static void md1_sph_tick(struct md1_speech *s, u64 now, void __iomem *ap,
 	}
 	ret = md1_sequence_tx(seq, frame, bytes);
 	if (!ret)
-		ret = md1_ring_send(ap, ring, 0, frame, bytes);
+		ret = md1_ring_prepare(ap, ring, 0, bytes, &write);
 	if (ret)
 		return; /* bounded by the queue deadline, never abort WWAN */
+
+	/* Publish parameters only when SpeechOn can be sent in this pass. */
+	if (on) {
+		const u8 *profile = s->params;
+
+		if (s->route == SPH_SPEAKER)
+			profile = s->handsfree;
+		else if (s->route == SPH_BT)
+			profile = s->bluetooth;
+
+		if (md1_sph_params(s->memory, profile, &s->index)) {
+			s->errors++;
+			s->phase = SPH_IDLE;
+			return;
+		}
+		frame[22 + 8] = s->index & 0xff;
+		frame[22 + 9] = s->index >> 8;
+	}
+	md1_ring_publish(ap, ring, 0, frame, bytes, write);
 	md1_sequence_tx_commit(seq, frame);
 	s->tx++;
 	s->phase = on ? SPH_WAIT_ON : SPH_WAIT_OFF;

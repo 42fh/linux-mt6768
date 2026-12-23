@@ -74,13 +74,18 @@ static void md1_ring_put(void __iomem *buffer, u32 at, u32 length,
 	for (i = 0; i < bytes; i++)
 		writeb(data[i], buffer + ((at + i) % length));
 }
-static int md1_ring_send(void __iomem *ap, struct md1_ring *ring, u32 q,
-			 const u8 *packet, u32 bytes)
+
+/*
+ * The worker is the sole AP producer. The modem can only free more
+ * space between preparation and publication of the same frame.
+ */
+static int md1_ring_prepare(void __iomem *ap, struct md1_ring *ring, u32 q,
+			    u32 bytes, u32 *cursor)
 {
-	void __iomem *b = ring->base, *data = b + 32 + ring->rx;
-	u32 read = readl(b + 20), write = readl(b + 24),
-	    total = ALIGN(bytes + 16, 8), space;
-	u8 prefix[8], suffix[8], zero[8] = { 0 };
+	void __iomem *b = ring->base;
+	u32 read = readl(b + 20), write = readl(b + 24);
+	u32 total = ALIGN(bytes + 16, 8), space;
+
 	if (q >= 8 || !ring->tx || bytes < 16 || bytes > ring->tx - 16 ||
 	    readl(b + 28) != ring->tx || readl(b + 16) != ring->rx ||
 	    write >= ring->tx || (write & 7))
@@ -96,6 +101,17 @@ static int md1_ring_send(void __iomem *ap, struct md1_ring *ring, u32 q,
 		return -ENOSPC;
 	if (readl(ap + 4) & BIT(q))
 		return -EBUSY;
+	*cursor = write;
+	return 0;
+}
+
+static void md1_ring_publish(void __iomem *ap, struct md1_ring *ring, u32 q,
+			     const u8 *packet, u32 bytes, u32 write)
+{
+	void __iomem *b = ring->base, *data = b + 32 + ring->rx;
+	u8 prefix[8], suffix[8], zero[8] = {};
+	u32 total = ALIGN(bytes + 16, 8);
+
 	md1_put32(prefix, 0xaabbaabb);
 	md1_put32(prefix + 4, bytes);
 	md1_put32(suffix, 0xccddeeff);
@@ -106,9 +122,23 @@ static int md1_ring_send(void __iomem *ap, struct md1_ring *ring, u32 q,
 		md1_ring_put(data, write + 8 + bytes, ring->tx, zero,
 			     ALIGN(bytes, 8) - bytes);
 	md1_ring_put(data, write + total - 8, ring->tx, suffix, 8);
+	/* Publish the complete frame before advancing the producer cursor. */
 	wmb();
 	writel((write + total) % ring->tx, b + 24);
 	writel(BIT(q), ap + 4);
 	writel(q, ap + 0x0c);
+}
+
+static int md1_ring_send(void __iomem *ap, struct md1_ring *ring, u32 q,
+			 const u8 *packet, u32 bytes)
+{
+	u32 write;
+	int ret;
+
+	ret = md1_ring_prepare(ap, ring, q, bytes, &write);
+	if (ret)
+		return ret;
+
+	md1_ring_publish(ap, ring, q, packet, bytes, write);
 	return 0;
 }
