@@ -38,6 +38,7 @@
 struct mtk_crtc_buffer {
 	struct drm_gem_object *active;
 	struct drm_gem_object *pending;
+	bool updated;
 };
 
 /*
@@ -694,6 +695,7 @@ static void mtk_crtc_unpin_buffers(struct mtk_crtc *mtk_crtc, bool stop)
 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
 		drm_gem_object_put(buffers[i].pending);
 		buffers[i].pending = NULL;
+		buffers[i].updated = false;
 		if (stop) {
 			drm_gem_object_put(buffers[i].active);
 			buffers[i].active = NULL;
@@ -702,25 +704,38 @@ static void mtk_crtc_unpin_buffers(struct mtk_crtc *mtk_crtc, bool stop)
 	mtk_crtc->cmdq_submitted = false;
 }
 
-static void mtk_crtc_pin_buffers(struct mtk_crtc *mtk_crtc)
+static int mtk_crtc_pin_buffers(struct mtk_crtc *mtk_crtc)
 {
 	struct mtk_crtc_buffer *buffers = mtk_crtc->cmdq_buffers;
 	unsigned int i;
 
 	if (!buffers)
-		return;
+		return 0;
 
 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
-		struct drm_plane *plane = &mtk_crtc->planes[i];
+		struct drm_plane_state *state = mtk_crtc->planes[i].state;
+		struct mtk_plane_pending_state *pending = &to_mtk_plane_state(state)->pending;
 
-		if (!to_mtk_plane_state(plane->state)->pending.enable)
+		/* A cursor update must leave unrelated scanout addresses alone. */
+		if (!(mtk_crtc->pending_planes && pending->config) &&
+		    !(mtk_crtc->pending_async_planes && pending->async_config))
 			continue;
 
+		buffers[i].updated = true;
+		if (!pending->enable)
+			continue;
+
+		if (!state->fb) {
+			mtk_crtc_unpin_buffers(mtk_crtc, false);
+			return -EINVAL;
+		}
+
 		/* Both addresses in mtk_plane_update_new_state() use obj[0]. */
-		buffers[i].pending = plane->state->fb->obj[0];
+		buffers[i].pending = state->fb->obj[0];
 		drm_gem_object_get(buffers[i].pending);
 	}
 	mtk_crtc->cmdq_submitted = true;
+	return 0;
 }
 
 static int mtk_crtc_retire_buffers(struct mtk_crtc *mtk_crtc)
@@ -735,7 +750,8 @@ static int mtk_crtc_retire_buffers(struct mtk_crtc *mtk_crtc)
 	if (!status) {
 		mtk_crtc_clear_pending(mtk_crtc);
 		for (i = 0; i < mtk_crtc->layer_nr; i++)
-			swap(buffers[i].active, buffers[i].pending);
+			if (buffers[i].updated)
+				swap(buffers[i].active, buffers[i].pending);
 	} else if (status != -ECONNABORTED) {
 		/* A partially executed packet requires a checked stop. */
 		return -EIO;
@@ -773,9 +789,16 @@ static int mtk_crtc_submit_cmdq(struct mtk_crtc *mtk_crtc, bool needs_vblank,
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0)
 		return ret;
+
 	/* A disable packet adds no new addresses. Keep both sets until stop. */
-	if (!disabling)
-		mtk_crtc_pin_buffers(mtk_crtc);
+	if (!disabling) {
+		ret = mtk_crtc_pin_buffers(mtk_crtc);
+		if (ret) {
+			pm_runtime_put_autosuspend(dev);
+			return ret;
+		}
+	}
+
 	dma_sync_single_for_device(dev, pkt->pa_base, pkt->cmd_buf_size, DMA_TO_DEVICE);
 
 	/* A completion can arrive before the send returns. */
