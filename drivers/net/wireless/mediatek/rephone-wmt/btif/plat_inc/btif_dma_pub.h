@@ -28,6 +28,10 @@ enum _ENUM_DMA_CTRL_ {
  *****************************************************************************/
 struct _MTK_DMA_INFO_STR_ *hal_btif_dma_info_get(enum _ENUM_DMA_DIR_ dma_dir);
 
+#ifndef CONFIG_MTK_CLKMGR
+int hal_btif_dma_platform_resources(struct platform_device *pdev);
+#endif
+
 /*****************************************************************************
  * FUNCTION
  *  hal_btif_dma_hw_init

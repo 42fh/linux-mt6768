@@ -28,6 +28,8 @@ enum _ENUM_BTIF_MODE_ {
 struct _MTK_BTIF_INFO_STR_ *hal_btif_info_get(void);
 
 #if !defined(CONFIG_MTK_CLKMGR)
+int hal_btif_platform_resources(struct platform_device *pdev);
+
 /*****************************************************************************
  * FUNCTION
  *  hal_btif_clk_get_and_prepare

@@ -198,27 +198,24 @@ static int _btif_tx_fifo_reset(struct _MTK_BTIF_INFO_STR_ *p_btif_info)
 
 #endif
 
-#ifdef CONFIG_OF
+#ifndef CONFIG_MTK_CLKMGR
 int hal_btif_platform_resources(struct platform_device *pdev)
 {
- void __iomem *base;
- int irq = platform_get_irq(pdev, 0);
- if (irq < 0)
-  return irq;
- base = devm_platform_ioremap_resource(pdev, 0);
- if (IS_ERR(base))
-  return PTR_ERR(base);
- mtk_btif_info.base = (unsigned long)base;
- mtk_btif_irq.irq_id = irq;
- mtk_btif_irq.irq_flags = irq_get_trigger_type(irq);
- return 0;
-}
+	void __iomem *base;
+	int irq;
 
-static void _btif_set_default_setting(void)
-{
- /* All resources were validated and acquired at platform probe. */
-}
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return irq;
+	base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(base))
+		return PTR_ERR(base);
 
+	mtk_btif_info.base = (unsigned long)base;
+	mtk_btif_irq.irq_id = irq;
+	mtk_btif_irq.irq_flags = irq_get_trigger_type(irq);
+	return 0;
+}
 #endif
 
 /*****************************************************************************
@@ -241,10 +238,6 @@ struct _MTK_BTIF_INFO_STR_ *hal_btif_info_get(void)
 	else
 		BTIF_ERR_FUNC("_btif_tx_fifo_init failed, i_ret:%d\n", i_ret);
 
-#endif
-
-#ifdef CONFIG_OF
-	_btif_set_default_setting();
 #endif
 
 	spin_lock_init(&g_clk_cg_spinlock);

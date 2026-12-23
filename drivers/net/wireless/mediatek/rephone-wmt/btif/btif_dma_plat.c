@@ -152,37 +152,34 @@ void hal_dma_dump_clk_reg(void)
 	BTIF_INFO_FUNC("clk reg = 0x%x\n", BTIF_READ32(g_btif[0].dma_clk_addr));
 }
 
-#ifdef CONFIG_OF
+#ifndef CONFIG_MTK_CLKMGR
 int hal_btif_dma_platform_resources(struct platform_device *pdev)
 {
- void __iomem *tx, *rx;
- int tx_irq, rx_irq;
- tx_irq = platform_get_irq(pdev, 1);
- if (tx_irq < 0)
-  return tx_irq;
- rx_irq = platform_get_irq(pdev, 2);
- if (rx_irq < 0)
-  return rx_irq;
- tx = devm_platform_ioremap_resource(pdev, 1);
- if (IS_ERR(tx))
-  return PTR_ERR(tx);
- rx = devm_platform_ioremap_resource(pdev, 2);
- if (IS_ERR(rx))
-  return PTR_ERR(rx);
- mtk_btif_tx_dma.base = (unsigned long)tx;
- mtk_btif_rx_dma.base = (unsigned long)rx;
- mtk_btif_tx_dma_irq.irq_id = tx_irq;
- mtk_btif_rx_dma_irq.irq_id = rx_irq;
- mtk_btif_tx_dma_irq.irq_flags = irq_get_trigger_type(tx_irq);
- mtk_btif_rx_dma_irq.irq_flags = irq_get_trigger_type(rx_irq);
- return dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
-}
+	void __iomem *tx, *rx;
+	int tx_irq, rx_irq;
 
-static void hal_dma_set_default_setting(enum _ENUM_DMA_DIR_ dma_dir)
-{
- /* Acquired once at probe. Do not map optional global DMA clock registers. */
-}
+	tx_irq = platform_get_irq(pdev, 1);
+	if (tx_irq < 0)
+		return tx_irq;
+	rx_irq = platform_get_irq(pdev, 2);
+	if (rx_irq < 0)
+		return rx_irq;
 
+	tx = devm_platform_ioremap_resource(pdev, 1);
+	if (IS_ERR(tx))
+		return PTR_ERR(tx);
+	rx = devm_platform_ioremap_resource(pdev, 2);
+	if (IS_ERR(rx))
+		return PTR_ERR(rx);
+
+	mtk_btif_tx_dma.base = (unsigned long)tx;
+	mtk_btif_rx_dma.base = (unsigned long)rx;
+	mtk_btif_tx_dma_irq.irq_id = tx_irq;
+	mtk_btif_rx_dma_irq.irq_id = rx_irq;
+	mtk_btif_tx_dma_irq.irq_flags = irq_get_trigger_type(tx_irq);
+	mtk_btif_rx_dma_irq.irq_flags = irq_get_trigger_type(rx_irq);
+	return dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
+}
 #endif
 
 /*****************************************************************************
@@ -200,9 +197,6 @@ struct _MTK_DMA_INFO_STR_ *hal_btif_dma_info_get(enum _ENUM_DMA_DIR_ dma_dir)
 	struct _MTK_DMA_INFO_STR_ *p_dma_info = NULL;
 
 	BTIF_TRC_FUNC();
-#ifdef CONFIG_OF
-	hal_dma_set_default_setting(dma_dir);
-#endif
 	if (dma_dir == DMA_DIR_RX)
 		/*Rx DMA*/
 		p_dma_info = &mtk_btif_rx_dma;
