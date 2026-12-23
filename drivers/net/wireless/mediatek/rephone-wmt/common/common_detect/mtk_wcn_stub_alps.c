@@ -201,6 +201,7 @@ int mtk_wcn_cmb_stub_unreg(void)
 	cmb_stub_aif_ctrl_cb = NULL;
 	cmb_stub_func_ctrl_cb = NULL;
 	cmb_stub_thermal_ctrl_cb = NULL;
+	cmb_stub_trigger_assert_cb = NULL;
 	cmb_stub_deep_idle_ctrl_cb = NULL;
 	cmb_stub_do_reset_cb = NULL;
 	cmb_stub_clock_fail_dump_cb = NULL;
