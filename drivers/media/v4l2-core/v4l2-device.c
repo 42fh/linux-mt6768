@@ -97,11 +97,20 @@ void v4l2_device_unregister(struct v4l2_device *v4l2_dev)
 
 	/* Unregister subdevs */
 	list_for_each_entry_safe(sd, next, &v4l2_dev->subdevs, list) {
-		v4l2_device_unregister_subdev(sd);
+		struct i2c_client *client = NULL;
+		struct spi_device *spi = NULL;
+
+		/* The subdevice release callback can free sd. */
 		if (sd->flags & V4L2_SUBDEV_FL_IS_I2C)
-			v4l2_i2c_subdev_unregister(sd);
+			client = v4l2_get_subdevdata(sd);
 		else if (sd->flags & V4L2_SUBDEV_FL_IS_SPI)
-			v4l2_spi_subdev_unregister(sd);
+			spi = v4l2_get_subdevdata(sd);
+
+		v4l2_device_unregister_subdev(sd);
+		if (client)
+			v4l2_i2c_subdev_unregister(client);
+		else if (spi)
+			v4l2_spi_subdev_unregister(spi);
 	}
 	/* Mark as unregistered, thus preventing duplicate unregistrations */
 	v4l2_dev->name[0] = '\0';

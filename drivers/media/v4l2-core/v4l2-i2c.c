@@ -9,10 +9,8 @@
 #include <media/v4l2-common.h>
 #include <media/v4l2-device.h>
 
-void v4l2_i2c_subdev_unregister(struct v4l2_subdev *sd)
+void v4l2_i2c_subdev_unregister(struct i2c_client *client)
 {
-	struct i2c_client *client = v4l2_get_subdevdata(sd);
-
 	/*
 	 * We need to unregister the i2c client
 	 * explicitly. We cannot rely on

@@ -215,11 +215,11 @@ unsigned short v4l2_i2c_subdev_addr(struct v4l2_subdev *sd);
 const unsigned short *v4l2_i2c_tuner_addrs(enum v4l2_i2c_tuner_type type);
 
 /**
- * v4l2_i2c_subdev_unregister - Unregister a v4l2_subdev
+ * v4l2_i2c_subdev_unregister - Unregister a bridge-created I2C device
  *
- * @sd: pointer to &struct v4l2_subdev
+ * @client: I2C device associated with the subdevice
  */
-void v4l2_i2c_subdev_unregister(struct v4l2_subdev *sd);
+void v4l2_i2c_subdev_unregister(struct i2c_client *client);
 
 #else
 
@@ -260,7 +260,7 @@ v4l2_i2c_tuner_addrs(enum v4l2_i2c_tuner_type type)
 	return NULL;
 }
 
-static inline void v4l2_i2c_subdev_unregister(struct v4l2_subdev *sd)
+static inline void v4l2_i2c_subdev_unregister(struct i2c_client *client)
 {}
 
 #endif
@@ -299,11 +299,11 @@ void v4l2_spi_subdev_init(struct v4l2_subdev *sd, struct spi_device *spi,
 		const struct v4l2_subdev_ops *ops);
 
 /**
- * v4l2_spi_subdev_unregister - Unregister a v4l2_subdev
+ * v4l2_spi_subdev_unregister - Unregister a bridge-created SPI device
  *
- * @sd: pointer to &struct v4l2_subdev
+ * @spi: SPI device associated with the subdevice
  */
-void v4l2_spi_subdev_unregister(struct v4l2_subdev *sd);
+void v4l2_spi_subdev_unregister(struct spi_device *spi);
 
 #else
 
@@ -319,7 +319,7 @@ v4l2_spi_subdev_init(struct v4l2_subdev *sd, struct spi_device *spi,
 		     const struct v4l2_subdev_ops *ops)
 {}
 
-static inline void v4l2_spi_subdev_unregister(struct v4l2_subdev *sd)
+static inline void v4l2_spi_subdev_unregister(struct spi_device *spi)
 {}
 #endif
 
