@@ -386,6 +386,13 @@ static int md1_run(struct md1 *md)
 			break;
 		msleep(100);
 	}
+	/*
+	 * Either handler may still be about to mask its boot interrupt.
+	 * Join both before sampling their channel masks or enabling runtime
+	 * delivery. The level remains asserted until the runtime ACK.
+	 */
+	md1_irq_quiesce(irq0, &o0);
+	md1_irq_quiesce(irq1, &o1);
 	pending = readl(ap + 0x10);
 	for (i = 0; i < 4; i++)
 		hdr[i] = readl(ap + 0x100 + 4 * i);
