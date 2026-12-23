@@ -182,7 +182,6 @@ static atomic_t g_late_pwr_on_for_blank = ATOMIC_INIT(0); /* PwrOnOff Late flag 
 static OSAL_UNSLEEPABLE_LOCK g_temp_query_spinlock;
 static OSAL_UNSLEEPABLE_LOCK g_patch_num_spinlock;
 
-/* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 /*******************************************************************************
 *                          F U N C T I O N S
 ********************************************************************************
@@ -1478,20 +1477,18 @@ VOID wmt_dev_send_cmd_to_daemon(UINT32 cmd)
 UINT8 wmt_dev_is_close(VOID)
 {
 #ifdef REPHONE_NATIVE_CONSYS
- /* Native HCI/WLAN clients own their lifetime; there is no Android launcher FD. */
- return 0;
+	/* Native HCI and WLAN clients manage their own lifetime. */
+	return 0;
 #else
- return gWmtClose;
+	return gWmtClose;
 #endif
 }
 
 static INT32 WMT_init(VOID)
 {
 	dev_t devID = MKDEV(gWmtMajor, 0);
-	INT32 cdevErr = -1;
-	INT32 ret = -1;
 	ENUM_WMT_CHIP_TYPE chip_type;
-	bool stp_ready = false, region_ready = false, lib_ready = false;
+	int ret;
 
 	WMT_DBG_FUNC("WMT Version= %s DATE=%s\n", MTK_WMT_VERSION, MTK_WMT_DATE);
 	if (gWmtInitStatus != WMT_INIT_NOT_START)
@@ -1504,30 +1501,24 @@ static INT32 WMT_init(VOID)
 	osal_unsleepable_lock_init(&g_temp_query_spinlock);
 	osal_unsleepable_lock_init(&g_patch_num_spinlock);
 
-#if (MTK_WCN_REMOVE_KO)
-	/* called in do_common_drv_init() */
-#else
-	/* Internal BTIF/AXI port does not register an SDIO driver. */
-#endif
+	/* Rephone uses the internal BTIF transport. */
 	ret = stp_drv_init();
-	if (ret) goto error;
-	stp_ready = true;
+	if (ret)
+		goto deinit_locks;
 
 	ret = register_chrdev_region(devID, WMT_DEV_NUM, WMT_DRIVER_NAME);
 	if (ret) {
 		WMT_ERR_FUNC("fail to register chrdev\n");
-		goto error;
+		goto exit_stp;
 	}
 
-	region_ready = true;
 	cdev_init(&gWmtCdev, &gWmtFops);
 	gWmtCdev.owner = THIS_MODULE;
 
-	cdevErr = cdev_add(&gWmtCdev, devID, WMT_DEV_NUM);
-	if (cdevErr) {
-		ret = cdevErr;
-		WMT_ERR_FUNC("cdev_add() fails (%d)\n", cdevErr);
-		goto error;
+	ret = cdev_add(&gWmtCdev, devID, WMT_DEV_NUM);
+	if (ret) {
+		WMT_ERR_FUNC("cdev_add() fails (%d)\n", ret);
+		goto unregister_region;
 	}
 	WMT_INFO_FUNC("driver(major %d) installed\n", gWmtMajor);
 
@@ -1537,9 +1528,18 @@ static INT32 WMT_init(VOID)
 #else
 	wmt_class = class_create(THIS_MODULE, "stpwmt");
 #endif
-	if (IS_ERR(wmt_class)) { ret = PTR_ERR(wmt_class); wmt_class = NULL; goto error; }
+	if (IS_ERR(wmt_class)) {
+		ret = PTR_ERR(wmt_class);
+		wmt_class = NULL;
+		goto del_cdev;
+	}
+
 	wmt_dev = device_create(wmt_class, NULL, devID, NULL, "stpwmt");
-	if (IS_ERR(wmt_dev)) { ret = PTR_ERR(wmt_dev); wmt_dev = NULL; goto error; }
+	if (IS_ERR(wmt_dev)) {
+		ret = PTR_ERR(wmt_dev);
+		wmt_dev = NULL;
+		goto destroy_class;
+	}
 #endif
 
 #if 0
@@ -1569,7 +1569,6 @@ static INT32 WMT_init(VOID)
 		WMT_ERR_FUNC("wmt_lib_init() fails (%d)\n", ret);
 		goto error;
 	}
-	lib_ready = true;
 	INIT_WORK(&gPwrOnOffWork, wmt_pwr_on_off_handler);
 #if CFG_WMT_DBG_SUPPORT
 	wmt_dev_dbg_setup();
@@ -1594,31 +1593,28 @@ static INT32 WMT_init(VOID)
 	gWmtInitStatus = WMT_INIT_DONE;
 	wake_up(&gWmtInitWq);
 
-/* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 	WMT_DBG_FUNC("success\n");
-
-#if (MTK_WCN_REMOVE_KO)
-	/* called in do_common_drv_init() */
-#else
-	/* Only internal BTIF transport is supported by this port. */
-	/* Only internal BTIF transport is supported by this port. */
-#endif
-
 	return 0;
 
 error:
-	if (lib_ready) wmt_lib_deinit();
 #if WMT_CREATE_NODE_DYNAMIC
-	if (wmt_dev) { device_destroy(wmt_class, devID); wmt_dev = NULL; }
-	if (wmt_class) { class_destroy(wmt_class); wmt_class = NULL; }
+	device_destroy(wmt_class, devID);
+	wmt_dev = NULL;
+destroy_class:
+	class_destroy(wmt_class);
+	wmt_class = NULL;
+del_cdev:
 #endif
-	if (cdevErr == 0) cdev_del(&gWmtCdev);
-	if (region_ready) unregister_chrdev_region(devID, WMT_DEV_NUM);
-	if (stp_ready) stp_drv_exit();
+	cdev_del(&gWmtCdev);
+unregister_region:
+	unregister_chrdev_region(devID, WMT_DEV_NUM);
+exit_stp:
+	stp_drv_exit();
+deinit_locks:
 	osal_unsleepable_lock_deinit(&g_temp_query_spinlock);
 	osal_unsleepable_lock_deinit(&g_patch_num_spinlock);
 	gWmtInitStatus = WMT_INIT_NOT_START;
-	return ret ?: -EIO;
+	return ret;
 }
 
 static VOID WMT_exit(VOID)
@@ -1632,11 +1628,8 @@ static VOID WMT_exit(VOID)
 	disable_work_sync(&gPwrOnOffWork);
 	osal_unsleepable_lock_deinit(&g_temp_query_spinlock);
 	osal_unsleepable_lock_deinit(&g_patch_num_spinlock);
-/* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 
 	wmt_dev_patch_info_free();
-	/* Only internal BTIF transport is supported by this port. */
-	/* Only internal BTIF transport is supported by this port. */
 
 	wmt_dev_bgw_desense_deinit();
 
