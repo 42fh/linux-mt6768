@@ -308,8 +308,8 @@ struct PRIV_CONFIG_ENTRY {
 };
 
 struct OID_REQ_HANDLER {
- uint32_t (*core)(struct ADAPTER *, void *, uint32_t, uint32_t *);
- uint32_t (*glue)(struct GLUE_INFO *, void *, uint32_t, uint32_t *);
+	u32 (*core)(struct ADAPTER *adapter, void *buffer, u32 length, u32 *out_length);
+	u32 (*glue)(struct GLUE_INFO *glue, void *buffer, u32 length, u32 *out_length);
 };
 
 enum ENUM_OID_METHOD {
