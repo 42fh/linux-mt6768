@@ -91,11 +91,15 @@ config MTK_SOCINFO
 
 config REPHONE_MD1
 	tristate "Rephone staged MD1 cellular transport (experimental)"
-	depends on ARM64 && ARCH_MEDIATEK && OF && UNIX && REGULATOR && WWAN && m
+	depends on ARM64 && ARCH_MEDIATEK && OF && m
+	depends on MFD_MT6397 && REGULATOR && UNIX && WWAN
+	select CRYPTO_LIB_SHA256
+	select REGMAP
 	help
 	  Enable the handset-specific CCIF and CLDMA transport. Requires
 	  matched boot firmware, reserved memory and userspace services.
-	  Only the UART development handset is supported. Suspend is
-	  blocked while the transport is bound. If unsure, say N.
+	  Only the UART development handset is supported. The transport
+	  can suspend when idle. Active data and speech sessions prevent
+	  suspend. If unsure, say N.
 
 endmenu
