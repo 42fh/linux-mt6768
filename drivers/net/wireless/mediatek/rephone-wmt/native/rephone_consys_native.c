@@ -676,67 +676,64 @@ EXPORT_SYMBOL_GPL(rephone_consys_msbc);
 
 int rephone_consys_mmio_get(struct device *consumer, void __iomem **base, size_t *size)
 {
-	struct device_node *node;
-	int ret = 0;
-
 	if (!consumer || !base || !size)
 		return -EINVAL;
-	node = of_parse_phandle(consumer->of_node, "mediatek,consys", 0);
+
+	struct device_node *node __free(device_node) =
+		of_parse_phandle(consumer->of_node, "mediatek,consys", 0);
+
 	if (!node)
 		return -EINVAL;
-	mutex_lock(&owner_lock);
+
+	guard(mutex)(&owner_lock);
 	if (!owner || owner->dev->of_node != node)
-		ret = -EPROBE_DEFER;
-	else if (owner->quarantined)
-		ret = -EUCLEAN;
-	else if (!owner->shared_mmio)
-		ret = -EOPNOTSUPP;
-	else if (owner->mmio_consumer)
-		ret = -EBUSY;
-	else if (!try_module_get(THIS_MODULE))
-		ret = -ENODEV;
-	else {
-		owner->mmio_link = device_link_add(consumer, owner->dev, DL_FLAG_STATELESS);
-		if (!owner->mmio_link) {
-			module_put(THIS_MODULE);
-			ret = -ENOMEM;
-		} else {
-			owner->mmio_consumer = consumer;
-			*base = owner->shared_mmio;
-			*size = SZ_1M;
-		}
+		return -EPROBE_DEFER;
+	if (owner->quarantined)
+		return -EUCLEAN;
+	if (!owner->shared_mmio)
+		return -EOPNOTSUPP;
+	if (owner->mmio_consumer)
+		return -EBUSY;
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
+
+	owner->mmio_link = device_link_add(consumer, owner->dev, DL_FLAG_STATELESS);
+	if (!owner->mmio_link) {
+		module_put(THIS_MODULE);
+		return -ENOMEM;
 	}
-	mutex_unlock(&owner_lock);
-	of_node_put(node);
-	return ret;
+
+	owner->mmio_consumer = consumer;
+	*base = owner->shared_mmio;
+	*size = SZ_1M;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_mmio_get);
 
 int rephone_consys_mmio_put(struct device *consumer)
 {
-	int ret = 0;
-
-	mutex_lock(&owner_lock);
+	guard(mutex)(&owner_lock);
 	if (!owner || !consumer || owner->mmio_consumer != consumer)
-		ret = -EINVAL;
-	else if (owner->wlan_dma_active || owner->dma.dirty || owner->quarantined)
-		ret = -EBUSY;
-	else {
-		device_link_del(owner->mmio_link);
-		owner->mmio_link = NULL;
-		owner->mmio_consumer = NULL;
-		module_put(THIS_MODULE);
-	}
-	mutex_unlock(&owner_lock);
-	return ret;
+		return -EINVAL;
+	if (owner->wlan_dma_active || owner->dma.dirty || owner->quarantined)
+		return -EBUSY;
+
+	device_link_del(owner->mmio_link);
+	owner->mmio_link = NULL;
+	owner->mmio_consumer = NULL;
+	module_put(THIS_MODULE);
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_mmio_put);
 
-/* All client helpers are serialized by owner_lock; the MMIO borrower pins
- * the provider and its device link. No pointer into firmware memory escapes.
+/*
+ * The MMIO borrower pins the provider and its device link.
+ * The firmware memory mapping remains private to the provider.
  */
 static int dma_client_ready(struct device *consumer, bool running)
 {
+	lockdep_assert_held(&owner_lock);
+
 	if (!owner || !consumer || owner->mmio_consumer != consumer)
 		return -ENODEV;
 	if (owner->quarantined)
@@ -754,14 +751,15 @@ int rephone_consys_wlan_dma_info(struct device *consumer, phys_addr_t *base, u64
 
 	if (!base || !size)
 		return -EINVAL;
-	mutex_lock(&owner_lock);
+
+	guard(mutex)(&owner_lock);
 	ret = dma_client_ready(consumer, false);
-	if (!ret) {
-		*base = owner->dma.base;
-		*size = owner->dma.size;
-	}
-	mutex_unlock(&owner_lock);
-	return ret;
+	if (ret)
+		return ret;
+
+	*base = owner->dma.base;
+	*size = owner->dma.size;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_info);
 
@@ -769,14 +767,13 @@ int rephone_consys_wlan_dma_get(struct device *consumer)
 {
 	int ret, cleanup;
 
-	mutex_lock(&owner_lock);
+	guard(mutex)(&owner_lock);
 	ret = dma_client_ready(consumer, true);
 	if (ret)
-		goto out;
-	if (owner->wlan_dma_active || owner->dma.dirty) {
-		ret = -EBUSY;
-		goto out;
-	}
+		return ret;
+	if (owner->wlan_dma_active || owner->dma.dirty)
+		return -EBUSY;
+
 	ret = dma_permission_acquire(owner);
 	if (ret) {
 		cleanup = dma_permission_restore(owner);
@@ -787,26 +784,33 @@ int rephone_consys_wlan_dma_get(struct device *consumer)
 		owner->dma.armed = false;
 	}
 	owner->dma.error = ret;
-out:
-	mutex_unlock(&owner_lock);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_get);
+
+static int check_dma_lease(struct device *consumer)
+{
+	int ret;
+
+	ret = dma_client_ready(consumer, true);
+	if (ret)
+		return ret;
+	if (!owner->wlan_dma_active || !owner->dma.dirty)
+		return -ENOTCONN;
+	return 0;
+}
 
 int rephone_consys_wlan_dma_arm(struct device *consumer)
 {
 	int ret;
 
-	mutex_lock(&owner_lock);
-	ret = dma_client_ready(consumer, true);
-	if (!ret) {
-		if (!owner->wlan_dma_active || !owner->dma.dirty)
-			ret = -ENOTCONN;
-		else
-			owner->dma.armed = true;
-	}
-	mutex_unlock(&owner_lock);
-	return ret;
+	guard(mutex)(&owner_lock);
+	ret = check_dma_lease(consumer);
+	if (ret)
+		return ret;
+
+	owner->dma.armed = true;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_arm);
 
@@ -815,16 +819,13 @@ int rephone_consys_wlan_dma_quiesce(struct device *consumer)
 	u32 value;
 	int ret;
 
-	mutex_lock(&owner_lock);
-	ret = dma_client_ready(consumer, true);
+	guard(mutex)(&owner_lock);
+	ret = check_dma_lease(consumer);
 	if (ret)
-		goto out;
-	if (!owner->wlan_dma_active || !owner->dma.dirty) {
-		ret = -ENOTCONN;
-		goto out;
-	}
+		return ret;
 	if (!owner->dma.armed)
-		goto out;
+		return 0;
+
 	/*
 	 * WPDMA_GLO_CFG bits 0 through 3 indicate DMA enable and busy.
 	 * Poll immediately after disabling DMA, while the bank is accessible.
@@ -836,8 +837,6 @@ int rephone_consys_wlan_dma_quiesce(struct device *consumer)
 	else
 		owner->dma.armed = false;
 	owner->dma.error = ret;
-out:
-	mutex_unlock(&owner_lock);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_quiesce);
@@ -846,18 +845,13 @@ int rephone_consys_wlan_dma_put(struct device *consumer)
 {
 	int ret;
 
-	mutex_lock(&owner_lock);
-	ret = dma_client_ready(consumer, true);
+	guard(mutex)(&owner_lock);
+	ret = check_dma_lease(consumer);
 	if (ret)
-		goto out;
-	if (!owner->wlan_dma_active || !owner->dma.dirty) {
-		ret = -ENOTCONN;
-		goto out;
-	}
-	if (owner->dma.armed) {
-		ret = quarantine(owner, -EBUSY);
-		goto out;
-	}
+		return ret;
+	if (owner->dma.armed)
+		return quarantine(owner, -EBUSY);
+
 	owner->wlan_dma_active = false;
 	ret = dma_permission_restore(owner);
 	if (ret) {
@@ -865,8 +859,6 @@ int rephone_consys_wlan_dma_put(struct device *consumer)
 		ret = quarantine(owner, ret);
 	}
 	owner->dma.error = ret;
-out:
-	mutex_unlock(&owner_lock);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_put);
