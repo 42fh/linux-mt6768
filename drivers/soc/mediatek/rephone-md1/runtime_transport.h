@@ -416,6 +416,7 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 			       struct socket *at_port, struct md1_cldma *dma)
 {
 	enum { WAITING_FOR_HS2, READY } state = WAITING_FOR_HS2;
+	enum { RX_BUDGET = 128 };
 	struct socket *at_socket = NULL;
 	unsigned int commands_sent = 0;
 	int consumed_uv = 0;
@@ -517,7 +518,7 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 			continue;
 		pending = md1_rx_event_take(event);
 		for (q = 0; q < 8; q++) {
-			for (n = 0; n < 128; n++) {
+			for (n = 0; n < RX_BUDGET; n++) {
 				ret = md1_ring_take(&rings[q], header, &bytes,
 						    packet, 8192);
 				if (ret < 0 && ret != -EAGAIN) {
@@ -696,6 +697,11 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 						return ret;
 					}
 				}
+			}
+			/* A single ACK can cover more than one batch of frames. */
+			if (n == RX_BUDGET) {
+				atomic_or(BIT(q), &event->pending);
+				complete(&event->ready);
 			}
 		}
 		if (pending & MD1_CCIF_PEER_WAKE)
