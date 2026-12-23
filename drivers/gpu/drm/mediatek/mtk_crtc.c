@@ -35,11 +35,22 @@
 #include "mtk_drm_drv.h"
 #include "mtk_plane.h"
 
+#if IS_REACHABLE(CONFIG_MTK_CMDQ)
 struct mtk_crtc_buffer {
 	struct drm_gem_object *active;
 	struct drm_gem_object *pending;
 	bool updated;
 };
+
+/* The channel, packet and its backing must outlive a failed hardware stop. */
+struct mtk_crtc_cmdq {
+	struct cmdq_client client;
+	struct cmdq_pkt pkt;
+	struct mtk_crtc *crtc;
+	struct drm_atomic_commit *retained;
+	struct mtk_crtc_buffer buffers[];
+};
+#endif
 
 /*
  * struct mtk_crtc - MediaTek specific crtc structure.
@@ -72,8 +83,8 @@ struct mtk_crtc {
 	bool				pending_async_planes;
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	struct cmdq_client		cmdq_client;
-	struct cmdq_pkt			cmdq_handle;
+	struct mtk_crtc_cmdq		*cmdq;
+	bool				cmdq_needs_flush;
 	u32				cmdq_event;
 	struct mtk_crtc_buffer		*cmdq_buffers;
 	bool				cmdq_submitted;
@@ -153,7 +164,7 @@ static void mtk_drm_finish_page_flip(struct mtk_crtc *mtk_crtc)
 	drm_crtc_handle_vblank(&mtk_crtc->base);
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	if (mtk_crtc->cmdq_client.chan)
+	if (mtk_crtc->cmdq)
 		return;
 #endif
 
@@ -163,34 +174,6 @@ static void mtk_drm_finish_page_flip(struct mtk_crtc *mtk_crtc)
 		mtk_crtc->pending_needs_vblank = false;
 	}
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
-}
-
-static void mtk_crtc_destroy(struct drm_crtc *crtc)
-{
-	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
-	int i;
-
-	mtk_mutex_put(mtk_crtc->mutex);
-#if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	if (mtk_crtc->cmdq_client.chan) {
-		cmdq_pkt_destroy(&mtk_crtc->cmdq_client, &mtk_crtc->cmdq_handle);
-		mbox_free_channel(mtk_crtc->cmdq_client.chan);
-		mtk_crtc->cmdq_client.chan = NULL;
-	}
-#endif
-
-	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
-		struct mtk_ddp_comp *comp;
-
-		comp = mtk_crtc->ddp_comp[i];
-		/* The connector route slot is empty until the first enable */
-		if (!comp)
-			continue;
-
-		mtk_ddp_comp_unregister_vblank_cb(comp);
-	}
-
-	drm_crtc_cleanup(crtc);
 }
 
 static struct drm_crtc_state *mtk_crtc_create_state(struct drm_crtc *crtc)
@@ -353,14 +336,14 @@ static void mtk_crtc_clear_pending(struct mtk_crtc *mtk_crtc)
 static void ddp_cmdq_cb(struct mbox_client *cl, void *mssg)
 {
 	struct cmdq_cb_data *data = mssg;
-	struct cmdq_client *cmdq_cl = container_of(cl, struct cmdq_client, client);
-	struct mtk_crtc *mtk_crtc = container_of(cmdq_cl, struct mtk_crtc, cmdq_client);
+	struct mtk_crtc_cmdq *cmdq = container_of(cl, struct mtk_crtc_cmdq, client.client);
+	struct mtk_crtc *mtk_crtc = cmdq->crtc;
 	unsigned long flags;
 	bool completed;
 
 	/* release GCE HW usage and start autosuspend */
-	pm_runtime_mark_last_busy(cmdq_cl->chan->mbox->dev);
-	pm_runtime_put_autosuspend(cmdq_cl->chan->mbox->dev);
+	pm_runtime_mark_last_busy(cmdq->client.chan->mbox->dev);
+	pm_runtime_put_autosuspend(cmdq->client.chan->mbox->dev);
 
 	spin_lock_irqsave(&mtk_crtc->config_lock, flags);
 	completed = data->sta >= 0 && !READ_ONCE(mtk_crtc->native_stopping);
@@ -648,14 +631,16 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc,
 static int mtk_crtc_flush_cmdq(struct mtk_crtc *mtk_crtc, unsigned long timeout)
 {
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	struct mbox_chan *chan = mtk_crtc->cmdq_client.chan;
+	struct mbox_chan *chan;
 	unsigned long flags;
 	unsigned int queued;
 	bool active;
 	int ret;
 
-	if (!chan)
+	if (!mtk_crtc->cmdq)
 		return 0;
+
+	chan = mtk_crtc->cmdq->client.chan;
 	/* mbox_flush() calls tx_tick() on error: it must have no next TX to send. */
 	spin_lock_irqsave(&chan->lock, flags);
 	queued = chan->msg_count;
@@ -670,6 +655,8 @@ static int mtk_crtc_flush_cmdq(struct mtk_crtc *mtk_crtc, unsigned long timeout)
 	/* A stopped thread must have returned the previous packet too. */
 	if (!ret && READ_ONCE(mtk_crtc->cmdq_status) == -EINPROGRESS)
 		return -EBUSY;
+	if (!ret)
+		mtk_crtc->cmdq_needs_flush = false;
 
 	return ret;
 #else
@@ -765,8 +752,8 @@ static int mtk_crtc_retire_buffers(struct mtk_crtc *mtk_crtc)
 static int mtk_crtc_submit_cmdq(struct mtk_crtc *mtk_crtc, bool needs_vblank,
 				bool disabling)
 {
-	struct mbox_chan *chan = mtk_crtc->cmdq_client.chan;
-	struct cmdq_pkt *pkt = &mtk_crtc->cmdq_handle;
+	struct mbox_chan *chan = mtk_crtc->cmdq->client.chan;
+	struct cmdq_pkt *pkt = &mtk_crtc->cmdq->pkt;
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	struct device *dev = chan->mbox->dev;
 	unsigned long flags;
@@ -825,10 +812,126 @@ static int mtk_crtc_submit_cmdq(struct mtk_crtc *mtk_crtc, bool needs_vblank,
 		return ret;
 	}
 
+	mtk_crtc->cmdq_needs_flush = true;
 	mbox_client_txdone(chan, 0);
 	return 0;
 }
 #endif
+
+#if IS_REACHABLE(CONFIG_MTK_CMDQ)
+static int mtk_crtc_init_cmdq(struct mtk_crtc *mtk_crtc, struct mtk_drm_private *priv)
+{
+	unsigned int layers = mtk_crtc->sync_cmdq_vblank ? mtk_crtc->layer_nr : 0;
+	struct mtk_crtc_cmdq *cmdq __free(kfree) = kzalloc_flex(*cmdq, buffers, layers);
+	unsigned int index = priv->mbox_index++;
+	int ret;
+
+	if (!cmdq)
+		return -ENOMEM;
+
+	cmdq->crtc = mtk_crtc;
+	cmdq->client.client.dev = mtk_crtc->mmsys_dev;
+	cmdq->client.client.knows_txdone = true;
+	cmdq->client.client.rx_callback = ddp_cmdq_cb;
+	cmdq->client.chan = mbox_request_channel(&cmdq->client.client, index);
+	if (IS_ERR(cmdq->client.chan)) {
+		ret = PTR_ERR(cmdq->client.chan);
+		/* Do not drive the same pipeline over a retained MT6768 channel. */
+		if (ret == -EBUSY && mtk_crtc->sync_cmdq_vblank)
+			return ret;
+		goto fallback;
+	}
+
+	ret = of_property_read_u32_index(priv->mutex_node, "mediatek,gce-events",
+					 index, &mtk_crtc->cmdq_event);
+	if (ret)
+		goto free_channel;
+
+	ret = cmdq_pkt_create(&cmdq->client, &cmdq->pkt, PAGE_SIZE);
+	if (ret)
+		goto free_channel;
+
+	init_waitqueue_head(&mtk_crtc->cb_blocking_queue);
+	if (layers)
+		mtk_crtc->cmdq_buffers = cmdq->buffers;
+	mtk_crtc->cmdq = no_free_ptr(cmdq);
+	return 0;
+
+free_channel:
+	mbox_free_channel(cmdq->client.chan);
+fallback:
+	drm_dbg_driver(mtk_crtc->base.dev, "CRTC %d using CPU updates (CMDQ error %d)\n",
+		       drm_crtc_index(&mtk_crtc->base), ret);
+	return 0;
+}
+
+static void mtk_crtc_release_cmdq(struct mtk_crtc *mtk_crtc)
+{
+	struct mtk_crtc_cmdq *cmdq = mtk_crtc->cmdq;
+	struct mbox_chan *chan;
+	unsigned long flags;
+	int ret = 0;
+
+	if (!cmdq)
+		return;
+
+	guard(mutex)(&mtk_crtc->hw_lock);
+	chan = cmdq->client.chan;
+	WRITE_ONCE(mtk_crtc->native_stopping, true);
+	if (mtk_crtc->cmdq_needs_flush)
+		ret = mtk_crtc_flush_cmdq(mtk_crtc, 100);
+
+	if (ret || mtk_crtc->failed_commit) {
+		/*
+		 * A void mailbox shutdown cannot report a failed stop. Keep the
+		 * channel claimed until reboot. The GCE provider delivers every
+		 * callback under chan->lock, so detaching here also drains any
+		 * callback that was already using the CRTC.
+		 */
+		spin_lock_irqsave(&chan->lock, flags);
+		cmdq->client.client.rx_callback = NULL;
+		cmdq->crtc = NULL;
+		cmdq->retained = mtk_crtc->failed_commit;
+		/* An outstanding submission already owns a runtime PM vote. */
+		if (READ_ONCE(mtk_crtc->cmdq_status) != -EINPROGRESS)
+			pm_runtime_get_noresume(chan->mbox->dev);
+		spin_unlock_irqrestore(&chan->lock, flags);
+		get_device(cmdq->client.client.dev);
+		get_device(chan->mbox->dev);
+		drm_err(mtk_crtc->base.dev, "Retaining CMDQ after unconfirmed display stop\n");
+	} else {
+		cmdq_pkt_destroy(&cmdq->client, &cmdq->pkt);
+		mbox_free_channel(chan);
+		kfree(cmdq);
+	}
+	mtk_crtc->cmdq = NULL;
+	mtk_crtc->cmdq_buffers = NULL;
+}
+#endif
+
+static void mtk_crtc_destroy(struct drm_crtc *crtc)
+{
+	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	int i;
+
+#if IS_REACHABLE(CONFIG_MTK_CMDQ)
+	mtk_crtc_release_cmdq(mtk_crtc);
+#endif
+	mtk_mutex_put(mtk_crtc->mutex);
+
+	for (i = 0; i < mtk_crtc->ddp_comp_nr; i++) {
+		struct mtk_ddp_comp *comp;
+
+		comp = mtk_crtc->ddp_comp[i];
+		/* The connector route slot is empty until the first enable */
+		if (!comp)
+			continue;
+
+		mtk_ddp_comp_unregister_vblank_cb(comp);
+	}
+
+	drm_crtc_cleanup(crtc);
+}
 
 static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 {
@@ -850,7 +953,7 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	if (mtk_crtc->cmdq_client.chan) {
+	if (mtk_crtc->cmdq) {
 		ret = mtk_crtc_flush_cmdq(mtk_crtc, 2000);
 		if (ret)
 			goto err_cmdq;
@@ -886,7 +989,7 @@ static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
 		mtk_mutex_release(mtk_crtc->mutex);
 	}
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	if (mtk_crtc->cmdq_client.chan) {
+	if (mtk_crtc->cmdq) {
 		ret = mtk_crtc_submit_cmdq(mtk_crtc, needs_vblank, false);
 		if (ret)
 			goto err_cmdq;
@@ -922,7 +1025,7 @@ static void mtk_crtc_ddp_irq(void *data)
 		return;
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	if (mtk_crtc->cmdq_client.chan) {
+	if (mtk_crtc->cmdq) {
 		unsigned long flags;
 		bool timed_out;
 
@@ -1015,7 +1118,7 @@ void mtk_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane)
 	int i;
 
 	/* no need to wait for disabling the plane by CPU */
-	if (!mtk_crtc->cmdq_client.chan)
+	if (!mtk_crtc->cmdq)
 		return;
 
 	if (!mtk_crtc->enabled)
@@ -1400,7 +1503,7 @@ static int mtk_crtc_stop_planes(struct mtk_crtc *mtk_crtc, struct drm_atomic_com
 	mtk_crtc_update_config(mtk_crtc, false);
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 	/* Wait for planes to be disabled by cmdq */
-	if (mtk_crtc->cmdq_client.chan)
+	if (mtk_crtc->cmdq)
 		wait_event_timeout(mtk_crtc->cb_blocking_queue,
 				   READ_ONCE(mtk_crtc->cmdq_status) != -EINPROGRESS,
 				   msecs_to_jiffies(500));
@@ -1858,51 +1961,9 @@ int mtk_crtc_create(struct drm_device *drm_dev, const unsigned int *path,
 	spin_lock_init(&mtk_crtc->config_lock);
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
-	i = priv->mbox_index++;
-	mtk_crtc->cmdq_client.client.dev = mtk_crtc->mmsys_dev;
-	mtk_crtc->cmdq_client.client.tx_block = false;
-	mtk_crtc->cmdq_client.client.knows_txdone = true;
-	mtk_crtc->cmdq_client.client.rx_callback = ddp_cmdq_cb;
-	mtk_crtc->cmdq_client.chan =
-			mbox_request_channel(&mtk_crtc->cmdq_client.client, i);
-	if (IS_ERR(mtk_crtc->cmdq_client.chan)) {
-		dev_dbg(dev, "mtk_crtc %d failed to create mailbox client, writing register by CPU now\n",
-			drm_crtc_index(&mtk_crtc->base));
-		mtk_crtc->cmdq_client.chan = NULL;
-	}
-
-	if (mtk_crtc->cmdq_client.chan) {
-		ret = of_property_read_u32_index(priv->mutex_node,
-						 "mediatek,gce-events",
-						 i,
-						 &mtk_crtc->cmdq_event);
-		if (ret) {
-			dev_dbg(dev, "mtk_crtc %d failed to get mediatek,gce-events property\n",
-				drm_crtc_index(&mtk_crtc->base));
-			mbox_free_channel(mtk_crtc->cmdq_client.chan);
-			mtk_crtc->cmdq_client.chan = NULL;
-		} else {
-			ret = cmdq_pkt_create(&mtk_crtc->cmdq_client,
-					      &mtk_crtc->cmdq_handle,
-					      PAGE_SIZE);
-			if (ret) {
-				dev_dbg(dev, "mtk_crtc %d failed to create cmdq packet\n",
-					drm_crtc_index(&mtk_crtc->base));
-				mbox_free_channel(mtk_crtc->cmdq_client.chan);
-				mtk_crtc->cmdq_client.chan = NULL;
-			}
-		}
-
-		/* for sending blocking cmd in crtc disable */
-		init_waitqueue_head(&mtk_crtc->cb_blocking_queue);
-	}
-
-	if (mtk_crtc->cmdq_client.chan && mtk_crtc->sync_cmdq_vblank) {
-		mtk_crtc->cmdq_buffers = devm_kzalloc_objs(dev, *mtk_crtc->cmdq_buffers,
-							   mtk_crtc->layer_nr);
-		if (!mtk_crtc->cmdq_buffers)
-			return -ENOMEM;
-	}
+	ret = mtk_crtc_init_cmdq(mtk_crtc, priv);
+	if (ret)
+		return ret;
 #endif
 
 	if (conn_routes) {
