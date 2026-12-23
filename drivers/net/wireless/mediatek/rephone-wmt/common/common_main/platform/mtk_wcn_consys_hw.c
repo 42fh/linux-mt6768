@@ -495,7 +495,8 @@ static INT32 mtk_wmt_probe(struct platform_device *pdev)
 	}
 
 	{
-		struct gpio_desc *ant = devm_gpiod_get_optional(&pdev->dev, "wifi-ant-swap", GPIOD_IN);
+		struct gpio_desc *ant =
+			devm_gpiod_get_optional(&pdev->dev, "wifi-ant-swap", GPIOD_IN);
 
 		if (IS_ERR(ant))
 			return PTR_ERR(ant);

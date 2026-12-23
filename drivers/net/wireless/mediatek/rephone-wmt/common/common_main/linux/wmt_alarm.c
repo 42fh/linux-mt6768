@@ -64,8 +64,7 @@ static void wmt_alarm_dmp_info_handler(struct work_struct *work)
 	}
 }
 
-static void alarm_timer_handler(struct alarm *alarm,
-	ktime_t now)
+static void alarm_timer_handler(struct alarm *alarm, ktime_t now)
 {
 	ktime_t kt;
 

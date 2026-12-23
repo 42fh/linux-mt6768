@@ -183,8 +183,7 @@ static struct timespec64 old = {0};
 #define TX_NO_ACK_TIMEOUT_ASSERT 5 /* tx no ack timeout assert, unit:second*/
 
 static ssize_t stp_sdio_rxdbg_read(struct file *filp, char *buf, size_t count, loff_t *f_pos);
-static ssize_t stp_sdio_rxdbg_write(struct file *filp, char *buf, size_t count,
-			     loff_t *f_pos);
+static ssize_t stp_sdio_rxdbg_write(struct file *filp, char *buf, size_t count, loff_t *f_pos);
 
 static const struct proc_ops stp_sdio_rxdbg_fops = {
 	.proc_read_buf = stp_sdio_rxdbg_read,
@@ -197,8 +196,7 @@ static const struct proc_ops stp_sdio_rxdbg_fops = {
 #define STP_SDIO_OWNDBG_PROCNAME "driver/stp_sdio_own"
 static struct proc_dir_entry *gStpSdioOwnEntry;
 static ssize_t stp_sdio_own_read(struct file *filp, char *buf, size_t count, loff_t *f_pos);
-static ssize_t stp_sdio_own_write(struct file *filp, char *buf, size_t count,
-			   loff_t *f_pos);
+static ssize_t stp_sdio_own_write(struct file *filp, char *buf, size_t count, loff_t *f_pos);
 static const struct proc_ops stp_sdio_own_fops = {
 	.proc_read_buf = stp_sdio_own_read,
 	.proc_write_buf = stp_sdio_own_write,
@@ -211,8 +209,7 @@ static const struct proc_ops stp_sdio_own_fops = {
 static struct proc_dir_entry *gStpSdioTxDbgEntry;
 
 static ssize_t stp_sdio_txdbg_read(struct file *filp, char *buf, size_t count, loff_t *f_pos);
-static ssize_t stp_sdio_txdbg_write(struct file *filp, char *buf, size_t count,
-			     loff_t *f_pos);
+static ssize_t stp_sdio_txdbg_write(struct file *filp, char *buf, size_t count, loff_t *f_pos);
 static const struct proc_ops stp_sdio_txdbg_fops = {
 	.proc_read_buf = stp_sdio_txdbg_read,
 	.proc_write_buf = stp_sdio_txdbg_write,
@@ -2958,8 +2955,7 @@ ssize_t stp_sdio_rxdbg_read(struct file *filp, char *buf, size_t count, loff_t *
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_rxdbg_write(struct file *filp, char *buf, size_t count,
-			     loff_t *f_pos)
+ssize_t stp_sdio_rxdbg_write(struct file *filp, char *buf, size_t count, loff_t *f_pos)
 {
 	ULONG len = count;
 
@@ -3184,8 +3180,7 @@ ssize_t stp_sdio_txdbg_read(struct file *filp, char *buf, size_t count, loff_t *
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_txdbg_write(struct file *filp, char *buf, size_t count,
-			     loff_t *f_pos)
+ssize_t stp_sdio_txdbg_write(struct file *filp, char *buf, size_t count, loff_t *f_pos)
 {
 	ULONG len = count;
 
@@ -3216,8 +3211,7 @@ ssize_t stp_sdio_own_read(struct file *filp, char *buf, size_t count, loff_t *f_
  *
  * \retval 0 success
  */
-ssize_t stp_sdio_own_write(struct file *filp, char *buffer, size_t count,
-			   loff_t *f_pos)
+ssize_t stp_sdio_own_write(struct file *filp, char *buffer, size_t count, loff_t *f_pos)
 {
 	ULONG len = count;
 	PINT8 pBuf = NULL;

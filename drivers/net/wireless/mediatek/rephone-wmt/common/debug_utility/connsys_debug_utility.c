@@ -680,8 +680,7 @@ EXPORT_SYMBOL(connsys_log_blank_state_changed);
 * RETURNS
 *  void
 *****************************************************************************/
-static void alarm_timer_handler(struct alarm *alarm,
-	ktime_t now)
+static void alarm_timer_handler(struct alarm *alarm, ktime_t now)
 {
 	ktime_t kt;
 	struct rtc_time tm;

@@ -30,8 +30,8 @@ static UINT8 dmp_info_buf[DBG_LOG_STR_SIZE];
 
 static OSAL_SLEEPABLE_LOCK g_dump_info_read_lock;
 
-static ssize_t wmt_dev_proc_for_dump_info_read(struct file *filp, char *buf, size_t count,
-		loff_t *f_pos)
+static ssize_t wmt_dev_proc_for_dump_info_read(struct file *filp, char *buf,
+					       size_t count, loff_t *f_pos)
 {
 	INT32 retval = 0;
 	UINT32 len = 0;
@@ -99,8 +99,8 @@ static ssize_t wmt_dev_proc_for_dump_info_read(struct file *filp, char *buf, siz
 	return retval;
 }
 
-static ssize_t wmt_dev_proc_for_dump_info_write(struct file *filp, char *buf, size_t count,
-		loff_t *f_pos)
+static ssize_t wmt_dev_proc_for_dump_info_write(struct file *filp, char *buf,
+						size_t count, loff_t *f_pos)
 {
 	WMT_TRC_FUNC();
 	return 0;
@@ -135,8 +135,8 @@ INT32 wmt_dev_proc_for_dump_info_remove(VOID)
 #endif /* CFG_WMT_PROC_FOR_DUMP_INFO */
 
 #if CFG_WMT_PROC_FOR_AEE
-static ssize_t wmt_dev_proc_for_aee_read(struct file *filp, char *buf, size_t count,
-		loff_t *f_pos)
+static ssize_t wmt_dev_proc_for_aee_read(struct file *filp, char *buf,
+					 size_t count, loff_t *f_pos)
 {
 	INT32 retval = 0;
 	UINT32 len = 0;
@@ -161,8 +161,8 @@ static ssize_t wmt_dev_proc_for_aee_read(struct file *filp, char *buf, size_t co
 	return retval;
 }
 
-static ssize_t wmt_dev_proc_for_aee_write(struct file *filp, char *buf, size_t count,
-		loff_t *f_pos)
+static ssize_t wmt_dev_proc_for_aee_write(struct file *filp, char *buf,
+					  size_t count, loff_t *f_pos)
 {
 	WMT_TRC_FUNC();
 	return 0;
