@@ -189,6 +189,8 @@ struct aw881xx {
 	u16 io_len;
 	int initialization_error;
 	bool initialized;
+	bool reset_on_bind;
+	struct aw881xx_container *acf;
 	u64 timing_total_ns[6];
 	u64 timing_last_ns[6];
 	u64 timing_calls[6];

@@ -151,6 +151,7 @@ struct aw881xx_monitor {
 };
 
 
+void aw881xx_monitor_free_firmware(struct aw881xx_monitor *monitor);
 void aw881xx_monitor_stop(struct aw881xx_monitor *monitor);
 void aw881xx_monitor_start(struct aw881xx_monitor *monitor);
 extern const struct attribute_group aw881xx_monitor_attr_group;

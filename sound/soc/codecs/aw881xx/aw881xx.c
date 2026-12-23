@@ -69,12 +69,6 @@ MODULE_PARM_DESC(bringup_mute, "Keep hardware mute asserted during speaker quali
  */
 static const unsigned int dsp_write_bytes = AW881XX_MAX_RAM_WRITE_BYTE_SIZE;
 
-
-
-static DEFINE_MUTEX(g_aw881xx_lock);
-static struct aw881xx_container *g_awinic_cfg;
-static unsigned int g_aw881xx_dev_cnt;
-
 static unsigned int g_fade_in_time = AW_1000_US / 10;
 static unsigned int g_fade_out_time = AW_1000_US >> 1;
 static unsigned int g_fade_step = AW_VOLUME_STEP_DB;
@@ -154,7 +148,7 @@ static void aw881xx_record_timing(struct aw881xx *aw, unsigned int stage, u64 st
 
 static void aw881xx_reg_container_update(struct aw881xx *aw881xx,
 				uint8_t *data, uint32_t len);
-static int aw881xx_load_chip_profile(struct aw881xx *aw881xx);
+static int aw881xx_hw_reset(struct aw881xx *aw881xx);
 static int aw881xx_fw_update(struct aw881xx *aw881xx, bool up_dsp_fw_en);
 
 
@@ -217,6 +211,8 @@ static int aw881xx_i2c_writes(struct aw881xx *aw881xx,
 
 	if (aw881xx->io_error)
 		return aw881xx->io_error;
+	if (aw881xx->reset_on_bind)
+		return -EAGAIN;
 	aw881xx->io_reg = reg_addr;
 	aw881xx->io_len = len;
 	data = kmalloc(len + 1, GFP_KERNEL);
@@ -266,6 +262,8 @@ static int aw881xx_i2c_reads(struct aw881xx *aw881xx,
 
 	if (aw881xx->io_error)
 		return aw881xx->io_error;
+	if (aw881xx->reset_on_bind)
+		return -EAGAIN;
 	aw881xx->io_reg = reg_addr;
 	aw881xx->io_len = data_len;
 	ret = i2c_transfer(aw881xx->i2c->adapter, msg, ARRAY_SIZE(msg));
@@ -2541,103 +2539,57 @@ static int aw881xx_device_init(struct aw881xx *aw881xx, struct aw881xx_container
 	return 0;
 }
 
-static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *context)
+static int aw881xx_load_chip_profile(struct aw881xx *aw)
 {
-	struct aw881xx *aw881xx = context;
-	struct aw881xx_container *aw_cfg = NULL;
-	int ret = -1;
+	struct aw881xx_container *cfg;
+	const struct firmware *firmware;
+	int ret;
 
-	aw881xx->fw_status = AW881XX_FW_FAILED;
-	if (!cont) {
-		WRITE_ONCE(aw881xx->initialization_error, -ENOENT);
-		aw_dev_err(aw881xx->dev, "%s:failed to read %s\n",
-			__func__, AW881XX_ACF_FILE);
-		release_firmware(cont);
-		return;
+	ret = request_firmware(&firmware, AW881XX_ACF_FILE, aw->dev);
+	if (ret)
+		return ret;
+
+	/* The parser swaps DSP words in place, so never reuse a parsed ACF. */
+	cfg = vzalloc(struct_size(cfg, data, firmware->size));
+	if (!cfg) {
+		release_firmware(firmware);
+		return -ENOMEM;
+	}
+	cfg->len = firmware->size;
+	memcpy(cfg->data, firmware->data, cfg->len);
+	release_firmware(firmware);
+
+	ret = aw881xx_load_acf_check(cfg);
+	if (ret) {
+		vfree(cfg);
+		return ret;
 	}
 
-	aw_dev_info(aw881xx->dev, "%s:loaded %s - size: %zu\n",
-			__func__, AW881XX_ACF_FILE, cont ? cont->size : 0);
+	guard(mutex)(&aw->lock);
+	aw->acf = cfg;
+	WRITE_ONCE(aw->init_started_ns, ktime_get_ns());
+	ret = aw881xx_device_init(aw, cfg);
+	WRITE_ONCE(aw->init_finished_ns, ktime_get_ns());
+	aw881xx_record_timing(aw, 3, aw->init_started_ns);
 
-	mutex_lock(&g_aw881xx_lock);
-	if (g_awinic_cfg == NULL) {
-		aw_cfg = vzalloc(struct_size(aw_cfg, data, cont->size));
-		if (aw_cfg == NULL) {
-			WRITE_ONCE(aw881xx->initialization_error, -ENOMEM);
-			aw_dev_err(aw881xx->dev, "%s:aw_cfg kzalloc failed\n",
-						__func__);
-			release_firmware(cont);
-			mutex_unlock(&g_aw881xx_lock);
-			return;
-		}
-		aw_cfg->len = cont->size;
-		memcpy(aw_cfg->data, cont->data, cont->size);
-		ret = aw881xx_load_acf_check(aw_cfg);
-		if (ret < 0) {
-			WRITE_ONCE(aw881xx->initialization_error, ret);
-			aw_dev_err(aw881xx->dev, "%s:Load [%s] failed ....!\n",
-					__func__, AW881XX_ACF_FILE);
-			vfree(aw_cfg);
-			aw_cfg = NULL;
-			release_firmware(cont);
-			mutex_unlock(&g_aw881xx_lock);
-			return;
-		}
-		g_awinic_cfg = aw_cfg;
-	} else {
-		aw_cfg = g_awinic_cfg;
-		aw_dev_info(aw881xx->dev, "%s:[%s] already loaded...\n",
-				__func__, AW881XX_ACF_FILE);
-	}
-	release_firmware(cont);
-	mutex_unlock(&g_aw881xx_lock);
-
-	mutex_lock(&aw881xx->lock);
-	/*aw device init*/
-	WRITE_ONCE(aw881xx->init_started_ns, ktime_get_ns());
-	ret = aw881xx_device_init(aw881xx, aw_cfg);
-	WRITE_ONCE(aw881xx->init_finished_ns, ktime_get_ns());
-	aw881xx_record_timing(aw881xx, 3, aw881xx->init_started_ns);
-	mutex_unlock(&aw881xx->lock);
-
-	/* ALSA control callbacks take aw881xx->lock under controls_rwsem. */
-	if (!ret)
-		ret = aw881xx_dynamic_create_controls(aw881xx);
-
-	WRITE_ONCE(aw881xx->initialization_error, ret);
-	/* Publish both hardware and control setup to the PCM startup path. */
-	smp_store_release(&aw881xx->initialized, !ret);
-}
-
-static int aw881xx_load_chip_profile(struct aw881xx *aw881xx)
-{
-    const struct firmware *firmware;
-    int ret;
-
-    ret = request_firmware(&firmware, AW881XX_ACF_FILE, aw881xx->dev);
-    if (ret) {
-        WRITE_ONCE(aw881xx->initialization_error, ret);
-        return ret;
-    }
-    aw881xx_chip_profile_loaded(firmware, aw881xx);
-    return 0;
-}
-
-static void aw881xx_request_firmware_file(struct aw881xx *aw881xx)
-{
-	aw_dev_info(aw881xx->dev, "%s:enter\n", __func__);
-
-	aw881xx_load_chip_profile(aw881xx);
-
+	return ret;
 }
 
 static void aw881xx_load_fw_work(struct work_struct *work)
 {
-	struct aw881xx *aw881xx = container_of(work, struct aw881xx, load_fw_work.work);
+	struct aw881xx *aw = container_of(work, struct aw881xx, load_fw_work.work);
+	int ret;
 
-	aw_dev_info(aw881xx->dev, "%s:enter\n", __func__);
+	ret = aw881xx_load_chip_profile(aw);
+	/* ALSA control callbacks take aw->lock under controls_rwsem. */
+	if (!ret)
+		ret = aw881xx_dynamic_create_controls(aw);
+	if (ret)
+		dev_err(aw->dev, "Failed to initialize amplifier: %d\n", ret);
 
-	aw881xx_request_firmware_file(aw881xx);
+	WRITE_ONCE(aw->initialization_error, ret);
+	/* Publish both hardware and control setup to the PCM startup path. */
+	smp_store_release(&aw->initialized, !ret);
 }
 
 /* The speaker route owns the I2S supplies; PCM unmute alone is insufficient. */
@@ -2684,6 +2636,21 @@ static const struct snd_soc_dapm_route aw881xx_audio_map[] = {
 };
 
 
+static int aw881xx_reactivate(struct aw881xx *aw)
+{
+	guard(mutex)(&aw->i2c_lock);
+	if (aw->io_error)
+		return aw->io_error;
+	if (!aw->reset_on_bind)
+		return 0;
+
+	aw881xx_hw_reset(aw);
+	aw->reset_on_bind = false;
+	return aw881xx_i2c_write_bits(aw, AW881XX_REG_PWMCTRL,
+				      AW881XX_BIT_PWMCTRL_HMUTE_MASK,
+				      AW881XX_BIT_PWMCTRL_HMUTE_ENABLE);
+}
+
 static int aw881xx_codec_probe(struct snd_soc_component *component)
 {
 	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
@@ -2696,11 +2663,18 @@ static int aw881xx_codec_probe(struct snd_soc_component *component)
 			return ret;
 	}
 
+	ret = aw881xx_reactivate(aw);
+	if (ret)
+		return ret;
+
 	aw->work_queue = create_singlethread_workqueue("aw881xx");
 	if (!aw->work_queue)
 		return -ENOMEM;
 
 	aw->codec = component;
+	WRITE_ONCE(aw->initialization_error, 0);
+	WRITE_ONCE(aw->init_started_ns, 0);
+	WRITE_ONCE(aw->init_finished_ns, 0);
 	INIT_DELAYED_WORK(&aw->start_work, aw881xx_startup_work);
 	INIT_DELAYED_WORK(&aw->load_fw_work, aw881xx_load_fw_work);
 	queue_delayed_work(aw->work_queue, &aw->load_fw_work,
@@ -2709,32 +2683,34 @@ static int aw881xx_codec_probe(struct snd_soc_component *component)
 	return 0;
 }
 
-#ifdef AW_KERNEL_VER_OVER_4_19_1
 static void aw881xx_codec_remove(struct snd_soc_component *component)
 {
-    struct aw881xx *aw881xx = snd_soc_component_get_drvdata(component);
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
 
-    cancel_delayed_work_sync(&aw881xx->load_fw_work);
-    cancel_delayed_work_sync(&aw881xx->start_work);
-    mutex_lock(&aw881xx->lock);
-    if (aw881xx->fw_status == AW881XX_FW_OK && aw881xx->prof_info.count)
-        aw881xx_stop(aw881xx);
-    gpiod_set_value_cansleep(aw881xx->reset_gpio, 1);
-    mutex_unlock(&aw881xx->lock);
-    destroy_workqueue(aw881xx->work_queue);
+	cancel_delayed_work_sync(&aw->load_fw_work);
+	cancel_delayed_work_sync(&aw->start_work);
+
+	mutex_lock(&aw->lock);
+	WRITE_ONCE(aw->initialized, false);
+	aw->pstream = AW881XX_AUDIO_STOP;
+	aw->dapm_powered = false;
+	aw881xx_stop(aw);
+	aw881xx_monitor_stop(&aw->monitor);
+	aw881xx_monitor_free_firmware(&aw->monitor);
+	aw881xx_device_deinit(aw);
+	vfree(aw->acf);
+	aw->acf = NULL;
+	aw->fw_status = AW881XX_FW_FAILED;
+	aw->codec = NULL;
+	mutex_lock(&aw->i2c_lock);
+	gpiod_set_value_cansleep(aw->reset_gpio, 1);
+	aw->reset_on_bind = true;
+	mutex_unlock(&aw->i2c_lock);
+	mutex_unlock(&aw->lock);
+
+	destroy_workqueue(aw->work_queue);
+	aw->work_queue = NULL;
 }
-
-#else
-static int aw881xx_codec_remove(struct snd_soc_codec *codec)
-{
-	/*struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);*/
-
-	aw_dev_info(codec->dev, "%s: enter\n", __func__);
-
-	return 0;
-}
-#endif
 
 static unsigned int aw881xx_codec_read(aw_snd_soc_codec_t *codec,
 					unsigned int reg)
@@ -3792,12 +3768,6 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 		aw881xx->flags |= AW881XX_FLAG_SKIP_INTERRUPTS;
 	}
 
-	mutex_lock(&g_aw881xx_lock);
-	g_aw881xx_dev_cnt++;
-	mutex_unlock(&g_aw881xx_lock);
-	aw_dev_info(&i2c->dev, "%s: dev_cnt %d completed successfully\n",
-		__func__, g_aw881xx_dev_cnt);
-
 	return 0;
 
 err_irq:
@@ -3815,16 +3785,6 @@ static void aw881xx_i2c_remove(struct i2c_client *i2c)
 	aw_componet_codec_ops.aw_snd_soc_unregister_codec(&i2c->dev);
 	aw881xx_monitor_stop(&aw881xx->monitor);
 	aw881xx_device_deinit(aw881xx);
-
-	mutex_lock(&g_aw881xx_lock);
-	g_aw881xx_dev_cnt--;
-	if (g_aw881xx_dev_cnt == 0) {
-		if (g_awinic_cfg != NULL) {
-			vfree(g_awinic_cfg);
-			g_awinic_cfg = NULL;
-		}
-	}
-	mutex_unlock(&g_aw881xx_lock);
 
 	gpiod_set_value_cansleep(aw881xx->reset_gpio, 1);
 }

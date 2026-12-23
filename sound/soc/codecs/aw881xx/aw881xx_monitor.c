@@ -883,7 +883,7 @@ int aw_monitor_parse_fw(struct aw881xx_monitor *monitor,
 	return 0;
 }
 
-static void aw_monitor_free_firmware(struct aw881xx_monitor *monitor)
+void aw881xx_monitor_free_firmware(struct aw881xx_monitor *monitor)
 {
 	struct aw_monitor_cfg *monitor_cfg = &monitor->monitor_cfg;
 	struct aw881xx *aw881xx = container_of(monitor,
@@ -1080,7 +1080,7 @@ static ssize_t aw881xx_monitor_update_store(struct device *dev,
 		return -EAGAIN;
 
 	aw881xx_monitor_stop(monitor);
-	aw_monitor_free_firmware(monitor);
+	aw881xx_monitor_free_firmware(monitor);
 	ret = aw_monitor_real_time_update_cfg(aw881xx);
 	if (ret < 0)
 		return ret;
