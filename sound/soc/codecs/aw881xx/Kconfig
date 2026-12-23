@@ -1,6 +1,7 @@
 config SND_SOC_AW881XX
 	tristate "AWINIC AW881xx smart amplifier (vendor v1.3 port)"
 	depends on I2C && GPIOLIB
+	select FW_LOADER
 	help
 	  Development port for the AW881xx amplifier with chip ID 0x1806.
 	  Uses the vendor ACF DSP/protection profile and active-low reset GPIO.
