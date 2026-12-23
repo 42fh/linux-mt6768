@@ -75,6 +75,67 @@ static int md1_rpc_eint_reply(const u8 *request, u32 bytes, u8 response[40],
 	return 0;
 }
 
+#define MD1_RPC_MAX_REPLY 104
+
+/* Return the generated reply size or the error for an invalid request. */
+static int md1_rpc_reply(struct device *dev, const u8 *request, u32 bytes,
+			 u8 reply[MD1_RPC_MAX_REPLY], u32 *socket, u32 *kind)
+{
+	static const char model[] = "mediatek,md_product_name_model_id";
+	static const char drdi[] = "mediatek,md_drdi_rf_set_idx";
+	u32 op;
+	int ret;
+
+	ret = md1_rpc_eint_reply(request, bytes, reply, socket, kind);
+	if (!ret)
+		return 40;
+	if (ret != -EOPNOTSUPP)
+		return ret;
+
+	/* The common envelope was checked before dispatching the EINT op. */
+	op = md1_u32(request + 16);
+	if (op == 0x4005)
+		return ret;
+	if (op > 0xffff)
+		return -EPROTO;
+
+	*socket = md1_u32(request + 12);
+	*kind = op;
+	memset(reply, 0, MD1_RPC_MAX_REPLY);
+	md1_put32(reply + 8, 33);
+	md1_put32(reply + 12, *socket);
+	md1_put32(reply + 16, 0xffff0000U | op);
+	md1_put32(reply + 24, 4);
+	if (op == 0x400e && bytes >= 94 && md1_u32(request + 20) == 1 &&
+	    md1_u32(request + 24) == 66 && request[28] == 1) {
+		const char *name = "missing";
+
+		/*
+		 * MediaTek port_rpc.c returns status, a packed u32 and 64
+		 * characters. Both properties in the captured md_attr_node
+		 * match the vendor's 0x0f fallback for an absent property.
+		 */
+		if (!memcmp(request + 30, model, sizeof(model)))
+			name = "model_id";
+		else if (!memcmp(request + 30, drdi, sizeof(drdi)))
+			name = "drdi_rf_set_idx";
+
+		md1_put32(reply + 4, MD1_RPC_MAX_REPLY);
+		md1_put32(reply + 20, 2);
+		md1_put32(reply + 32, 68);
+		memset(reply + 36, 0x0f, 68);
+		dev_dbg(dev, "MD1 DTSI query property=%s value=0f0f0f0f\n", name);
+		return MD1_RPC_MAX_REPLY;
+	}
+
+	/* Unsupported AP service, vendor port_rpc FS_NO_OP envelope. */
+	md1_put32(reply + 4, 32);
+	md1_put32(reply + 20, 1);
+	md1_put32(reply + 28, (u32)-1);
+	dev_dbg(dev, "MD1 RPC unsupported op=%x reply=FS_NO_OP\n", op);
+	return 32;
+}
+
 static void md1_ring_put(void __iomem *buffer, u32 at, u32 length,
 			 const u8 *data, u32 bytes)
 {

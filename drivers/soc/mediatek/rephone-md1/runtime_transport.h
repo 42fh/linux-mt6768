@@ -446,7 +446,7 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 	int ret;
 	struct md1_sequence *sequence =
 		devm_kmalloc(dev, sizeof(*sequence), GFP_KERNEL);
-	u8 *packet = devm_kmalloc(dev, 8192, GFP_KERNEL), reply[104];
+	u8 *packet = devm_kmalloc(dev, 8192, GFP_KERNEL), reply[MD1_RPC_MAX_REPLY];
 
 	if (!packet || !sequence)
 		return -ENOMEM;
@@ -598,91 +598,19 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 					}
 				}
 				if ((header[2] & 0xffff) == 32 && bytes >= 24) {
+					u32 reply_bytes;
+
 					dev_dbg(dev,
 						"MD1 RPC request: opcode=%08x argc=%u bytes=%u\n",
 						md1_u32(packet + 16),
 						md1_u32(packet + 20), bytes);
-					u32 reply_bytes = 40;
-					ret = md1_rpc_eint_reply(packet, bytes,
-								 reply, &socket,
-								 &kind);
-					if (ret == -EOPNOTSUPP &&
-					    md1_u32(packet + 16) == 0x400e &&
-					    bytes >= 94 &&
-					    md1_u32(packet + 4) == bytes &&
-					    md1_u32(packet + 12) <= 1 &&
-					    md1_u32(packet + 20) == 1 &&
-					    md1_u32(packet + 24) == 66 &&
-					    packet[28] == 1) {
-						/* MediaTek port_rpc.c returns status plus a packed u32 and 64 chars.
-       * The two properties in the captured Rephone md_attr_node both equal
-       * the vendor's bytewise 0x0f fallback for an absent property.
-       */
-						bool model = !memcmp(
-							packet + 30,
-							"mediatek,md_product_name_model_id",
-							sizeof("mediatek,md_product_name_model_id"));
-						bool drdi = !memcmp(
-							packet + 30,
-							"mediatek,md_drdi_rf_set_idx",
-							sizeof("mediatek,md_drdi_rf_set_idx"));
-						reply_bytes = 104;
-						memset(reply, 0, sizeof(reply));
-						md1_put32(reply + 4,
-							  reply_bytes);
-						md1_put32(reply + 8, 33);
-						md1_put32(reply + 12,
-							  md1_u32(packet + 12));
-						md1_put32(reply + 16,
-							  0xffff400e);
-						md1_put32(reply + 20, 2);
-						md1_put32(reply + 24, 4);
-						md1_put32(reply + 32, 68);
-						memset(reply + 36, 0x0f, 68);
-						socket = md1_u32(packet + 12);
-						kind = 0x400e;
-						dev_dbg(dev,
-							"MD1 DTSI query property=%s value=0f0f0f0f\n",
-							model ? "model_id" :
-							drdi ? "drdi_rf_set_idx" :
-							       "missing");
-						ret = 0;
-					}
-					if (ret == -EOPNOTSUPP &&
-					    md1_u32(packet + 16) != 0x4005) {
-						u32 op = md1_u32(packet + 16);
-						if (op > 0xffff ||
-						    bytes > 2072 ||
-						    md1_u32(packet + 4) !=
-							    bytes ||
-						    md1_u32(packet + 12) > 1)
-							return -EPROTO;
-						/* Unsupported AP service, vendor port_rpc FS_NO_OP envelope. */
-						reply_bytes = 32;
-						memset(reply, 0, reply_bytes);
-						md1_put32(reply + 4,
-							  reply_bytes);
-						md1_put32(reply + 8, 33);
-						md1_put32(reply + 12,
-							  md1_u32(packet + 12));
-						md1_put32(reply + 16,
-							  0xffff0000U | op);
-						md1_put32(reply + 20, 1);
-						md1_put32(reply + 24, 4);
-						md1_put32(reply + 28, (u32)-1);
-						socket = md1_u32(packet + 12);
-						kind = op;
-						dev_dbg(dev,
-							"MD1 RPC unsupported op=%x reply=FS_NO_OP\n",
-							op);
-						ret = 0;
-					}
-					if (ret) {
-						dev_dbg(dev,
-							"MD1 RPC not served: ret=%d\n",
-							ret);
+					ret = md1_rpc_reply(dev, packet, bytes, reply,
+							    &socket, &kind);
+					if (ret < 0) {
+						dev_dbg(dev, "MD1 RPC not served: ret=%d\n", ret);
 						return ret;
 					}
+					reply_bytes = ret;
 					ret = md1_sequence_tx(sequence, reply,
 							      reply_bytes);
 					if (ret)
