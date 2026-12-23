@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Standard HCI over the internal MediaTek WMT/STP Bluetooth task.
- * The transport owns no MMIO, firmware mappings, DMA or power registers.
- */
-#include <linux/module.h>
-#include <linux/interrupt.h>
-#include <linux/of_irq.h>
-#include "../native/consys_native.h"
-#include <linux/firmware.h>
-#include <linux/unaligned.h>
-#include <linux/usb.h> /* btmtk.h contains shared USB helper types */
+/* Standard HCI over the internal MediaTek WMT/STP Bluetooth task. */
 #include <linux/delay.h>
+#include <linux/firmware.h>
+#include <linux/interrupt.h>
+#include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_irq.h>
 #include <linux/platform_device.h>
 #include <linux/skbuff.h>
+#include <linux/slab.h>
+#include <linux/unaligned.h>
+#include <linux/usb.h> /* btmtk.h contains shared USB helper types */
 #include <linux/workqueue.h>
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
+
+#include "../native/consys_native.h"
 #include "btmtk.h"
-#include "hci_uart.h" /* kernel H4 frame reassembly only; no UART registration */
+#include "hci_uart.h" /* H4 frame reassembly */
 #include "wmt_exp.h"
 #include "stp_exp.h"
 
@@ -27,23 +27,31 @@ struct rephone_hci {
 	struct hci_uart h4;
 	struct sk_buff *rx_skb;
 	struct sk_buff_head txq;
-	struct work_struct rx_work, tx_work;
-	bool opened, pinned;
+	struct work_struct rx_work;
+	struct work_struct tx_work;
+	bool opened;
+	bool pinned;
 	int fault;
 	struct sk_buff_head voice_tx;
 	u8 sequence;
-	unsigned int voice_irq, batches, valid, headers, silence;
+	unsigned int voice_irq;
+	unsigned int batches;
+	unsigned int valid;
+	unsigned int headers;
+	unsigned int silence;
 	atomic_t voice_enabled;
 	u16 handle;
 	bool voice_active;
 };
 
 static struct rephone_hci *controller;
+
 static bool raw_only;
 module_param(raw_only, bool, 0444);
 MODULE_PARM_DESC(raw_only, "Diagnostic user-channel only; disable automatic controller setup");
 
-/* mSBC silence adapted from MediaTek's mtk-btcvsd.c,
+/*
+ * mSBC silence adapted from MediaTek's mtk-btcvsd.c,
  * Copyright (c) 2019 MediaTek Inc., KaiChieh Chuang.
  */
 static const u8 msbc_silence[60] = {
@@ -278,7 +286,7 @@ static void transmit(struct work_struct *work)
 			scoped_guard(spinlock_irqsave, &d->txq.lock)
 				WRITE_ONCE(d->fault, -EIO);
 			d->hdev->stat.err_tx++;
-			bt_dev_err(d->hdev, "STP transmit failed, close controller");
+			bt_dev_err(d->hdev, "STP TX failed, close controller");
 			kfree_skb(skb);
 			skb_queue_purge(&d->txq);
 			break;
@@ -310,8 +318,9 @@ static int open_controller(struct hci_dev *hdev)
 		if (mtk_wcn_wmt_func_off(WMTDRV_TYPE_BT)) {
 			d->pinned = false;
 			module_put(THIS_MODULE);
-		} else
+		} else {
 			d->fault = -EIO;
+		}
 	}
 	return ret;
 }
@@ -399,10 +408,11 @@ static int send_frame(struct hci_dev *hdev, struct sk_buff *skb)
 	return 0;
 }
 
-/* Stock libbluetooth_mtk.so (saved UART handset vendor image) reads the first6 bytes
- * of its438-byte NVRAM payload in display order and reverses them for FC1A.
- * Keep the original440-byte record and verify its marker/checksum before use.
- * RF calibration remains in WMT; further vendor preload fields are not guessed.
+/*
+ * The stock libbluetooth_mtk.so on UART handset reads the first six bytes of the
+ * 438-byte NVRAM payload in display order and reverses them for FC1A.
+ * Check the marker and checksum in the original 440-byte record before
+ * using the address. WMT handles RF calibration separately.
  */
 static int setup_controller(struct hci_dev *hdev)
 {
@@ -448,13 +458,14 @@ static int setup_controller(struct hci_dev *hdev)
 		ret = PTR_ERR(reply);
 		goto out;
 	}
-	if (reply->len != 9 || reply->data[0])
+	if (reply->len != 9 || reply->data[0]) {
 		ret = -EIO;
-	else {
+	} else {
 		hci_clear_quirk(hdev, HCI_QUIRK_BROKEN_READ_SYNC_TRAIN_PARAMS);
-		/* Raw trace: feature page2 advertises train support and command bit255,
-		 * but this exact firmware replies Unknown HCI Command to0x0c77.
-		 * Retain page2 Secure Connections/Ping; skip only the broken read.
+		/*
+		 * Feature page 2 and command bit 255 advertise train support.
+		 * This firmware replies Unknown HCI Command to 0x0c77. Skip
+		 * only that read to keep Secure Connections and Ping available.
 		 */
 		if (reply->data[1] == 0x0b && get_unaligned_le16(reply->data + 2) == 0x1d3f &&
 		    reply->data[4] == 0x0b && get_unaligned_le16(reply->data + 5) == 70 &&
@@ -476,7 +487,7 @@ static int __init rephone_hci_init(void)
 	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6768-btif");
 	if (!np)
 		return -ENODEV;
-	d = kzalloc(sizeof(*d), GFP_KERNEL);
+	d = kzalloc_obj(*d);
 	if (!d) {
 		of_node_put(np);
 		return -ENOMEM;
