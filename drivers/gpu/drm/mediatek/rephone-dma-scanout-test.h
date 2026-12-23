@@ -1,6 +1,27 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Private two-boundary test; never release a possibly referenced DMA buffer. */
-#define REPHONE_DMA_SCANOUT_SIZE PAGE_ALIGN(4352UL * 2340)
+#define REPHONE_DMA_SCANOUT_PITCH 4352UL
+#define REPHONE_DMA_SCANOUT_HEIGHT 2340
+#define REPHONE_DMA_SCANOUT_BYTES (REPHONE_DMA_SCANOUT_PITCH * REPHONE_DMA_SCANOUT_HEIGHT)
+#define REPHONE_DMA_SCANOUT_SIZE PAGE_ALIGN(REPHONE_DMA_SCANOUT_BYTES)
+
+static void rephone_dma_scanout_fill(u32 *row)
+{
+	static const u32 colors[] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff };
+	const unsigned int stride = REPHONE_DMA_SCANOUT_PITCH / sizeof(*row);
+	const unsigned int width = 1080;
+	const unsigned int band = width / ARRAY_SIZE(colors);
+	unsigned int i, y;
+
+	/* Write the WC buffer once, including row padding and the page tail. */
+	for (y = 0; y < REPHONE_DMA_SCANOUT_HEIGHT; y++) {
+		for (i = 0; i < ARRAY_SIZE(colors); i++)
+			memset32(row + i * band, colors[i], band);
+		memset32(row + width, 0, stride - width);
+		row += stride;
+	}
+	memset(row, 0, REPHONE_DMA_SCANOUT_SIZE - REPHONE_DMA_SCANOUT_BYTES);
+}
 
 static int rephone_dma_scanout_run(struct device *dev, struct rephone_dsi_native *test)
 {
@@ -8,10 +29,7 @@ static int rephone_dma_scanout_run(struct device *dev, struct rephone_dsi_native
 	struct device_node *node;
 	struct resource framebuffer;
 	dma_addr_t address;
-	unsigned int x, y;
 	bool translated = of_property_read_bool(dev->of_node, "gigaset,translated-dma-scanout-test");
-	static const u32 colors[] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff };
-	u32 *pixels;
 	int ret;
 
 	if (s->attempted)
@@ -76,11 +94,7 @@ static int rephone_dma_scanout_run(struct device *dev, struct rephone_dsi_native
 			goto free;
 		s->mapping_checked = true;
 	}
-	memset(s->cpu, 0, REPHONE_DMA_SCANOUT_SIZE);
-	pixels = s->cpu;
-	for (y = 0; y < 2340; y++)
-		for (x = 0; x < 1080; x++)
-			pixels[y * (4352 / 4) + x] = colors[x / 270];
+	rephone_dma_scanout_fill(s->cpu);
 	/* Complete WC writes before the first possible engine address write. */
 	wmb();
 	ret = rephone_dsi_scanout_transition(dev, test, &s->cycles[0], 0x7cfb0000,
