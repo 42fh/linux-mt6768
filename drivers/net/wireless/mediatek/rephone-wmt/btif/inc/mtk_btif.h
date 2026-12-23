@@ -33,6 +33,10 @@
 #define BTIF_PORT_NR 1
 #define BTIF_USER_NAME_MAX_LEN 32
 
+#ifndef BTIF_DBG_SUPPORT
+#define BTIF_DBG_SUPPORT 0
+#endif
+
 /*-------------Register Defination Start ---------------*/
 #if defined(CONFIG_MTK_GMO_RAM_OPTIMIZE)
 #define BTIF_RX_BUFFER_SIZE (1024 * 32)

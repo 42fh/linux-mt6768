@@ -115,9 +115,7 @@ int mtk_wcn_btif_open(char *p_owner, unsigned long *p_id)
 		p_new_user->enable = false;
 		p_new_user->p_btif = p_btif;
 		p_new_user->u_id = (unsigned long)p_new_user;
-		strscpy(p_new_user->u_name, p_owner,
-				sizeof(p_new_user->u_name));
-		p_new_user->u_name[sizeof(p_new_user->u_name) - 1] = '\0';
+		strscpy(p_new_user->u_name, p_owner);
 		BTIF_DBG_FUNC("owner name:%s, recorded name:%s\n",
 			       p_owner, p_new_user->u_name);
 
@@ -518,7 +516,7 @@ EXPORT_SYMBOL(mtk_wcn_btif_parser_wmt_evt);
 
 /**********End of Debug Purpose API declearation**********/
 
-int btif_open_no_id(void)
+static int btif_open_no_id(void)
 {
 	int i_ret = 0;
 	struct _mtk_btif_ *p_btif = &g_btif[0];
@@ -533,7 +531,7 @@ int btif_open_no_id(void)
 	return i_ret;
 }
 
-int btif_close_no_id(void)
+static int btif_close_no_id(void)
 {
 	int i_ret = 0;
 	struct _mtk_btif_ *p_btif = &g_btif[0];
@@ -547,7 +545,7 @@ int btif_close_no_id(void)
 	return i_ret;
 }
 
-int btif_write_no_id(const unsigned char *p_buf, unsigned int len)
+static int btif_write_no_id(const unsigned char *p_buf, unsigned int len)
 {
 	int i_ret = -1;
 	struct _mtk_btif_ *p_btif = &g_btif[0];
@@ -568,7 +566,7 @@ int btif_write_no_id(const unsigned char *p_buf, unsigned int len)
 	return i_ret;
 }
 
-int btif_dpidle_ctrl_no_id(enum _ENUM_BTIF_DPIDLE_ en_flag)
+static int btif_dpidle_ctrl_no_id(enum _ENUM_BTIF_DPIDLE_ en_flag)
 {
 	int i_ret = -1;
 	struct _mtk_btif_ *p_btif = &g_btif[0];
@@ -592,7 +590,7 @@ int btif_wakeup_consys_no_id(void)
 	return i_ret;
 }
 
-int btif_loopback_ctrl_no_id(enum _ENUM_BTIF_LPBK_MODE_ enable)
+static int btif_loopback_ctrl_no_id(enum _ENUM_BTIF_LPBK_MODE_ enable)
 {
 	int i_ret = -1;
 	struct _mtk_btif_ *p_btif = &g_btif[0];
@@ -603,7 +601,7 @@ int btif_loopback_ctrl_no_id(enum _ENUM_BTIF_LPBK_MODE_ enable)
 	return i_ret;
 }
 
-int btif_dbg_ctrl_no_id(enum _ENUM_BTIF_DBG_ID_ flag)
+static int btif_dbg_ctrl_no_id(enum _ENUM_BTIF_DBG_ID_ flag)
 {
 	int i_ret = -1;
 	struct _mtk_btif_ *p_btif = &g_btif[0];
