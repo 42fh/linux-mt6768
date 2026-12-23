@@ -173,6 +173,19 @@ static inline void video_put(struct video_device *vdev)
 	put_device(&vdev->dev);
 }
 
+static void video_unregister_media_controller(struct video_device *vdev)
+{
+#if defined(CONFIG_MEDIA_CONTROLLER)
+	if (!vdev->v4l2_dev->mdev || vdev->vfl_dir == VFL_DIR_M2M)
+		return;
+
+	media_devnode_remove(vdev->intf_devnode);
+	vdev->intf_devnode = NULL;
+	if (vdev->entity.function != MEDIA_ENT_F_UNKNOWN)
+		media_device_unregister_entity(&vdev->entity);
+#endif
+}
+
 /* Called when the last user of the video device exits. */
 static void v4l2_device_release(struct device *cd)
 {
@@ -200,14 +213,7 @@ static void v4l2_device_release(struct device *cd)
 
 	mutex_unlock(&videodev_lock);
 
-#if defined(CONFIG_MEDIA_CONTROLLER)
-	if (v4l2_dev->mdev && vdev->vfl_dir != VFL_DIR_M2M) {
-		/* Remove interfaces and interface links */
-		media_devnode_remove(vdev->intf_devnode);
-		if (vdev->entity.function != MEDIA_ENT_F_UNKNOWN)
-			media_device_unregister_entity(&vdev->entity);
-	}
-#endif
+	video_unregister_media_controller(vdev);
 
 	/* Do not call v4l2_device_put if there is no release callback set.
 	 * Drivers that have no v4l2_device release callback might free the
@@ -895,8 +901,7 @@ static int video_register_media_controller(struct video_device *vdev)
 					      MEDIA_LNK_FL_ENABLED |
 					      MEDIA_LNK_FL_IMMUTABLE);
 		if (!link) {
-			media_devnode_remove(vdev->intf_devnode);
-			media_device_unregister_entity(&vdev->entity);
+			video_unregister_media_controller(vdev);
 			return -ENOMEM;
 		}
 	}
@@ -1067,14 +1072,29 @@ int __video_register_device(struct video_device *vdev,
 		goto cleanup;
 	}
 
-	/* Part 4: register the device with sysfs */
+	/* Part 4: Register the media graph before publishing the device. */
 	vdev->dev.class = &video_class;
 	vdev->dev.devt = MKDEV(VIDEO_MAJOR, vdev->minor);
 	vdev->dev.parent = vdev->dev_parent;
-	dev_set_name(&vdev->dev, "%s%d", name_base, vdev->num);
 	mutex_lock(&videodev_lock);
+	ret = video_register_media_controller(vdev);
+	if (ret < 0) {
+		mutex_unlock(&videodev_lock);
+		goto cleanup;
+	}
+
+	/* Part 5: Register the device with sysfs. */
+	ret = dev_set_name(&vdev->dev, "%s%d", name_base, vdev->num);
+	if (ret < 0) {
+		video_unregister_media_controller(vdev);
+		mutex_unlock(&videodev_lock);
+		goto cleanup;
+	}
+
 	ret = device_register(&vdev->dev);
 	if (ret < 0) {
+		video_unregister_media_controller(vdev);
+
 		/*
 		 * We should do a put_device() here, but the problem is that
 		 * the V4L2 API expects drivers to call video_device_release()
@@ -1103,9 +1123,6 @@ int __video_register_device(struct video_device *vdev,
 
 	/* Increase v4l2_device refcount */
 	v4l2_device_get(vdev->v4l2_dev);
-
-	/* Part 5: Register the entity. */
-	ret = video_register_media_controller(vdev);
 
 	/* Part 6: Activate this minor. The char device can now be used. */
 	set_bit(V4L2_FL_REGISTERED, &vdev->flags);
