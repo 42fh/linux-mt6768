@@ -19,14 +19,31 @@ properties:
   '#size-cells':
     const: 0
 
-patternProperties:
-  '^led@[0-2]$':
+  led@0:
+    $ref: '#/$defs/led'
+    properties:
+      reg:
+        const: 0
+
+  led@1:
+    $ref: '#/$defs/led'
+    properties:
+      reg:
+        const: 1
+
+  led@2:
+    $ref: '#/$defs/led'
+    properties:
+      reg:
+        const: 2
+
+$defs:
+  led:
     type: object
     $ref: common.yaml#
     unevaluatedProperties: false
     properties:
-      reg:
-        maximum: 2
+      reg: true
       max-brightness:
         minimum: 1
         maximum: 255
