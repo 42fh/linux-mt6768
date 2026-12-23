@@ -1027,15 +1027,16 @@ static ssize_t aw881xx_monitor_store(struct device *dev,
 	if (ret < 0)
 		return ret;
 
-	mutex_lock(&aw881xx->lock);
-	if (aw881xx->monitor.monitor_cfg.monitor_switch == databuf[0]) {
-		mutex_unlock(&aw881xx->lock);
+	guard(mutex)(&aw881xx->lock);
+	if (!aw881xx->initialized)
+		return -EAGAIN;
+	if (aw881xx->monitor.monitor_cfg.monitor_switch == databuf[0])
 		return count;
-	}
+
+	aw881xx_monitor_stop(&aw881xx->monitor);
 	aw881xx->monitor.monitor_cfg.monitor_switch = databuf[0];
-	if (databuf[0])
+	if (databuf[0] && aw881xx->status == AW881XX_PW_ON)
 		aw881xx_monitor_start(&aw881xx->monitor);
-	mutex_unlock(&aw881xx->lock);
 
 	return count;
 }
@@ -1071,14 +1072,20 @@ static ssize_t aw881xx_monitor_update_store(struct device *dev,
 	aw_dev_info(aw881xx->dev, "%s:monitor update = %d\n",
 			__func__, update);
 
-	if (update) {
-		aw881xx_monitor_stop(monitor);
-		aw_monitor_free_firmware(&aw881xx->monitor);
-		ret = aw_monitor_real_time_update_cfg(aw881xx);
-		if (ret < 0)
-			return ret;
+	if (!update)
+		return count;
+
+	guard(mutex)(&aw881xx->lock);
+	if (!aw881xx->initialized)
+		return -EAGAIN;
+
+	aw881xx_monitor_stop(monitor);
+	aw_monitor_free_firmware(monitor);
+	ret = aw_monitor_real_time_update_cfg(aw881xx);
+	if (ret < 0)
+		return ret;
+	if (aw881xx->status == AW881XX_PW_ON)
 		aw881xx_monitor_start(monitor);
-	}
 
 	return count;
 }

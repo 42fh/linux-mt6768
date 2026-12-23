@@ -1611,9 +1611,14 @@ static void aw881xx_stop_untimed(struct aw881xx *aw881xx)
 
 static void aw881xx_stop(struct aw881xx *aw881xx)
 {
- u64 started = ktime_get_ns();
- aw881xx_stop_untimed(aw881xx);
- aw881xx_record_timing(aw881xx, 5, started);
+	u64 started;
+
+	if (aw881xx->fw_status != AW881XX_FW_OK || !aw881xx->prof_info.count)
+		return;
+
+	started = ktime_get_ns();
+	aw881xx_stop_untimed(aw881xx);
+	aw881xx_record_timing(aw881xx, 5, started);
 }
 
 static int aw881xx_prof_update(struct aw881xx *aw881xx)
@@ -3367,13 +3372,20 @@ static ssize_t aw881xx_dsp_store(struct device *dev,
 
 	aw_dev_dbg(aw881xx->dev, "%s: value=%d\n", __func__, val);
 
-	if (val) {
-		cancel_delayed_work_sync(&aw881xx->start_work);
+	if (!val)
+		return count;
 
-		mutex_lock(&aw881xx->lock);
-		aw881xx_ui_update_dsp(aw881xx);
-		mutex_unlock(&aw881xx->lock);
-	}
+	guard(mutex)(&aw881xx->lock);
+	if (!aw881xx->initialized)
+		return -EAGAIN;
+	if (!aw881xx->allow_pw || !aw881xx->dapm_powered || !aw881xx->pstream)
+		return -EBUSY;
+
+	/* The startup worker checks the same gates under this lock. */
+	cancel_delayed_work(&aw881xx->start_work);
+	ret = aw881xx_ui_update_dsp(aw881xx);
+	if (ret)
+		return ret;
 
 	return count;
 }
