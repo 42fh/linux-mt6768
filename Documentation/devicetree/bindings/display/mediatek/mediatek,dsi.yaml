@@ -24,13 +24,25 @@ allOf:
           contains:
             const: mediatek,mt6768-dsi
     then:
-      properties:
-        clocks:
-          minItems: 3
-          maxItems: 5
-        clock-names:
-          minItems: 3
-          maxItems: 5
+      # Each optional gate must have a matching clock name.
+      oneOf:
+        - properties:
+            clocks:
+              maxItems: 3
+            clock-names:
+              maxItems: 3
+        - properties:
+            clocks:
+              minItems: 4
+              maxItems: 4
+            clock-names:
+              minItems: 4
+              maxItems: 4
+        - properties:
+            clocks:
+              minItems: 5
+            clock-names:
+              minItems: 5
     else:
       properties:
         clocks:
@@ -154,20 +166,21 @@ examples:
         #address-cells = <2>;
         #size-cells = <2>;
 
-        dsi0: dsi@14014000 {
+        dsi@14014000 {
             compatible = "mediatek,mt8183-dsi";
             reg = <0 0x14014000 0 0x1000>;
             interrupts = <GIC_SPI 236 IRQ_TYPE_LEVEL_LOW>;
             power-domains = <&spm MT8183_POWER_DOMAIN_DISP>;
             clocks = <&mmsys CLK_MM_DSI0_MM>,
-                <&mmsys CLK_MM_DSI0_IF>,
-                <&mipi_tx0>;
+                     <&mmsys CLK_MM_DSI0_IF>,
+                     <&mipi_tx0>;
             clock-names = "engine", "digital", "hs";
             resets = <&mmsys MT8183_MMSYS_SW0_RST_B_DISP_DSI0>;
             phys = <&mipi_tx0>;
             phy-names = "dphy";
+
             port {
-                dsi0_out: endpoint {
+                endpoint {
                     remote-endpoint = <&panel_in>;
                 };
             };
