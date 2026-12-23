@@ -617,7 +617,6 @@ int __must_check media_device_register_entity(struct media_device *mdev,
 
 	/* Warn if we apparently re-register an entity */
 	WARN_ON(entity->graph_obj.mdev != NULL);
-	entity->graph_obj.mdev = mdev;
 	INIT_LIST_HEAD(&entity->links);
 	entity->num_links = 0;
 	entity->num_backlinks = 0;
