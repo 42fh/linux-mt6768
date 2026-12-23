@@ -1614,24 +1614,13 @@ static int aw881xx_prof_update(struct aw881xx *aw881xx)
  ******************************************************/
 static const DECLARE_TLV_DB_SCALE(digital_gain, -9000, 50, 0);
 
-struct soc_mixer_control aw881xx_mixer = {
-	.reg = AW881XX_REG_HAGCCFG7,
-	.shift = AW881XX_VOL_REG_SHIFT,
-	.min = 0,
-	.max = AW_FADE_OUT_TARGET_VOL,
-};
-
 static int aw881xx_volume_info(struct snd_kcontrol *kcontrol,
-					struct snd_ctl_elem_info *uinfo)
+			       struct snd_ctl_elem_info *uinfo)
 {
-	struct soc_mixer_control *mc =
-		(struct soc_mixer_control *)kcontrol->private_value;
-
-	/* set kcontrol info */
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
 	uinfo->count = 1;
 	uinfo->value.integer.min = 0;
-	uinfo->value.integer.max = mc->max - mc->min;
+	uinfo->value.integer.max = AW_FADE_OUT_TARGET_VOL;
 
 	return 0;
 }
@@ -1701,7 +1690,6 @@ static const struct snd_kcontrol_new aw881xx_volume = {
 	.info = aw881xx_volume_info,
 	.get = aw881xx_volume_get,
 	.put = aw881xx_volume_put,
-	.private_value = (unsigned long)&aw881xx_mixer,
 };
 
 static int aw881xx_profile_info(struct snd_kcontrol *kcontrol,
