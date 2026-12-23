@@ -122,7 +122,6 @@ static void aw_unregister_component(struct device *dev)
 static const struct aw_componet_codec_ops aw_componet_codec_ops = {
 	.aw_snd_soc_kcontrol_codec = aw_kcontrol_component,
 	.aw_snd_soc_codec_get_drvdata = snd_soc_component_get_drvdata,
-	.aw_snd_soc_add_codec_controls = snd_soc_add_component_controls,
 	.aw_snd_soc_unregister_codec = aw_unregister_component,
 	.aw_snd_soc_register_codec = aw_register_component,
 };
@@ -130,7 +129,6 @@ static const struct aw_componet_codec_ops aw_componet_codec_ops = {
 static const struct aw_componet_codec_ops aw_componet_codec_ops = {
 	.aw_snd_soc_kcontrol_codec = snd_soc_kcontrol_codec,
 	.aw_snd_soc_codec_get_drvdata = snd_soc_codec_get_drvdata,
-	.aw_snd_soc_add_codec_controls = snd_soc_add_codec_controls,
 	.aw_snd_soc_unregister_codec = snd_soc_unregister_codec,
 	.aw_snd_soc_register_codec = snd_soc_register_codec,
 };
@@ -1738,7 +1736,7 @@ out:
 	return ret;
 }
 
-static struct snd_kcontrol_new aw881xx_volume = {
+static const struct snd_kcontrol_new aw881xx_volume = {
 	.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
 	.name = "Speaker Playback Volume",
 	.access = SNDRV_CTL_ELEM_ACCESS_TLV_READ |
@@ -1749,30 +1747,6 @@ static struct snd_kcontrol_new aw881xx_volume = {
 	.put = aw881xx_volume_put,
 	.private_value = (unsigned long)&aw881xx_mixer,
 };
-
-static int aw881xx_dynamic_create_volume_control(struct aw881xx *aw881xx)
-{
-	struct snd_kcontrol_new *dst_control = NULL;
-	char temp_buf[64] = { 0 };
-
-	dst_control = devm_kzalloc(aw881xx->dev, sizeof(struct snd_kcontrol_new),
-				GFP_KERNEL);
-	if (dst_control == NULL) {
-		aw_dev_err(aw881xx->dev, "%s:devm_kzalloc faild\n", __func__);
-		return -ENOMEM;
-	}
-
-	memcpy(dst_control, &aw881xx_volume, sizeof(struct snd_kcontrol_new));
-
-	snprintf(temp_buf, sizeof(temp_buf), "Speaker Playback Volume");
-	dst_control->name = aw881xx_devm_kstrdup(aw881xx->dev, temp_buf);
-	if (dst_control->name == NULL)
-		return -ENOMEM;
-
-	aw_componet_codec_ops.aw_snd_soc_add_codec_controls(aw881xx->codec,
-							dst_control, 1);
-	return 0;
-}
 
 static int aw881xx_profile_info(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_info *uinfo)
@@ -1895,66 +1869,33 @@ static int aw881xx_switch_set(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
-static int aw881xx_dynamic_create_common_controls(struct aw881xx *aw881xx)
+static int aw881xx_dynamic_create_controls(struct aw881xx *aw)
 {
-	struct snd_kcontrol_new *aw881xx_dev_control = NULL;
-	char *kctl_name = NULL;
-
-	aw881xx_dev_control = devm_kzalloc(aw881xx->codec->dev,
-				sizeof(struct snd_kcontrol_new) * AW_CONTROL_NUM,
-				GFP_KERNEL);
-	if (aw881xx_dev_control == NULL) {
-		aw_dev_err(aw881xx->dev, "%s: kcontrol malloc failed!\n", __func__);
-		return -ENOMEM;
-	}
-
-	kctl_name = devm_kzalloc(aw881xx->codec->dev, AW_NAME_BUF_MAX, GFP_KERNEL);
-	if (!kctl_name)
-		return -ENOMEM;
-
-	snprintf(kctl_name, AW_NAME_BUF_MAX, "aw_dev_%d_prof", aw881xx->channel);
-
-	aw881xx_dev_control[0].name = kctl_name;
-	aw881xx_dev_control[0].iface = SNDRV_CTL_ELEM_IFACE_MIXER;
-	aw881xx_dev_control[0].info = aw881xx_profile_info;
-	aw881xx_dev_control[0].get = aw881xx_profile_get;
-	aw881xx_dev_control[0].put = aw881xx_profile_set;
-
-	kctl_name = devm_kzalloc(aw881xx->codec->dev, AW_NAME_BUF_MAX, GFP_KERNEL);
-	if (!kctl_name)
-		return -ENOMEM;
-
-	snprintf(kctl_name, AW_NAME_BUF_MAX, "aw_dev_%d_switch", aw881xx->channel);
-
-	aw881xx_dev_control[1].name = kctl_name;
-	aw881xx_dev_control[1].iface = SNDRV_CTL_ELEM_IFACE_MIXER;
-	aw881xx_dev_control[1].info = aw881xx_switch_info;
-	aw881xx_dev_control[1].get = aw881xx_switch_get;
-	aw881xx_dev_control[1].put = aw881xx_switch_set;
-
-	aw_componet_codec_ops.aw_snd_soc_add_codec_controls(aw881xx->codec,
-					aw881xx_dev_control, AW_CONTROL_NUM);
-
-	return 0;
-}
-
-static int aw881xx_dynamic_create_controls(struct aw881xx *aw881xx)
-{
+	char profile[AW_NAME_BUF_MAX], power[AW_NAME_BUF_MAX];
+	struct snd_kcontrol_new controls[] = {
+		{
+			.name = profile,
+			.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+			.info = aw881xx_profile_info,
+			.get = aw881xx_profile_get,
+			.put = aw881xx_profile_set,
+		}, {
+			.name = power,
+			.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+			.info = aw881xx_switch_info,
+			.get = aw881xx_switch_get,
+			.put = aw881xx_switch_set,
+		},
+	};
 	int ret;
 
-	ret = aw881xx_dynamic_create_common_controls(aw881xx);
-	if (ret < 0) {
-		aw_dev_err(aw881xx->dev, "%s: create common control failed!\n", __func__);
+	snprintf(profile, sizeof(profile), "aw_dev_%d_prof", aw->channel);
+	snprintf(power, sizeof(power), "aw_dev_%d_switch", aw->channel);
+	ret = snd_soc_add_component_controls(aw->codec, controls, ARRAY_SIZE(controls));
+	if (ret)
 		return ret;
-	}
 
-	ret = aw881xx_dynamic_create_volume_control(aw881xx);
-	if (ret < 0) {
-		aw_dev_err(aw881xx->dev, "%s: create volume control failed!\n", __func__);
-		return ret;
-	}
-
-	return 0;
+	return snd_soc_add_component_controls(aw->codec, &aw881xx_volume, 1);
 }
 
 static int aw881xx_get_fade_in_time(struct snd_kcontrol *kcontrol,
@@ -2026,18 +1967,6 @@ static struct snd_kcontrol_new aw881xx_controls[] = {
 	SOC_SINGLE_EXT("aw881xx_fadeout_us", 0, 0, 1000000, 0,
 		aw881xx_get_fade_out_time, aw881xx_set_fade_out_time),
 };
-
-static void aw881xx_add_codec_controls(struct aw881xx *aw881xx)
-{
-	aw_dev_info(aw881xx->dev, "%s:enter\n", __func__);
-
-	if (aw881xx->channel == 0) {
-		aw_componet_codec_ops.aw_snd_soc_add_codec_controls(aw881xx->codec,
-					aw881xx_controls, ARRAY_SIZE(aw881xx_controls));
-	}
-}
-
-
 
 /******************************************************
  *
@@ -2664,17 +2593,15 @@ static void aw881xx_chip_profile_loaded(const struct firmware *cont, void *conte
 	ret = aw881xx_device_init(aw881xx, aw_cfg);
 	WRITE_ONCE(aw881xx->init_finished_ns, ktime_get_ns());
 	aw881xx_record_timing(aw881xx, 3, aw881xx->init_started_ns);
-	WRITE_ONCE(aw881xx->initialization_error, ret);
-	smp_store_release(&aw881xx->initialized, !ret);
 	mutex_unlock(&aw881xx->lock);
 
-	if (ret < 0) {
-		aw_dev_info(aw881xx->dev, "%s:dev init failed\n", __func__);
-		return;
-	}
-
 	/* ALSA control callbacks take aw881xx->lock under controls_rwsem. */
-	aw881xx_dynamic_create_controls(aw881xx);
+	if (!ret)
+		ret = aw881xx_dynamic_create_controls(aw881xx);
+
+	WRITE_ONCE(aw881xx->initialization_error, ret);
+	/* Publish both hardware and control setup to the PCM startup path. */
+	smp_store_release(&aw881xx->initialized, !ret);
 }
 
 static int aw881xx_load_chip_profile(struct aw881xx *aw881xx)
@@ -2752,52 +2679,27 @@ static const struct snd_soc_dapm_route aw881xx_audio_map[] = {
 };
 
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 2, 0)
-static struct snd_soc_dapm_context *snd_soc_codec_get_dapm(struct snd_soc_codec *codec)
+static int aw881xx_codec_probe(struct snd_soc_component *component)
 {
-	return &codec->dapm;
-}
-#endif
+	struct aw881xx *aw = snd_soc_component_get_drvdata(component);
+	int ret;
 
-static int aw881xx_add_widgets(struct aw881xx *aw881xx)
-{
-    struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(aw881xx->codec);
-    int ret;
-
-    ret = snd_soc_dapm_new_controls(dapm, aw881xx_dapm_widgets,
-                                     ARRAY_SIZE(aw881xx_dapm_widgets));
-    if (ret)
-        return ret;
-    return snd_soc_dapm_add_routes(dapm, aw881xx_audio_map,
-                                      ARRAY_SIZE(aw881xx_audio_map));
-}
-
-static int aw881xx_codec_probe(aw_snd_soc_codec_t *codec)
-{
-	struct aw881xx *aw881xx =
-		aw_componet_codec_ops.aw_snd_soc_codec_get_drvdata(codec);
-
-	aw_dev_info(aw881xx->dev, "%s: enter\n", __func__);
-
-	aw881xx->codec = codec;
-
-	aw881xx->work_queue = create_singlethread_workqueue("aw881xx");
-	if (aw881xx->work_queue == NULL) {
-		aw_dev_err(aw881xx->dev, "%s:create workqueue failed!\n",
-			__func__);
-		return -EINVAL;
+	if (!aw->channel) {
+		ret = snd_soc_add_component_controls(component, aw881xx_controls,
+						     ARRAY_SIZE(aw881xx_controls));
+		if (ret)
+			return ret;
 	}
-	INIT_DELAYED_WORK(&aw881xx->start_work, aw881xx_startup_work);
-	INIT_DELAYED_WORK(&aw881xx->load_fw_work, aw881xx_load_fw_work);
 
-	aw881xx_add_codec_controls(aw881xx);
-	aw881xx_add_widgets(aw881xx);
+	aw->work_queue = create_singlethread_workqueue("aw881xx");
+	if (!aw->work_queue)
+		return -ENOMEM;
 
-	queue_delayed_work(aw881xx->work_queue,
-			&aw881xx->load_fw_work,
-			msecs_to_jiffies(AW_LOAD_BIN_TIME_MS));
-
-	aw_dev_info(aw881xx->dev, "%s: exit\n", __func__);
+	aw->codec = component;
+	INIT_DELAYED_WORK(&aw->start_work, aw881xx_startup_work);
+	INIT_DELAYED_WORK(&aw->load_fw_work, aw881xx_load_fw_work);
+	queue_delayed_work(aw->work_queue, &aw->load_fw_work,
+			   msecs_to_jiffies(AW_LOAD_BIN_TIME_MS));
 
 	return 0;
 }
@@ -2875,7 +2777,11 @@ static int aw881xx_codec_write(aw_snd_soc_codec_t *codec,
 }
 
 #ifdef AW_KERNEL_VER_OVER_4_19_1
-static struct snd_soc_component_driver soc_codec_dev_aw881xx = {
+static const struct snd_soc_component_driver soc_codec_dev_aw881xx = {
+	.dapm_widgets = aw881xx_dapm_widgets,
+	.num_dapm_widgets = ARRAY_SIZE(aw881xx_dapm_widgets),
+	.dapm_routes = aw881xx_audio_map,
+	.num_dapm_routes = ARRAY_SIZE(aw881xx_audio_map),
 	.probe = aw881xx_codec_probe,
 	.remove = aw881xx_codec_remove,
 	.read = aw881xx_codec_read,

@@ -121,7 +121,6 @@ enum {
 #define AW_VOLUME_STEP_DB		(6 * 2)
 
 
-#define AW_CONTROL_NUM			(2)
 #define AW_LOAD_BIN_TIME_MS		(1000)
 
 /********************************************
@@ -162,9 +161,6 @@ typedef struct snd_soc_codec_driver aw_snd_soc_codec_driver_t;
 struct aw_componet_codec_ops {
 	aw_snd_soc_codec_t *(*aw_snd_soc_kcontrol_codec)(struct snd_kcontrol *kcontrol);
 	void *(*aw_snd_soc_codec_get_drvdata)(aw_snd_soc_codec_t *codec);
-	int (*aw_snd_soc_add_codec_controls)(aw_snd_soc_codec_t *codec,
-		const struct snd_kcontrol_new *controls,
-		unsigned int num_controls);
 	void (*aw_snd_soc_unregister_codec)(struct device *dev);
 	int (*aw_snd_soc_register_codec)(struct device *dev,
 			const aw_snd_soc_codec_driver_t *codec_drv,
