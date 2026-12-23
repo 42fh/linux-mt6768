@@ -86,6 +86,13 @@ struct mt6768_buffer {
 	struct vb2_v4l2_buffer vb;
 	struct list_head list;
 };
+
+static const u32 sen_offsets[] = {
+	0, 8, 0x10, 0x20, 0xd00, 0xd04, 0xd2c, 0xd3c, 0x2200, 0x2204,
+	0x2600, 0x2604, 0x2614, 0x2824, 0x2a00, 0x2a08, 0x2a0c, 0x2a18,
+	0x2a20, 0x2a40, 0x2a74, 0x2ae8, 0x2b20,
+};
+
 struct mt6768_camera {
 	struct device *dev;
 	void __iomem *cam, *sen;
@@ -112,13 +119,9 @@ struct mt6768_camera {
 	u64 sof_time;
 	u32 sequence, special_saved, dma_control_saved;
 	bool running, media_registered, suspending;
-	u32 sen_saved[24];
+	u32 sen_saved[ARRAY_SIZE(sen_offsets)];
 };
-static const u32 sen_offsets[] = {
-	0, 8, 0x10, 0x20, 0xd00, 0xd04, 0xd2c, 0xd3c, 0x2200, 0x2204,
-	0x2600, 0x2604, 0x2614, 0x2824, 0x2a00, 0x2a08, 0x2a0c, 0x2a18,
-	0x2a20, 0x2a40, 0x2a74, 0x2ae8, 0x2b20,
-};
+
 static unsigned int cam_size(const struct mt6768_camera *cam)
 {
 	const struct mt6768_mode *mode = &cam_modes[cam->selected];
@@ -131,18 +134,29 @@ static unsigned int sink_pad(unsigned int input)
 	return input ? input + 1 : 0;
 }
 
-static u32 sen_reg(const struct mt6768_camera *cam, u32 reg)
+static u32 sen_reg(unsigned int input, u32 reg)
 {
 	if (reg >= 0x2200)
-		return reg - 0x2000 + cam_banks[cam->selected];
+		return reg - 0x2000 + cam_banks[input];
 	if (reg == 0x20)
-		return 0x1c + 4 * cam_ports[cam->selected];
+		return 0x1c + 4 * cam_ports[input];
 	return reg;
+}
+
+static bool cam_seninf_fits(unsigned int input, resource_size_t size)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(sen_offsets); i++)
+		if (sen_reg(input, sen_offsets[i]) + sizeof(u32) > size)
+			return false;
+
+	return true;
 }
 
 static void sen_update(struct mt6768_camera *cam, u32 reg, u32 mask, u32 val)
 {
-	reg = sen_reg(cam, reg);
+	reg = sen_reg(cam->selected, reg);
 	writel((readl(cam->sen + reg) & ~mask) | (val & mask), cam->sen + reg);
 }
 static int cam_reset(struct mt6768_camera *cam)
@@ -164,26 +178,26 @@ static void cam_configure(struct mt6768_camera *cam, dma_addr_t initial)
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(sen_offsets); i++)
-		cam->sen_saved[i] = readl(cam->sen + sen_reg(cam, sen_offsets[i]));
+		cam->sen_saved[i] = readl(cam->sen + sen_reg(cam->selected, sen_offsets[i]));
 	sen_update(cam, 0, BIT(31) | BIT(10) | BIT(11) | pclk, BIT(10) | BIT(11) | pclk);
 	sen_update(cam, 0x20, BIT(31) | BIT(0) | GENMASK(10, 8), BIT(31) | (2 << 8));
-	writel(0, cam->sen + sen_reg(cam, 0x2600));
-	writel(1, cam->sen + sen_reg(cam, 0x2604));
-	writel(1, cam->sen + sen_reg(cam, 0x2614));
+	writel(0, cam->sen + sen_reg(cam->selected, 0x2600));
+	writel(1, cam->sen + sen_reg(cam->selected, 0x2604));
+	writel(1, cam->sen + sen_reg(cam->selected, 0x2614));
 	/* Program the data-lane order supplied by this receiver endpoint. */
 	sen_update(cam, 0x2824, 0xff000000, cam->inputs[cam->selected].lane_mux);
 	sen_update(cam, 0x2200, BIT(0) | GENMASK(14, 12) | GENMASK(30, 28), 1);
 	sen_update(cam, 0x2204, BIT(1) | BIT(5) | BIT(6), BIT(6));
-	writel(BIT(7), cam->sen + sen_reg(cam, 0x2a0c));
+	writel(BIT(7), cam->sen + sen_reg(cam->selected, 0x2a0c));
 	sen_update(cam, 0x2a08, 0xff00, 0x1500);
 	sen_update(cam, 0x2a00, GENMASK(4, 0) | BIT(16) | BIT(27) | BIT(7) | BIT(25),
 		   GENMASK(4, 0) | BIT(16) | BIT(25));
 	sen_update(cam, 0x2a74, GENMASK(2, 0) | BIT(10) | BIT(11), 3);
 	sen_update(cam, 0x2ae8, GENMASK(10, 0), 0);
-	writel(0x001dff00, cam->sen + sen_reg(cam, 0x2b20));
+	writel(0x001dff00, cam->sen + sen_reg(cam->selected, 0x2b20));
 	sen_update(cam, 0x2a40, 0xff, 8);
 	sen_update(cam, 0x2a18, BIT(31) | 0xff, BIT(31) | 0x1a);
-	writel(0xfffffffe, cam->sen + sen_reg(cam, 0x2a20));
+	writel(0xfffffffe, cam->sen + sen_reg(cam->selected, 0x2a20));
 	sen_update(cam, 0x2200, BIT(7), BIT(7));
 	udelay(1);
 	sen_update(cam, 0x2200, BIT(7), 0);
@@ -235,7 +249,7 @@ static void cam_restore_seninf(struct mt6768_camera *cam)
 	sen_update(cam, 0x2a00, GENMASK(4, 0), 0);
 	sen_update(cam, 0x2200, BIT(0), 0);
 	for (i = 0; i < ARRAY_SIZE(sen_offsets); i++)
-		writel(cam->sen_saved[i], cam->sen + sen_reg(cam, sen_offsets[i]));
+		writel(cam->sen_saved[i], cam->sen + sen_reg(cam->selected, sen_offsets[i]));
 }
 /* Called with cam->lock held. Always supply a valid target, including starvation. */
 static void cam_arm_next(struct mt6768_camera *cam)
@@ -795,7 +809,7 @@ static int cam_lane_mux(const struct v4l2_mbus_config_mipi_csi2 *bus, u32 *mux)
 	return 0;
 }
 
-static int cam_parse_inputs(struct mt6768_camera *cam)
+static int cam_parse_inputs(struct mt6768_camera *cam, resource_size_t sen_size)
 {
 	static const char * const phy_names[] = { "csi", "csi0", "csi2" };
 	struct device *dev = cam->dev;
@@ -815,6 +829,12 @@ static int cam_parse_inputs(struct mt6768_camera *cam)
 		index = ep.base.port;
 		if (index >= CAM_INPUTS || cam->inputs[index].phy) {
 			ret = -EINVAL;
+			goto put_endpoint;
+		}
+
+		if (!cam_seninf_fits(index, sen_size)) {
+			ret = dev_err_probe(dev, -EINVAL,
+					    "SENINF resource too small for input %u\n", index);
 			goto put_endpoint;
 		}
 
@@ -852,8 +872,9 @@ put_endpoint:
 static int cam_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	unsigned int i;
 	struct mt6768_camera *cam;
+	struct resource *res;
+	unsigned int i;
 	int ret;
 
 	cam = kzalloc_obj(*cam);
@@ -864,12 +885,17 @@ static int cam_probe(struct platform_device *pdev)
 	mutex_init(&cam->mutex);
 	spin_lock_init(&cam->lock);
 	INIT_LIST_HEAD(&cam->pending);
-	cam->cam = devm_platform_ioremap_resource(pdev, 0);
+	cam->cam = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(cam->cam)) {
 		ret = PTR_ERR(cam->cam);
 		goto free_cam;
 	}
-	cam->sen = devm_platform_ioremap_resource(pdev, 1);
+	if (resource_size(res) < CAM_FRAME_HEADER_EN + sizeof(u32)) {
+		ret = dev_err_probe(dev, -EINVAL, "CAMSV resource too small\n");
+		goto free_cam;
+	}
+
+	cam->sen = devm_platform_get_and_ioremap_resource(pdev, 1, &res);
 	if (IS_ERR(cam->sen)) {
 		ret = PTR_ERR(cam->sen);
 		goto free_cam;
@@ -959,7 +985,7 @@ static int cam_probe(struct platform_device *pdev)
 	video_set_drvdata(&cam->video, cam);
 	v4l2_async_nf_init(&cam->notifier, &cam->v4l2);
 	cam->notifier.ops = &cam_notify_ops;
-	ret = cam_parse_inputs(cam);
+	ret = cam_parse_inputs(cam, resource_size(res));
 	if (ret)
 		goto cleanup_notifier;
 
