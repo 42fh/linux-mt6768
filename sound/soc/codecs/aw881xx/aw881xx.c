@@ -535,9 +535,10 @@ int aw881xx_get_volume(struct aw881xx *aw881xx, uint32_t *value)
 
 static void aw881xx_fade_in(struct aw881xx *aw881xx)
 {
+	unsigned int delay = READ_ONCE(g_fade_in_time);
 	int i = 0;
 
-	if (!aw881xx->fade_en || g_fade_step == 0 || g_fade_in_time == 0) {
+	if (!aw881xx->fade_en || g_fade_step == 0 || delay == 0) {
 		aw881xx_set_volume(aw881xx, aw881xx->db_offset);
 		return;
 	}
@@ -548,7 +549,7 @@ static void aw881xx_fade_in(struct aw881xx *aw881xx)
 			i = (int32_t)aw881xx->db_offset;
 
 		aw881xx_set_volume(aw881xx, i);
-		usleep_range(g_fade_in_time, g_fade_in_time + 10);
+		usleep_range(delay, delay + 10);
 	}
 
 	if (i != (int32_t)aw881xx->db_offset)
@@ -558,6 +559,7 @@ static void aw881xx_fade_in(struct aw881xx *aw881xx)
 
 static void aw881xx_fade_out(struct aw881xx *aw881xx)
 {
+	unsigned int delay = READ_ONCE(g_fade_out_time);
 	int i = 0;
 	unsigned start_volume = 0;
 
@@ -568,7 +570,7 @@ static void aw881xx_fade_out(struct aw881xx *aw881xx)
 	    start_volume >= AW_FADE_OUT_TARGET_VOL)
 		return;
 
-	if (g_fade_step == 0 || g_fade_out_time == 0) {
+	if (g_fade_step == 0 || delay == 0) {
 		aw881xx_set_volume(aw881xx, AW_FADE_OUT_TARGET_VOL);
 		return;
 	}
@@ -578,11 +580,11 @@ static void aw881xx_fade_out(struct aw881xx *aw881xx)
 			i = (int32_t)AW_FADE_OUT_TARGET_VOL;
 
 		aw881xx_set_volume(aw881xx, i);
-		usleep_range(g_fade_out_time, g_fade_out_time + 10);
+		usleep_range(delay, delay + 10);
 	}
 	if (i != AW_FADE_OUT_TARGET_VOL) {
 		aw881xx_set_volume(aw881xx, AW_FADE_OUT_TARGET_VOL);
-		usleep_range(g_fade_out_time, g_fade_out_time + 10);
+		usleep_range(delay, delay + 10);
 	}
 }
 
@@ -1852,68 +1854,47 @@ static int aw881xx_dynamic_create_controls(struct aw881xx *aw)
 	return snd_soc_add_component_controls(aw->codec, &aw881xx_volume, 1);
 }
 
-static int aw881xx_get_fade_in_time(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol)
+static int aw881xx_set_fade_time(struct snd_kcontrol *kcontrol,
+				 struct snd_ctl_elem_value *ucontrol,
+				 unsigned int *delay)
 {
-	ucontrol->value.integer.value[0] = g_fade_in_time;
+	struct soc_mixer_control *mc = (void *)kcontrol->private_value;
+	long value = ucontrol->value.integer.value[0];
 
-	pr_debug("%s:step time %ld\n", __func__,
-			ucontrol->value.integer.value[0]);
+	if (value < 0 || value > mc->max)
+		return -EINVAL;
+	if (value == READ_ONCE(*delay))
+		return 0;
 
+	WRITE_ONCE(*delay, value);
+	return 1;
+}
+
+static int aw881xx_get_fade_in_time(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = READ_ONCE(g_fade_in_time);
 	return 0;
-
 }
 
 static int aw881xx_set_fade_in_time(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol)
+				    struct snd_ctl_elem_value *ucontrol)
 {
-	struct soc_mixer_control *mc =
-		(struct soc_mixer_control *)kcontrol->private_value;
-
-	if (ucontrol->value.integer.value[0] > mc->max) {
-		pr_debug("%s:set val %ld overflow %d", __func__,
-			ucontrol->value.integer.value[0], mc->max);
-		return 0;
-	}
-
-	g_fade_in_time = ucontrol->value.integer.value[0];
-
-	pr_debug("%s:step time %ld\n", __func__,
-		ucontrol->value.integer.value[0]);
-	return 0;
+	return aw881xx_set_fade_time(kcontrol, ucontrol, &g_fade_in_time);
 }
 
 static int aw881xx_get_fade_out_time(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol)
+				     struct snd_ctl_elem_value *ucontrol)
 {
-	ucontrol->value.integer.value[0] = g_fade_out_time;
-
-	pr_debug("%s:step time %ld\n", __func__,
-		ucontrol->value.integer.value[0]);
-
+	ucontrol->value.integer.value[0] = READ_ONCE(g_fade_out_time);
 	return 0;
 }
 
 static int aw881xx_set_fade_out_time(struct snd_kcontrol *kcontrol,
-	struct snd_ctl_elem_value *ucontrol)
+				     struct snd_ctl_elem_value *ucontrol)
 {
-	struct soc_mixer_control *mc =
-		(struct soc_mixer_control *)kcontrol->private_value;
-
-	if (ucontrol->value.integer.value[0] > mc->max) {
-		pr_debug("%s:set val %ld overflow %d\n", __func__,
-			ucontrol->value.integer.value[0], mc->max);
-		return 0;
-	}
-
-	g_fade_out_time = ucontrol->value.integer.value[0];
-
-	pr_debug("%s:step time %ld\n", __func__,
-		ucontrol->value.integer.value[0]);
-
-	return 0;
+	return aw881xx_set_fade_time(kcontrol, ucontrol, &g_fade_out_time);
 }
-
 
 static struct snd_kcontrol_new aw881xx_controls[] = {
 	SOC_SINGLE_EXT("aw881xx_fadein_us", 0, 0, 1000000, 0,
