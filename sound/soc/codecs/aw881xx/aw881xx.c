@@ -12,7 +12,9 @@
  */
 #include <linux/module.h>
 #include <linux/ktime.h>
+#include <linux/kstrtox.h>
 #include <linux/i2c.h>
+#include <linux/string.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
@@ -3089,33 +3091,60 @@ static int aw881xx_ui_update_dsp(struct aw881xx *aw881xx)
  * sys group attribute
  *
  ******************************************************/
-static ssize_t aw881xx_reg_store(struct device *dev,
-				struct device_attribute *attr, const char *buf,
-				size_t count)
+static ssize_t aw881xx_store_register(struct aw881xx *aw, const char *buf,
+				      size_t count, bool select_reg)
 {
-	struct aw881xx *aw881xx = dev_get_drvdata(dev);
-	unsigned int databuf[2] = { 0 };
+	char **argv __free(argv_free) = NULL;
+	int argc, ret;
+	u16 value;
+	u8 reg;
 
-	if (2 == sscanf(buf, "%x %x", &databuf[0], &databuf[1]))
-		aw881xx_reg_write(aw881xx, databuf[0], databuf[1]);
+	argv = argv_split(GFP_KERNEL, buf, &argc);
+	if (!argv)
+		return -ENOMEM;
+	if (argc != 2 && !(select_reg && argc == 1))
+		return -EINVAL;
+	ret = kstrtou8(argv[0], 16, &reg);
+	if (ret)
+		return ret;
+	if (reg >= AW881XX_REG_MAX)
+		return -EINVAL;
 
+	if (argc == 2) {
+		ret = kstrtou16(argv[1], 16, &value);
+		if (ret)
+			return ret;
+		ret = aw881xx_reg_write(aw, reg, value);
+		if (ret)
+			return ret;
+	}
+	if (select_reg)
+		WRITE_ONCE(aw->reg_addr, reg);
 	return count;
+}
+
+static ssize_t aw881xx_reg_store(struct device *dev,
+				 struct device_attribute *attr, const char *buf,
+				 size_t count)
+{
+	return aw881xx_store_register(dev_get_drvdata(dev), buf, count, false);
 }
 
 static ssize_t aw881xx_reg_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
-	struct aw881xx *aw881xx = dev_get_drvdata(dev);
-	ssize_t len = 0;
-	uint8_t i = 0;
-	uint16_t reg_val = 0;
+	struct aw881xx *aw = dev_get_drvdata(dev);
+	int len = 0, ret;
+	u16 value;
+	u8 reg;
 
-	for (i = 0; i < AW881XX_REG_MAX; i++) {
-		if (aw881xx_reg_access[i] & REG_RD_ACCESS) {
-			aw881xx_reg_read(aw881xx, i, &reg_val);
-			len += snprintf(buf + len, PAGE_SIZE - len,
-					"reg:0x%02x=0x%04x\n", i, reg_val);
-		}
+	for (reg = 0; reg < AW881XX_REG_MAX; reg++) {
+		if (!(aw881xx_reg_access[reg] & REG_RD_ACCESS))
+			continue;
+		ret = aw881xx_reg_read(aw, reg, &value);
+		if (ret)
+			return ret;
+		len += sysfs_emit_at(buf, len, "reg:0x%02x=0x%04x\n", reg, value);
 	}
 	return len;
 }
@@ -3124,33 +3153,23 @@ static ssize_t aw881xx_rw_store(struct device *dev,
 				struct device_attribute *attr, const char *buf,
 				size_t count)
 {
-	struct aw881xx *aw881xx = dev_get_drvdata(dev);
-	unsigned int databuf[2] = { 0 };
-
-	if (2 == sscanf(buf, "%x %x", &databuf[0], &databuf[1])) {
-		aw881xx->reg_addr = (uint8_t) databuf[0];
-		aw881xx_reg_write(aw881xx, databuf[0], databuf[1]);
-	} else if (1 == sscanf(buf, "%x", &databuf[0])) {
-		aw881xx->reg_addr = (uint8_t) databuf[0];
-	}
-
-	return count;
+	return aw881xx_store_register(dev_get_drvdata(dev), buf, count, true);
 }
 
 static ssize_t aw881xx_rw_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
+			       struct device_attribute *attr, char *buf)
 {
-	struct aw881xx *aw881xx = dev_get_drvdata(dev);
-	ssize_t len = 0;
-	uint16_t reg_val = 0;
+	struct aw881xx *aw = dev_get_drvdata(dev);
+	u8 reg = READ_ONCE(aw->reg_addr);
+	u16 value;
+	int ret;
 
-	if (aw881xx_reg_access[aw881xx->reg_addr] & REG_RD_ACCESS) {
-		aw881xx_reg_read(aw881xx, aw881xx->reg_addr, &reg_val);
-		len += snprintf(buf + len, PAGE_SIZE - len,
-				"reg:0x%02x=0x%04x\n", aw881xx->reg_addr,
-				reg_val);
-	}
-	return len;
+	if (reg >= AW881XX_REG_MAX || !(aw881xx_reg_access[reg] & REG_RD_ACCESS))
+		return 0;
+	ret = aw881xx_reg_read(aw, reg, &value);
+	if (ret)
+		return ret;
+	return sysfs_emit(buf, "reg:0x%02x=0x%04x\n", reg, value);
 }
 
 static ssize_t aw881xx_dsp_rw_show(struct device *dev,
