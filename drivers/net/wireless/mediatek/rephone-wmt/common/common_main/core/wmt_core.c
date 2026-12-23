@@ -1190,12 +1190,16 @@ static INT32 opfunc_hif_conf(P_WMT_OP pWmtOp)
 #ifdef REPHONE_NATIVE_CONSYS
 int rephone_wmt_configure_hif(void)
 {
- WMT_OP op = { 0 };
- int ret = wmt_lib_set_hif((WMT_FM_COMM << 4) | STP_BTIF_FULL);
- if (ret) return ret;
- op.u4InfoBit = WMT_OP_HIF_BIT;
- memcpy(op.au4OpData, wmt_lib_get_hif(), sizeof(WMT_HIF_CONF));
- return opfunc_hif_conf(&op);
+	WMT_OP op = { 0 };
+	int ret;
+
+	ret = wmt_lib_set_hif((WMT_FM_COMM << 4) | STP_BTIF_FULL);
+	if (ret)
+		return ret;
+
+	op.u4InfoBit = WMT_OP_HIF_BIT;
+	memcpy(op.au4OpData, wmt_lib_get_hif(), sizeof(WMT_HIF_CONF));
+	return opfunc_hif_conf(&op);
 }
 #endif
 
@@ -1234,8 +1238,8 @@ static INT32 opfunc_pwr_on(P_WMT_OP pWmtOp)
 	if (iRet) {
 		WMT_ERR_FUNC("WMT-CORE: wmt_core_stp_init fail (%d)\n", iRet);
 #ifdef REPHONE_NATIVE_CONSYS
-        iErrHandle = opfunc_pwr_off(pWmtOp);
-        return iErrHandle ?: iRet;
+		iErrHandle = opfunc_pwr_off(pWmtOp);
+		return iErrHandle ?: iRet;
 #else
 		wmt_lib_trigger_assert(WMTDRV_TYPE_WMT, 47);
 		return iRet;
@@ -1261,17 +1265,22 @@ static INT32 opfunc_pwr_on(P_WMT_OP pWmtOp)
 static INT32 opfunc_pwr_off(P_WMT_OP pWmtOp)
 {
 #ifdef REPHONE_NATIVE_CONSYS
- ULONG p1 = 0, p2 = 0;
- int ret;
- if (gMtkWmtCtx.eDrvStatus[WMTDRV_TYPE_WMT] == DRV_STS_POWER_OFF)
-  return 0;
- /* Also close a partially initialized STP session before removing memory access. */
- ret = wmt_core_stp_deinit();
- if (ret) return ret;
- ret = wmt_core_ctrl(WMT_CTRL_HW_PWR_OFF, &p1, &p2);
- if (ret) return ret;
- gMtkWmtCtx.eDrvStatus[WMTDRV_TYPE_WMT] = DRV_STS_POWER_OFF;
- return 0;
+	ULONG p1 = 0, p2 = 0;
+	int ret;
+
+	if (gMtkWmtCtx.eDrvStatus[WMTDRV_TYPE_WMT] == DRV_STS_POWER_OFF)
+		return 0;
+
+	/* Close even a partially initialized STP session before revoking memory access. */
+	ret = wmt_core_stp_deinit();
+	if (ret)
+		return ret;
+	ret = wmt_core_ctrl(WMT_CTRL_HW_PWR_OFF, &p1, &p2);
+	if (ret)
+		return ret;
+
+	gMtkWmtCtx.eDrvStatus[WMTDRV_TYPE_WMT] = DRV_STS_POWER_OFF;
+	return 0;
 #else
 
 	INT32 iRet;
@@ -3555,8 +3564,11 @@ static INT32 opfunc_wlan_remove(P_WMT_OP pWmtOp)
 	iRet = (*(gpWmtFuncOps[drvType]->func_off)) (gMtkWmtCtx.p_ic_ops, wmt_conf_get_cfg());
 
 #ifdef REPHONE_NATIVE_CONSYS
- /* A failed DMA shutdown must retain function-on and firmware ownership. */
- if (iRet) { wmt_lib_wlan_lock_release();goto done; }
+	/* A failed DMA shutdown must retain function and firmware ownership. */
+	if (iRet) {
+		wmt_lib_wlan_lock_release();
+		goto done;
+	}
 #endif
 
 	if (WMT_HIF_UART == gMtkWmtCtx.wmtHifConf.hifType) {
