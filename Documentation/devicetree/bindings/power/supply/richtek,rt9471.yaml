@@ -26,7 +26,9 @@ properties:
     maxItems: 1
 
   charge-enable-gpios:
-    description: GPIO used to turn on and off charging.
+    description: |
+      GPIO used to turn on and off charging. On the Gigaset Rephone
+      this line is wired directly to the active-low CE input.
     maxItems: 1
 
   io-channels:
@@ -60,25 +62,28 @@ additionalProperties: false
 
 examples:
   - |
-    #include <dt-bindings/interrupt-controller/irq.h>
     #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
     i2c {
-      #address-cells = <1>;
-      #size-cells = <0>;
+        #address-cells = <1>;
+        #size-cells = <0>;
 
-      charger@53 {
-        compatible = "richtek,rt9471";
-        reg = <0x53>;
-        charge-enable-gpios = <&gpio26 1 GPIO_ACTIVE_LOW>;
-        wakeup-source;
-        interrupts-extended = <&gpio_intc 32 IRQ_TYPE_EDGE_FALLING>;
+        charger@53 {
+            compatible = "richtek,rt9471";
+            reg = <0x53>;
+            charge-enable-gpios = <&gpio26 1 GPIO_ACTIVE_LOW>;
+            interrupts-extended = <&gpio_intc 32 IRQ_TYPE_EDGE_FALLING>;
+            io-channels = <&adc 0>;
+            io-channel-names = "battery-temperature";
+            wakeup-source;
 
-        usb-otg-vbus-regulator {
-          regulator-name = "usb-otg-vbus";
-          regulator-min-microvolt = <4850000>;
-          regulator-max-microvolt = <5300000>;
-          regulator-min-microamp = <500000>;
-          regulator-max-microamp = <1200000>;
+            usb-otg-vbus-regulator {
+                regulator-name = "usb-otg-vbus";
+                regulator-min-microvolt = <4850000>;
+                regulator-max-microvolt = <5300000>;
+                regulator-min-microamp = <500000>;
+                regulator-max-microamp = <1200000>;
+            };
         };
-      };
     };
