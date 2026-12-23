@@ -4,8 +4,8 @@
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
-#include <linux/of_reserved_mem.h>
 #include <linux/of_platform.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
@@ -13,24 +13,30 @@
 #include <linux/reset.h>
 #include <linux/sizes.h>
 
-/* Platform-core genpd attachment precedes ->probe and powers CONN on. Hold
- * MCU reset before registering this deliberately singleton diagnostic driver.
+/*
+ * The platform core powers CONN during genpd attachment before probe.
+ * Hold the MCU in reset before registering the diagnostic driver.
  */
 static struct reset_control *held_reset;
 static struct device_node *held_node;
 
 struct consys_diag {
 	struct device *dev;
-	void __iomem *mcu, *misc;
+	void __iomem *mcu;
+	void __iomem *misc;
 	struct clk *clock;
 	struct reset_control *reset;
 	struct regulator_bulk_data rails[3];
 	struct pinctrl *pinctrl;
-	struct pinctrl_state *active, *sleep;
+	struct pinctrl_state *active;
+	struct pinctrl_state *sleep;
+	/* Serialize an identity cycle with readers of the previous result. */
 	struct mutex lock;
 	bool quarantined;
 	unsigned int runs;
-	u32 ip, hw, fw;
+	u32 ip;
+	u32 hw;
+	u32 fw;
 	int last_error;
 };
 
@@ -135,7 +141,9 @@ static ssize_t run_store(struct device *dev, struct device_attribute *attr, cons
 		return -ENODEV;
 	}
 
-	d->ip = d->hw = d->fw = 0;
+	d->fw = 0;
+	d->hw = 0;
+	d->ip = 0;
 	d->runs++;
 	ret = diag_cycle(d);
 	d->last_error = ret;
