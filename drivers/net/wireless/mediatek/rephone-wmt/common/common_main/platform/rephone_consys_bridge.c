@@ -1,28 +1,36 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Native Rephone CONSYS adapter for the MediaTek WMT protocol core.
- * EMI descriptors/options retain MediaTek copyright2016 and provenance from
- * mt6768.c at ../SOURCE.json pin98ed03615457ba6648858a42f6f90cb049fd1b53.
- * No platform driver, raw MMIO mapping, secure call or power register writer.
- * Optional unsupported Android diagnostics explicitly fail or expose no data.
+/*
+ * Native Rephone CONSYS adapter for the MediaTek WMT protocol core.
+ * EMI descriptors and options derive from mt6768.c (copyright 2016
+ * MediaTek) at the revision in ../SOURCE.json,
+ * 98ed03615457ba6648858a42f6f90cb049fd1b53.
+ *
+ * The native provider owns the MMIO mappings, secure calls and power
+ * registers. Unsupported Android diagnostics fail or expose no data.
  */
+#include <linux/module.h>
+#include <linux/mutex.h>
+
 #include "osal_typedef.h"
 #include "mtk_wcn_consys_hw.h"
 #include "mt6768.h"
 #include "wmt_ic.h"
+#include "../../../btif-native/rephone_btif.h"
 #include "../../../native/consys_native.h"
-#include <linux/mutex.h>
-#include <linux/module.h>
 
+/* The vendor WMT clients use these exported names. */
 phys_addr_t gConEmiPhyBase;
-unsigned long long gConEmiSize;
 EXPORT_SYMBOL(gConEmiPhyBase);
+
+unsigned long long gConEmiSize;
 EXPORT_SYMBOL(gConEmiSize);
 
+/* Serialize native power transitions with the corresponding module pin. */
 static DEFINE_MUTEX(session_lock);
-static bool session_on, session_pinned;
+static bool session_on;
+static bool session_pinned;
 static int session_fault;
 static int chip_reset_status;
-#include "../../../btif-native/rephone_btif.h"
 
 static EMI_CTRL_STATE_OFFSET mtk_wcn_emi_state_off = {
 	.emi_apmem_ctrl_state = EXP_APMEM_CTRL_STATE,
@@ -151,11 +159,13 @@ INT32 mtk_wcn_consys_hw_wifi_paldo_ctrl(UINT32 enable)
 {
 	return enable && !session_on ? -ENOTCONN : 0;
 }
+EXPORT_SYMBOL(mtk_wcn_consys_hw_wifi_paldo_ctrl);
 
 INT32 mtk_wcn_consys_hw_efuse_paldo_ctrl(UINT32 enable, UINT32 co_clock_type)
 {
 	return enable && !session_on ? -ENOTCONN : 0;
 }
+EXPORT_SYMBOL(mtk_wcn_consys_hw_efuse_paldo_ctrl);
 
 INT32 mtk_wcn_consys_hw_vcn28_ctrl(UINT32 enable)
 {
@@ -272,7 +282,7 @@ INT32 mtk_wcn_consys_poll_cpucpr_dump(UINT32 times, UINT32 sleep_ms)
 
 VOID mtk_wcn_force_trigger_assert_debug_pin(VOID)
 {
-	pr_debug("Rephone: optional mtk_wcn_force_trigger_assert_debug_pin unavailable\n");
+	pr_debug("Rephone: optional %s unavailable\n", __func__);
 }
 
 INT32 mtk_wcn_consys_read_irq_info_from_dts(PINT32 irq_num, PUINT32 irq_flag)
@@ -282,7 +292,7 @@ INT32 mtk_wcn_consys_read_irq_info_from_dts(PINT32 irq_num, PUINT32 irq_flag)
 
 VOID mtk_wcn_consys_hang_debug(VOID)
 {
-	pr_debug("Rephone: optional mtk_wcn_consys_hang_debug unavailable\n");
+	pr_debug("Rephone: optional %s unavailable\n", __func__);
 }
 
 UINT32 mtk_consys_get_gps_lna_pin_num(VOID)
@@ -308,7 +318,7 @@ INT32 mtk_consys_check_reg_readable_by_addr(SIZE_T addr)
 
 VOID mtk_wcn_consys_clock_fail_dump(VOID)
 {
-	pr_debug("Rephone: optional mtk_wcn_consys_clock_fail_dump unavailable\n");
+	pr_debug("Rephone: optional %s unavailable\n", __func__);
 }
 
 INT32 mtk_consys_is_connsys_reg(UINT32 addr)
@@ -318,7 +328,7 @@ INT32 mtk_consys_is_connsys_reg(UINT32 addr)
 
 VOID mtk_consys_set_mcif_mpu_protection(MTK_WCN_BOOL enable)
 {
-	pr_debug("Rephone: optional mtk_consys_set_mcif_mpu_protection unavailable\n");
+	pr_debug("Rephone: optional %s unavailable\n", __func__);
 }
 
 INT32 mtk_consys_is_calibration_backup_restore_support(VOID)
@@ -348,7 +358,7 @@ INT32 mtk_consys_dump_osc_state(P_CONSYS_STATE state)
 
 VOID mtk_wcn_consys_ic_get_ant_sel_cr_addr(PUINT32 default_invert_cr, PUINT32 default_invert_bit)
 {
-	pr_debug("Rephone: optional mtk_wcn_consys_ic_get_ant_sel_cr_addr unavailable\n");
+	pr_debug("Rephone: optional %s unavailable\n", __func__);
 }
 
 INT32 mtk_wcn_consys_dump_gating_state(P_CONSYS_STATE state)
@@ -406,7 +416,7 @@ INT32 mtk_wcn_consys_ipi_timeout_dump(VOID)
 
 VOID mtk_wcn_consys_set_vcn33_1_voltage(UINT32 voltage)
 {
-	pr_debug("Rephone: optional mtk_wcn_consys_set_vcn33_1_voltage unavailable\n");
+	pr_debug("Rephone: optional %s unavailable\n", __func__);
 }
 
 PVOID mtk_wcn_consys_clock_get_regmap(VOID)
@@ -433,6 +443,3 @@ struct platform_device *get_consys_device(void)
 {
 	return NULL;
 }
-
-EXPORT_SYMBOL(mtk_wcn_consys_hw_wifi_paldo_ctrl);
-EXPORT_SYMBOL(mtk_wcn_consys_hw_efuse_paldo_ctrl);
