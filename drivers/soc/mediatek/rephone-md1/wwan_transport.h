@@ -162,6 +162,7 @@ static void md1_net_rx(struct md1_wwan *w, const u8 *buf, size_t len)
 	skb_put_data(skb, buf, len);
 	skb_reset_mac_header(skb);
 	skb->protocol = htons(ETH_P_IP);
-	dev_sw_netstats_rx_add(net, len);
+	scoped_guard(preempt)
+		dev_sw_netstats_rx_add(net, len);
 	netif_rx(skb);
 }

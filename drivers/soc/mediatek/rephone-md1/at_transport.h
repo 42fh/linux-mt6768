@@ -56,10 +56,12 @@ static int md1_at_command(struct device *dev, struct socket *port,
 			skb = skb_dequeue(&w->packets);
 			if (skb) {
 				if (!skb_linearize(skb) &&
-				    !probe_ip_tx(dma, skb->data, skb->len))
-					dev_sw_netstats_tx_add(w->net, 1, skb->len);
-				else
+				    !probe_ip_tx(dma, skb->data, skb->len)) {
+					scoped_guard(preempt)
+						dev_sw_netstats_tx_add(w->net, 1, skb->len);
+				} else {
 					dev_core_stats_tx_dropped_inc(w->net);
+				}
 				consume_skb(skb);
 			}
 		}
