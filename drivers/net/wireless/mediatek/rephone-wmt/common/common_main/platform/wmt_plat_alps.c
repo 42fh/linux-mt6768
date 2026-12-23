@@ -685,6 +685,9 @@ INT32 wmt_plat_eirq_ctrl(ENUM_PIN_ID id, ENUM_PIN_STATE state)
 		if (wmt_gpio_desc(GPIO_COMBO_ALL_EINT_PIN)) {
 			int irq = gpiod_to_irq(wmt_gpio_desc(GPIO_COMBO_ALL_EINT_PIN));
 
+			if (irq < 0)
+				return irq;
+
 			if (state == PIN_STA_INIT) {
 				disable_irq_nosync(irq);
 				WMT_DBG_FUNC("WMT-PLAT:ALLInt (INIT but not used yet)\n");
