@@ -53,7 +53,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 			return 0;
 		if (dma->data_open && netif_running(w->net) &&
 		    !(READ_ONCE(dma->desc[MD1_CLDMA_TX_BASE + (dma->tx_count % 4) * 16]) & 1)) {
-			skb = skb_dequeue(&w->packets);
+			skb = md1_net_dequeue(w);
 			if (skb) {
 				if (!skb_linearize(skb) &&
 				    !probe_ip_tx(dma, skb->data, skb->len)) {

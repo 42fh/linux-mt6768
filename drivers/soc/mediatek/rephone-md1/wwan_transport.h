@@ -9,6 +9,7 @@
 /* Allow a complete hexadecimal SMS PDU with SMSC, TPDU and Ctrl-Z. */
 #define MD1_AT_TX_MAX 512
 #define MD1_AT_TX_DEPTH 16
+#define MD1_IP_TX_DEPTH 128
 
 struct md1_wwan {
 	struct wwan_port *port;
@@ -95,13 +96,34 @@ static netdev_tx_t md1_net_tx(struct sk_buff *skb, struct net_device *net)
 	struct md1_wwan *w = netdev_priv(net);
 
 	if (!netif_carrier_ok(net) || skb->protocol != htons(ETH_P_IP) ||
-	    skb->len > net->mtu || skb_queue_len(&w->packets) >= 128) {
+	    skb->len > net->mtu) {
 		dev_core_stats_tx_dropped_inc(net);
 		dev_kfree_skb_any(skb);
 		return NETDEV_TX_OK;
 	}
-	skb_queue_tail(&w->packets, skb);
+
+	/* Stop under the queue lock so the worker cannot miss the wake. */
+	spin_lock_bh(&w->packets.lock);
+	if (skb_queue_len(&w->packets) >= MD1_IP_TX_DEPTH) {
+		netif_stop_queue(net);
+		spin_unlock_bh(&w->packets.lock);
+		return NETDEV_TX_BUSY;
+	}
+	__skb_queue_tail(&w->packets, skb);
+	if (skb_queue_len(&w->packets) == MD1_IP_TX_DEPTH)
+		netif_stop_queue(net);
+	spin_unlock_bh(&w->packets.lock);
 	return NETDEV_TX_OK;
+}
+
+static struct sk_buff *md1_net_dequeue(struct md1_wwan *w)
+{
+	struct sk_buff *skb = skb_dequeue(&w->packets);
+
+	if (skb && netif_queue_stopped(w->net) && netif_running(w->net) &&
+	    skb_queue_len_lockless(&w->packets) <= MD1_IP_TX_DEPTH / 2)
+		netif_wake_queue(w->net);
+	return skb;
 }
 
 static const struct net_device_ops md1_net_ops = {
