@@ -380,6 +380,7 @@ INT32 osal_thread_create(P_OSAL_THREAD pThread)
 	pThread->pThread = kthread_create(pThread->pThreadFunc, pThread->pThreadData, pThread->threadName);
 	if (IS_ERR(pThread->pThread)) {
 		int ret = PTR_ERR(pThread->pThread);
+
 		pThread->pThread = NULL;
 		return ret;
 	}

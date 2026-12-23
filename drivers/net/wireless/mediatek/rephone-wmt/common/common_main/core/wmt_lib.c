@@ -324,7 +324,6 @@ INT32 wmt_lib_init(VOID)
 	pThread->pThreadData = (PVOID) pDevWmt;
 	pThread->pThreadFunc = (PVOID) wmtd_thread;
 
-
 	/* create worker timer */
 	gDevWmt.worker_timer.timeoutHandler = wmt_lib_wmtd_worker_thread_timeout_handler;
 	gDevWmt.worker_timer.timeroutHandlerData = 0;
@@ -337,12 +336,11 @@ INT32 wmt_lib_init(VOID)
 	pWorkerThread->pThreadData = (PVOID) pDevWmt;
 	pWorkerThread->pThreadFunc = (PVOID) wmtd_worker_thread;
 
-
 	/* init timer */
 	pDevWmt->utc_sync_timer.timeoutHandler = wmt_lib_utc_sync_timeout_handler;
 	osal_timer_create(&pDevWmt->utc_sync_timer);
 	INIT_WORK(&pDevWmt->utcSyncWorker, wmt_lib_utc_sync_worker_handler);
-	INIT_WORK(&(wmt_assert_work.work), wmt_lib_assert_work_cb);
+	INIT_WORK(&wmt_assert_work.work, wmt_lib_assert_work_cb);
 
 	/* 2. initialize */
 	/* Initialize wmt_core */
@@ -437,9 +435,12 @@ INT32 wmt_lib_init(VOID)
 #endif
 
 	iRet = osal_thread_create(pThread);
-	if (iRet) goto initialized_fail;
+	if (iRet)
+		goto initialized_fail;
+
 	iRet = osal_thread_create(pWorkerThread);
-	if (iRet) goto initialized_fail;
+	if (iRet)
+		goto initialized_fail;
 
 	/* 3. start: start running mtk_wmtd */
 	iRet = osal_thread_run(pThread);
@@ -477,12 +478,13 @@ INT32 wmt_lib_init(VOID)
 
 	WMT_DBG_FUNC("init success\n");
 	return 0;
+
 initialized_fail:
 	wmt_lib_deinit();
 	return iRet;
 early_fail:
-	if (pDevWmt->wmtd_op_history.queue) kfree(pDevWmt->wmtd_op_history.queue);
-	if (pDevWmt->worker_op_history.queue) kfree(pDevWmt->worker_op_history.queue);
+	kfree(pDevWmt->wmtd_op_history.queue);
+	kfree(pDevWmt->worker_op_history.queue);
 	wmt_conf_deinit();
 	return iRet;
 }
@@ -752,12 +754,11 @@ MTK_WCN_BOOL wmt_lib_stp_is_btif_fullset_mode(VOID)
 }
 
 #if !CFG_WMT_PS_SUPPORT
-INT32 wmt_lib_ps_set_idle_time(UINT32 psIdleTime)
+INT32 wmt_lib_ps_set_idle_time(UINT32 idle_time)
 {
- return -EOPNOTSUPP;
+	return -EOPNOTSUPP;
 }
-#endif
-#if CFG_WMT_PS_SUPPORT
+#else
 INT32 wmt_lib_ps_set_idle_time(UINT32 psIdleTime)
 {
 	gPsIdleTime = psIdleTime;
