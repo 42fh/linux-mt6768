@@ -75,6 +75,21 @@ static int md1_port_rx(struct md1_wwan *w, const u8 *buf, size_t len)
 	return 0;
 }
 
+static int md1_net_open(struct net_device *net)
+{
+	netif_start_queue(net);
+	return 0;
+}
+
+static int md1_net_stop(struct net_device *net)
+{
+	struct md1_wwan *w = netdev_priv(net);
+
+	netif_stop_queue(net);
+	skb_queue_purge(&w->packets);
+	return 0;
+}
+
 static netdev_tx_t md1_net_tx(struct sk_buff *skb, struct net_device *net)
 {
 	struct md1_wwan *w = netdev_priv(net);
@@ -90,6 +105,8 @@ static netdev_tx_t md1_net_tx(struct sk_buff *skb, struct net_device *net)
 }
 
 static const struct net_device_ops md1_net_ops = {
+	.ndo_open = md1_net_open,
+	.ndo_stop = md1_net_stop,
 	.ndo_start_xmit = md1_net_tx,
 };
 

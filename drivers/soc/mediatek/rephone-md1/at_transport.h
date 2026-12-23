@@ -51,7 +51,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 
 		if (!w)
 			return 0;
-		if (dma->data_open &&
+		if (dma->data_open && netif_running(w->net) &&
 		    !(READ_ONCE(dma->desc[MD1_CLDMA_TX_BASE + (dma->tx_count % 4) * 16]) & 1)) {
 			skb = skb_dequeue(&w->packets);
 			if (skb) {
@@ -96,8 +96,11 @@ static int md1_at_command(struct device *dev, struct socket *port,
 		memcpy(dma->address, command + 4, 4);
 		dma->netif = command[8];
 		dma->data_open = true;
-		if (w)
+		if (w) {
 			netif_carrier_on(w->net);
+			if (netif_running(w->net))
+				netif_wake_queue(w->net);
+		}
 		return 0;
 	}
 	if (dma->data_open) {
@@ -105,6 +108,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 			dma->data_open = false;
 			if (w) {
 				netif_carrier_off(w->net);
+				netif_tx_disable(w->net);
 				skb_queue_purge(&w->packets);
 			}
 			dev_dbg(dev,
