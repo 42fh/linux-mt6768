@@ -1701,7 +1701,7 @@ UINT32 wmt_plat_read_dmaregs(UINT32 type)
 INT32 wmt_plat_set_host_dump_state(ENUM_HOST_DUMP_STATE state)
 {
 #ifdef REPHONE_NATIVE_CONSYS
- return rephone_consys_memory_write(REPHONE_CONTROL_BASE + EXP_APMEM_CTRL_HOST_SYNC_STATE, &state, sizeof(state));
+	return wmt_plat_write_emi_l(EXP_APMEM_CTRL_HOST_SYNC_STATE, state);
 #else
 	PUINT8 p_virtual_addr = NULL;
 
@@ -1720,9 +1720,11 @@ INT32 wmt_plat_set_host_dump_state(ENUM_HOST_DUMP_STATE state)
 UINT32 wmt_plat_force_trigger_assert(ENUM_FORCE_TRG_ASSERT_T type)
 {
 #ifdef REPHONE_NATIVE_CONSYS
- u32 value = EXP_APMEM_HOST_OUTBAND_ASSERT_MAGIC_W1;
- if (type != STP_FORCE_TRG_ASSERT_EMI) return -EOPNOTSUPP;
- return rephone_consys_memory_write(REPHONE_CONTROL_BASE + EXP_APMEM_CTRL_HOST_OUTBAND_ASSERT_W1, &value, sizeof(value));
+	if (type != STP_FORCE_TRG_ASSERT_EMI)
+		return -EOPNOTSUPP;
+
+	return wmt_plat_write_emi_l(EXP_APMEM_CTRL_HOST_OUTBAND_ASSERT_W1,
+				    EXP_APMEM_HOST_OUTBAND_ASSERT_MAGIC_W1);
 #else
 	PUINT8 p_virtual_addr = NULL;
 
@@ -1754,7 +1756,8 @@ UINT32 wmt_plat_force_trigger_assert(ENUM_FORCE_TRG_ASSERT_T type)
 INT32 wmt_plat_update_host_sync_num(VOID)
 {
 #ifdef REPHONE_NATIVE_CONSYS
- return -EOPNOTSUPP; /* optional paged coredump handshake is not implemented */
+	/* The native transport does not implement paged firmware dumps. */
+	return -EOPNOTSUPP;
 #else
 	PUINT8 p_virtual_addr = NULL;
 	UINT32 sync_num = 0;
@@ -1775,9 +1778,11 @@ INT32 wmt_plat_update_host_sync_num(VOID)
 INT32 wmt_plat_get_dump_info(UINT32 offset)
 {
 #ifdef REPHONE_NATIVE_CONSYS
- u32 value;
- int ret = rephone_consys_memory_read(REPHONE_CONTROL_BASE + offset, &value, sizeof(value));
- return ret ?: (INT32)value;
+	u32 value;
+	int ret;
+
+	ret = rephone_consys_memory_read(REPHONE_CONTROL_BASE + offset, &value, sizeof(value));
+	return ret ?: (int)value;
 #else
 	PUINT8 p_virtual_addr = NULL;
 
@@ -1795,7 +1800,7 @@ INT32 wmt_plat_get_dump_info(UINT32 offset)
 INT32 wmt_plat_write_emi_l(UINT32 offset, UINT32 value)
 {
 #ifdef REPHONE_NATIVE_CONSYS
- return rephone_consys_memory_write(REPHONE_CONTROL_BASE + offset, &value, sizeof(value));
+	return rephone_consys_memory_write(REPHONE_CONTROL_BASE + offset, &value, sizeof(value));
 #else
 	PUINT8 p_virtual_addr = NULL;
 
