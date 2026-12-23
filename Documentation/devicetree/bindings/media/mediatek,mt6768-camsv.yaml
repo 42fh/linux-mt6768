@@ -63,6 +63,8 @@ properties:
 
   port:
     $ref: '#/$defs/receiver-port'
+    properties:
+      reg: false
 
   ports:
     $ref: /schemas/graph.yaml#/properties/ports
@@ -71,10 +73,19 @@ properties:
       '#size-cells': true
       port@0:
         $ref: '#/$defs/receiver-port'
+        properties:
+          reg:
+            const: 0
       port@1:
         $ref: '#/$defs/receiver-port'
+        properties:
+          reg:
+            const: 1
       port@2:
         $ref: '#/$defs/receiver-port'
+        properties:
+          reg:
+            const: 2
     required:
       - port@0
       - port@1
@@ -100,6 +111,10 @@ $defs:
             maxItems: 4
             items:
               enum: [0, 1, 3, 4]
+          lane-polarities:
+            minItems: 5
+            maxItems: 5
+          line-orders: false
         required:
           - clock-lanes
           - data-lanes
