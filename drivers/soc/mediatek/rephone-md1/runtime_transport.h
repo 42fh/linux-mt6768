@@ -373,11 +373,11 @@ static bool md1_retained(struct md1_cldma *d)
 }
 
 static int md1_park(struct md1 *md, struct md1_cldma *d,
-		    struct md1_rx_event *event)
+		    struct md1_rx_event *event, bool alive_pending)
 {
 	struct md1_wwan *w = d->wwan;
-	bool idle = w && !d->data_open && skb_queue_empty(&w->commands) &&
-		    skb_queue_empty(&w->packets) && !atomic_read(&event->pending) &&
+	bool idle = w && !d->data_open && !alive_pending && !atomic_read(&event->pending) &&
+		    skb_queue_empty(&w->commands) && skb_queue_empty(&w->packets) &&
 		    !(readl(d->pdn + 0x28) & 15) && md1_retained(d);
 	unsigned int i;
 
@@ -447,7 +447,7 @@ static int md1_runtime_receive(struct device *dev, void __iomem *ap,
 		struct md1 *md = dev_get_drvdata(dev);
 
 		if (unlikely(atomic_read(&md->sleep) == MD1_REQUEST)) {
-			ret = md1_park(md, dma, event);
+			ret = md1_park(md, dma, event, alive_deadline != 0);
 			if (ret)
 				return ret;
 		}
