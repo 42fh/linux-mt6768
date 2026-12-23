@@ -689,8 +689,15 @@ wait:
 			(u32)(thread->base - cmdq->base));
 
 		ret = -EFAULT;
+		goto put_runtime;
 	}
-	goto put_runtime;
+
+	/* Synchronize with the IRQ callback before the client reuses its packet. */
+	spin_lock_irqsave(&thread->chan->lock, flags);
+	if (!list_empty(&thread->task_busy_list) ||
+	    readl(thread->base + CMDQ_THR_ENABLE_TASK) & CMDQ_THR_ENABLED)
+		ret = -EBUSY;
+	goto out;
 }
 
 static const struct mbox_chan_ops cmdq_mbox_chan_ops = {
