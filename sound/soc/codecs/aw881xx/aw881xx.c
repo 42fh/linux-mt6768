@@ -2683,32 +2683,6 @@ static irqreturn_t aw881xx_irq(int irq, void *data)
  * device tree
  *
  *****************************************************/
-static void aw881xx_assert_reset(void *reset)
-{
-    gpiod_set_value_cansleep(reset, 1);
-}
-
-static int aw881xx_parse_gpio_dt(struct aw881xx *aw881xx,
-                                 struct device_node *np)
-{
-    aw881xx->reset_gpio = devm_gpiod_get(aw881xx->dev, "reset", GPIOD_OUT_HIGH);
-    if (IS_ERR(aw881xx->reset_gpio))
-        return PTR_ERR(aw881xx->reset_gpio);
-    if (!gpiod_is_active_low(aw881xx->reset_gpio))
-        return -EINVAL;
-    {
-        int ret = devm_add_action_or_reset(aw881xx->dev,
-                                          aw881xx_assert_reset,
-                                          aw881xx->reset_gpio);
-        if (ret)
-            return ret;
-    }
-    aw881xx->irq_gpio = devm_gpiod_get_optional(aw881xx->dev, "irq", GPIOD_IN);
-    if (IS_ERR(aw881xx->irq_gpio))
-        return PTR_ERR(aw881xx->irq_gpio);
-    return 0;
-}
-
 static void aw881xx_parse_channel_dt(struct aw881xx *aw881xx,
 					struct device_node *np)
 {
@@ -2770,19 +2744,31 @@ static void aw881xx_parse_fade_enable_dt(struct aw881xx *aw881xx,
 	aw881xx->fade_en = fade_en;
 }
 
-static int aw881xx_parse_dt(struct device *dev, struct aw881xx *aw881xx,
-				struct device_node *np)
+static void aw881xx_assert_reset(void *reset)
+{
+	gpiod_set_value_cansleep(reset, 1);
+}
+
+static int aw881xx_parse_dt(struct aw881xx *aw, struct device_node *np)
 {
 	int ret;
 
-	aw881xx_parse_channel_dt(aw881xx, np);
-	aw881xx_parse_pa_sync_dt(aw881xx, np);
-	aw881xx_parse_fade_enable_dt(aw881xx, np);
-	ret = aw881xx_parse_gpio_dt(aw881xx, np);
-	if (ret < 0)
+	aw881xx_parse_channel_dt(aw, np);
+	aw881xx_parse_pa_sync_dt(aw, np);
+	aw881xx_parse_fade_enable_dt(aw, np);
+
+	aw->reset_gpio = devm_gpiod_get(aw->dev, "reset", GPIOD_OUT_HIGH);
+	if (IS_ERR(aw->reset_gpio))
+		return PTR_ERR(aw->reset_gpio);
+	if (!gpiod_is_active_low(aw->reset_gpio))
+		return -EINVAL;
+
+	ret = devm_add_action_or_reset(aw->dev, aw881xx_assert_reset, aw->reset_gpio);
+	if (ret)
 		return ret;
 
-	return 0;
+	aw->irq_gpio = devm_gpiod_get_optional(aw->dev, "irq", GPIOD_IN);
+	return PTR_ERR_OR_ZERO(aw->irq_gpio);
 }
 
 static int aw881xx_hw_reset(struct aw881xx *aw881xx)
@@ -3484,7 +3470,7 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 	if (!np)
 		return -EINVAL;
 
-	ret = aw881xx_parse_dt(&i2c->dev, aw881xx, np);
+	ret = aw881xx_parse_dt(aw881xx, np);
 	if (ret)
 		return dev_err_probe(&i2c->dev, ret, "Failed to get amplifier properties\n");
 
