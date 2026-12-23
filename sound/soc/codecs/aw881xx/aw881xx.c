@@ -3681,45 +3681,24 @@ static const struct i2c_device_id aw881xx_i2c_id[] = {
 
 MODULE_DEVICE_TABLE(i2c, aw881xx_i2c_id);
 
-static struct of_device_id aw881xx_dt_match[] = {
-	{.compatible = "awinic,aw881xx_smartpa"},
-	{},
+static const struct of_device_id aw881xx_dt_match[] = {
+	{ .compatible = "awinic,aw881xx_smartpa" },
+	{ }
 };
+MODULE_DEVICE_TABLE(of, aw881xx_dt_match);
 
 static struct i2c_driver aw881xx_i2c_driver = {
 	.driver = {
 		.name = AW881XX_I2C_NAME,
-		.owner = THIS_MODULE,
-		.of_match_table = of_match_ptr(aw881xx_dt_match),
+		.of_match_table = aw881xx_dt_match,
 		.dev_groups = aw881xx_groups,
-		},
+	},
 	.probe = aw881xx_i2c_probe,
 	.remove = aw881xx_i2c_remove,
 	.id_table = aw881xx_i2c_id,
 };
+module_i2c_driver(aw881xx_i2c_driver);
 
-static int __init aw881xx_i2c_init(void)
-{
-	int ret = -1;
-
-	pr_info("%s: aw881xx driver version %s\n",
-			__func__, AW881XX_DRIVER_VERSION);
-
-	ret = i2c_add_driver(&aw881xx_i2c_driver);
-	if (ret)
-		pr_err("%s: fail to add aw881xx device into i2c\n", __func__);
-
-	return ret;
-}
-
-module_init(aw881xx_i2c_init);
-
-static void __exit aw881xx_i2c_exit(void)
-{
-	i2c_del_driver(&aw881xx_i2c_driver);
-}
-
-module_exit(aw881xx_i2c_exit);
-
+MODULE_FIRMWARE(AW881XX_ACF_FILE);
 MODULE_DESCRIPTION("ASoC AW881XX Smart PA Driver");
 MODULE_LICENSE("GPL v2");
