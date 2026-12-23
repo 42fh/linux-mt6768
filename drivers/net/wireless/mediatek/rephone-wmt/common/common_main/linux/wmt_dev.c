@@ -1570,6 +1570,7 @@ static INT32 WMT_init(VOID)
 		goto error;
 	}
 	lib_ready = true;
+	INIT_WORK(&gPwrOnOffWork, wmt_pwr_on_off_handler);
 #if CFG_WMT_DBG_SUPPORT
 	wmt_dev_dbg_setup();
 #endif
@@ -1593,7 +1594,6 @@ static INT32 WMT_init(VOID)
 	gWmtInitStatus = WMT_INIT_DONE;
 	wake_up(&gWmtInitWq);
 
-	INIT_WORK(&gPwrOnOffWork, wmt_pwr_on_off_handler);
 /* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
 	WMT_DBG_FUNC("success\n");
 
@@ -1628,6 +1628,8 @@ static VOID WMT_exit(VOID)
 	if (gWmtInitStatus != WMT_INIT_DONE)
 		return;
 
+	/* The power worker uses WMT state and can be queued by debug controls. */
+	disable_work_sync(&gPwrOnOffWork);
 	osal_unsleepable_lock_deinit(&g_temp_query_spinlock);
 	osal_unsleepable_lock_deinit(&g_patch_num_spinlock);
 /* Optional Android screen-driven policy omitted from the 7.3 Wi-Fi assessment. */
