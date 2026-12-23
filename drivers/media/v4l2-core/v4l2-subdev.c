@@ -2738,6 +2738,8 @@ EXPORT_SYMBOL_GPL(v4l2_subdev_get_frame_desc_passthrough);
 void v4l2_subdev_init(struct v4l2_subdev *sd, const struct v4l2_subdev_ops *ops)
 {
 	INIT_LIST_HEAD(&sd->list);
+	refcount_set(&sd->refs, 0);
+	sd->devnode = NULL;
 	BUG_ON(!ops);
 	sd->ops = ops;
 	sd->v4l2_dev = NULL;

@@ -126,6 +126,10 @@ int __v4l2_device_register_subdev(struct v4l2_device *v4l2_dev,
 	if (!v4l2_dev || !sd || sd->v4l2_dev || !sd->name[0])
 		return -EINVAL;
 
+	/* A file may still hold a node from a previous registration. */
+	if (refcount_read(&sd->refs))
+		return -EBUSY;
+
 	/*
 	 * The reason to acquire the module here is to avoid unloading
 	 * a module of sub-device which is registered to a media
@@ -162,6 +166,7 @@ int __v4l2_device_register_subdev(struct v4l2_device *v4l2_dev,
 	}
 
 	sd->owner = module;
+	refcount_set(&sd->refs, 1);
 
 	spin_lock(&v4l2_dev->lock);
 	list_add_tail(&sd->list, &v4l2_dev->subdevs);
@@ -181,12 +186,14 @@ error_module:
 }
 EXPORT_SYMBOL_GPL(__v4l2_device_register_subdev);
 
-static void v4l2_subdev_release(struct v4l2_subdev *sd)
+static void v4l2_subdev_put(struct v4l2_subdev *sd)
 {
 	struct module *owner = !sd->owner_v4l2_dev ? sd->owner : NULL;
 
+	if (!refcount_dec_and_test(&sd->refs))
+		return;
+
 	/* The release callback may free the structure containing sd. */
-	sd->devnode = NULL;
 	if (sd->internal_ops && sd->internal_ops->release)
 		sd->internal_ops->release(sd);
 	module_put(owner);
@@ -194,26 +201,39 @@ static void v4l2_subdev_release(struct v4l2_subdev *sd)
 
 static void v4l2_device_release_subdev_node(struct video_device *vdev)
 {
-	v4l2_subdev_release(video_get_drvdata(vdev));
+	v4l2_subdev_put(video_get_drvdata(vdev));
 	kfree(vdev);
 }
 
 int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
 					bool read_only)
 {
+	unsigned int count = 0, registered = 0;
 	struct video_device *vdev;
 	struct v4l2_subdev *sd;
 	int err;
 
-	/* Register a device node for every subdev marked with the
-	 * V4L2_SUBDEV_FL_HAS_DEVNODE flag.
-	 */
+	/* A bridge can add nodes in several batches. Only undo this batch. */
+	list_for_each_entry(sd, &v4l2_dev->subdevs, list)
+		if ((sd->flags & V4L2_SUBDEV_FL_HAS_DEVNODE) && !sd->devnode)
+			count++;
+
+	if (!count)
+		return 0;
+
+	struct v4l2_subdev **nodes __free(kfree) = kmalloc_objs(*nodes, count);
+
+	if (!nodes)
+		return -ENOMEM;
+
 	list_for_each_entry(sd, &v4l2_dev->subdevs, list) {
-		if (!(sd->flags & V4L2_SUBDEV_FL_HAS_DEVNODE))
+		if (!(sd->flags & V4L2_SUBDEV_FL_HAS_DEVNODE) || sd->devnode)
 			continue;
 
-		if (sd->devnode)
-			continue;
+		if (registered == count) {
+			err = -EAGAIN;
+			goto clean_up;
+		}
 
 		vdev = kzalloc_obj(*vdev);
 		if (!vdev) {
@@ -238,6 +258,10 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
 			kfree(vdev);
 			goto clean_up;
 		}
+
+		/* Even a rolled-back node can remain open until the last close. */
+		refcount_inc(&sd->refs);
+		nodes[registered++] = sd;
 #if defined(CONFIG_MEDIA_CONTROLLER)
 		sd->entity.info.dev.major = VIDEO_MAJOR;
 		sd->entity.info.dev.minor = vdev->minor;
@@ -260,10 +284,15 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
 	return 0;
 
 clean_up:
-	list_for_each_entry(sd, &v4l2_dev->subdevs, list) {
-		if (!sd->devnode)
-			break;
-		video_unregister_device(sd->devnode);
+	while (registered) {
+		sd = nodes[--registered];
+		vdev = sd->devnode;
+		sd->devnode = NULL;
+#if defined(CONFIG_MEDIA_CONTROLLER)
+		sd->entity.info.dev.major = 0;
+		sd->entity.info.dev.minor = 0;
+#endif
+		video_unregister_device(vdev);
 	}
 
 	return err;
@@ -273,6 +302,7 @@ EXPORT_SYMBOL_GPL(__v4l2_device_register_subdev_nodes);
 void v4l2_device_unregister_subdev(struct v4l2_subdev *sd)
 {
 	struct v4l2_device *v4l2_dev;
+	struct video_device *vdev;
 
 	/* return if it isn't registered */
 	if (sd == NULL || sd->v4l2_dev == NULL)
@@ -297,9 +327,11 @@ void v4l2_device_unregister_subdev(struct v4l2_subdev *sd)
 		media_device_unregister_entity(&sd->entity);
 	}
 #endif
-	if (sd->devnode)
-		video_unregister_device(sd->devnode);
-	else
-		v4l2_subdev_release(sd);
+
+	vdev = sd->devnode;
+	sd->devnode = NULL;
+	if (vdev)
+		video_unregister_device(vdev);
+	v4l2_subdev_put(sd);
 }
 EXPORT_SYMBOL_GPL(v4l2_device_unregister_subdev);
