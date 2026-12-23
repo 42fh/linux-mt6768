@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * Fixed CCIF boot-stage words, producer identified in pinned MD ROM:
  * bootstrap012c79d8 and helpers90b86320/90b8639c. No RAM scan or writes.
  */

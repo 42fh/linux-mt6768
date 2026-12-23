@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * Per-channel CCIF sequencing adapted from MediaTek ccci_hif_internal.h.
  * Copyright (C) MediaTek Inc. Bounded boot diagnostic, before HS2 only.
  * Sequence support bit0 only; status-poll support bit1 is not advertised.

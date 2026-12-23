@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MT6293 GPD layout adapted from MediaTek ccci_hif_cldma.h (2015).
  * Copyright (C) MediaTek Inc. Explicit little-endian bytes avoid bitfields.
  * Conservative 32-bit DMA addresses; no hardware commands in this codec.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* MT6293 CCCI_PCM control mailbox. Owned by the runtime CCIF thread. */
 static bool md1_speech_alive(unsigned int queue, const u32 *header, u32 bytes)
 {

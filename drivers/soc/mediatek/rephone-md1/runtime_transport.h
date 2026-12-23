@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * CCIF framing/layout adapted from MediaTek ccci_ringbuf.c (2016),
  * ccci_hif_ccif.c and ccci_modem.c; Copyright (C) MediaTek Inc.
  * Diagnostic: fixed reserved ranges, bounded reads, no payload logging.

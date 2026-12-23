@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * Fixed MT6293 MDSS debug overview metadata, adapted from MediaTek2019
  * eccci/fsm/mdee_dumper_v3.h and v5.h. No variable offset or raw data dump.
  */

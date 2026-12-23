@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MediaTek MT6768 MTCMOS off order, confirmed in pinned Android4.19.
  * Diagnostic only: caller verified MD off and bus protection before entry.
  * This tests SRAM power-down before first release, not a complete restart.

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MT6768 fixed DEVAPC PD status reads: vendor2019 devapc-mt6768.h,
  * matching stock DT PD10207000. No mask/clear/shift/control writes.
  */

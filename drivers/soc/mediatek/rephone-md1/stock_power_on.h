@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MD1 power-on order adapted from MediaTek's MT6768 MTCMOS implementation.
  * Actual pinned Android4.19 spm_mtcmos_ctrl_md1_pwr confirms this order.
  * Diagnostic adds bounded polls and explicit end-state readback. The caller

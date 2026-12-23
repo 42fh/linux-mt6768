@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * Bounded MT6293 AP CLDMA startup adapted from MediaTek (2015)
  * ccci_hif_cldma.c and mt6768/md_sys1_platform.c, with original authorship.
  * Polling diagnostic: IRQs masked, bounded TX on queue zero, no network payload logging.

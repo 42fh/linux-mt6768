@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MT6293 queue 0. Layout and start/resume semantics adapted from MediaTek
  * (2015) eccci/hif/ccci_hif_cldma.{c,h}, mt6768/cldma_reg.h and
  * mtk_ccci_common.h. Raw IPv4 in TGPD with negotiated netif, four-byte LHIF on RX.

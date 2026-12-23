@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* Hardware-qualified TF-A policy, including all unrelated baseline slots. */
 static const u32 expected_policy[32][4] = {
 	{ 0x0U, 0x0U, 0x0U, 0x0U },

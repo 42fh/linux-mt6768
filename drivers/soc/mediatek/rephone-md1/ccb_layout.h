@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * Copyright (C) 2015 MediaTek Inc. CCB sizes from mt6768/ccci_platform.c.
  * Generated with provenance and archived geometry checks in
  * build/md1-ccb-layout-20261206/layout.json.

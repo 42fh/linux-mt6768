@@ -1,9 +1,10 @@
-#include "bus_status.h"
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * Bounded live PCMon reads adapted from MediaTek2015 MT6768
  * md_sys1_platform.c/modem_reg_base.h and mtk_spm_utils.c.
  * Does not write PCMon controls, halt cores, scan RAM or change EMI policy.
  */
+#include "bus_status.h"
 static bool md1_pc_boot_allowed(u32 state, u32 sram_length)
 {
 	if (!state && !sram_length)

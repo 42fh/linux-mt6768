@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MT6293 ACK-before-dispatch adapted from MediaTek ccci_hif_ccif.c (2016).
  * Copyright (C) MediaTek Inc. Initial HS1 is preserved with the IRQ masked;
  * runtime mode ACKs hardware and wakes the sole process-context receiver.

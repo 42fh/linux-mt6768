@@ -1,11 +1,12 @@
-#include "platform_snapshot.h"
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MD power and PLL sequence adapted from MediaTek's MT6768 vendor sources:
  * Copyright (C) 2015 MediaTek Inc. (md_sys1_platform.c)
  * Copyright (c) 2018 MediaTek Inc. (clk-mt6768-pg.c)
  * Native diagnostic adds fixed-policy/readback gates, bounded polls, cleanup
  * and bounded first release/SRAM capture. Based on K6316Q3GS_20211112 kernel-4.14.
  */
+#include "platform_snapshot.h"
 #include <linux/arm-smccc.h>
 #include <linux/iopoll.h>
 #include <linux/regulator/consumer.h>

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * Fixed MT6768 vendor BUSREC status subranges; live read-only view.
  * No recorder stop/start, no payload trace range700..c1b and no RAM scan.
  */

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MD6293 geometry adapted from MediaTek ccci_modem.c
  * (md1_6293_noncacheable_fat). Gen93 layout from the Rephone audio HAL.
  */

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * Fixed typed initialization metadata from pinned UART handset firmware. Physical
  * offsets follow its qualified bank0 remap; data alias is validated against
  * a known STACKEND producer before reading typed fields. No writes/scans.

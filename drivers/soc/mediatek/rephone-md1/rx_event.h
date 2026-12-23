@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * IRQ notification state; packet handling has one process-context owner.
  */
 #ifndef MD1_RX_EVENT_H

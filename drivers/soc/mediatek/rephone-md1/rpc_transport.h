@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * RPC envelope and GET_EINT_ATTR behavior adapted from MediaTek port_rpc.c.
  * Copyright (C) MediaTek Inc. Fixed archived UART handset hardware description;
  * no pin configuration, live SIM query, NVRAM write or subscriber logging.

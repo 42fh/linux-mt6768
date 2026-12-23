@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
  * MT6358 full-mode selection follows MediaTek MT6768 mtk_clkbuf_hw.c
  * Copyright (C) MediaTek Inc. Host diagnostic adds readback/rollback gates.
  */
