@@ -292,48 +292,50 @@ int rephone_consys_get(void)
 {
 	int ret;
 
-	mutex_lock(&owner_lock);
-	ret = owner ? acquire_resources(owner) : -EPROBE_DEFER;
-	if (owner)
-		owner->last_error = ret;
-	mutex_unlock(&owner_lock);
+	guard(mutex)(&owner_lock);
+	if (!owner)
+		return -EPROBE_DEFER;
+
+	ret = acquire_resources(owner);
+	owner->last_error = ret;
 	return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_get);
 
 int rephone_consys_put(void)
 {
-	int ret;
+	int ret = 0;
 
-	mutex_lock(&owner_lock);
-	ret = !owner ? -ENODEV :
-	      owner->quarantined ? -EUCLEAN :
-	      owner->rom_map || owner->wlan_dma_active || owner->dma.dirty ? -EBUSY :
-	      owner->active ? release_resources(owner) : 0;
-	if (owner)
-		owner->last_error = ret;
-	mutex_unlock(&owner_lock);
+	guard(mutex)(&owner_lock);
+	if (!owner)
+		return -ENODEV;
+
+	if (owner->quarantined)
+		ret = -EUCLEAN;
+	else if (owner->rom_map || owner->wlan_dma_active || owner->dma.dirty)
+		ret = -EBUSY;
+	else if (owner->active)
+		ret = release_resources(owner);
+
+	owner->last_error = ret;
 	return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_put);
 
 int rephone_consys_memory_info(phys_addr_t *base, u64 *size)
 {
-	int ret = 0;
-
 	if (!base || !size)
 		return -EINVAL;
-	mutex_lock(&owner_lock);
+
+	guard(mutex)(&owner_lock);
 	if (!owner)
-		ret = -EPROBE_DEFER;
-	else if (owner->quarantined)
-		ret = -EUCLEAN;
-	else {
-		*base = owner->memory.base;
-		*size = owner->memory.size;
-	}
-	mutex_unlock(&owner_lock);
-	return ret;
+		return -EPROBE_DEFER;
+	if (owner->quarantined)
+		return -EUCLEAN;
+
+	*base = owner->memory.base;
+	*size = owner->memory.size;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_memory_info);
 
@@ -555,27 +557,20 @@ int rephone_consys_session_start(void)
 	unsigned int runs;
 	int ret;
 
-	mutex_lock(&owner_lock);
-	if (!owner) {
-		ret = -EPROBE_DEFER;
-		goto out;
-	}
-	if (owner->quarantined) {
-		ret = -EUCLEAN;
-		goto out;
-	}
-	if (owner->active) {
-		ret = -EBUSY;
-		goto out;
-	}
+	guard(mutex)(&owner_lock);
+	if (!owner)
+		return -EPROBE_DEFER;
+	if (owner->quarantined)
+		return -EUCLEAN;
+	if (owner->active)
+		return -EBUSY;
+
 	runs = owner->boot.runs + 1;
 	memset(&owner->boot, 0, sizeof(owner->boot));
 	owner->boot.runs = runs;
 	ret = stage_roms(owner, true, true);
 	owner->boot.error = ret;
 	owner->last_error = ret;
-out:
-	mutex_unlock(&owner_lock);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_session_start);
@@ -584,23 +579,16 @@ int rephone_consys_session_stop(void)
 {
 	int ret;
 
-	mutex_lock(&owner_lock);
-	if (!owner) {
-		ret = -ENODEV;
-		goto out;
-	}
-	if (owner->quarantined) {
-		ret = -EUCLEAN;
-		goto out;
-	}
-	if (!owner->rom_map || !owner->rom_check) {
-		ret = -ENOTCONN;
-		goto out;
-	}
-	if (owner->wlan_dma_active || owner->dma.dirty) {
-		ret = -EBUSY;
-		goto out;
-	}
+	guard(mutex)(&owner_lock);
+	if (!owner)
+		return -ENODEV;
+	if (owner->quarantined)
+		return -EUCLEAN;
+	if (!owner->rom_map || !owner->rom_check)
+		return -ENOTCONN;
+	if (owner->wlan_dma_active || owner->dma.dirty)
+		return -EBUSY;
+
 	ret = finish_roms(owner, owner->rom_map, owner->rom_check, true);
 	if (!owner->quarantined) {
 		kfree(owner->rom_check);
@@ -608,42 +596,43 @@ int rephone_consys_session_stop(void)
 	}
 	owner->boot.error = ret;
 	owner->last_error = ret;
-out:
-	mutex_unlock(&owner_lock);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_session_stop);
 
 int rephone_consys_session_state(void)
 {
-	int ret;
-
-	mutex_lock(&owner_lock);
-	ret = !owner ? -EPROBE_DEFER :
-	      owner->quarantined ? -EUCLEAN :
-	      owner->rom_map ? 1 :
-	      owner->active ? -EBUSY : 0;
-	mutex_unlock(&owner_lock);
-	return ret;
+	guard(mutex)(&owner_lock);
+	if (!owner)
+		return -EPROBE_DEFER;
+	if (owner->quarantined)
+		return -EUCLEAN;
+	if (owner->rom_map)
+		return 1;
+	return owner->active ? -EBUSY : 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_session_state);
 
+static bool firmware_accessible(void)
+{
+	lockdep_assert_held(&owner_lock);
+
+	return owner && owner->active && owner->rom_map && !owner->quarantined;
+}
+
 int rephone_consys_identity(u32 *ip, u32 *hw, u32 *fw)
 {
-	int ret = 0;
-
 	if (!ip || !hw || !fw)
 		return -EINVAL;
-	mutex_lock(&owner_lock);
-	if (!owner || !owner->active || !owner->rom_map || owner->quarantined)
-		ret = -ENOTCONN;
-	else {
-		*ip = owner->ip;
-		*hw = owner->hw;
-		*fw = owner->fw;
-	}
-	mutex_unlock(&owner_lock);
-	return ret;
+
+	guard(mutex)(&owner_lock);
+	if (!firmware_accessible())
+		return -ENOTCONN;
+
+	*ip = owner->ip;
+	*hw = owner->hw;
+	*fw = owner->fw;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_identity);
 
@@ -661,8 +650,7 @@ int rephone_consys_msbc(const u8 tx[180], u8 rx[180])
 	int i;
 
 	guard(mutex)(&owner_lock);
-	if (!owner || !owner->active || !owner->rom_map || owner->quarantined ||
-	    !owner->shared_mmio || sleep_preparing)
+	if (!firmware_accessible() || !owner->shared_mmio || sleep_preparing)
 		return -ENOTCONN;
 	pkv = owner->shared_mmio + 0x50000;
 	bank = owner->shared_mmio + 0x80000;
@@ -883,46 +871,55 @@ out:
 }
 EXPORT_SYMBOL_GPL(rephone_consys_wlan_dma_put);
 
+static int check_memory_access(u32 offset, const void *data, size_t size)
+{
+	if (!firmware_accessible())
+		return -ENOTCONN;
+	if (!data || offset > owner->memory.size || size > owner->memory.size - offset)
+		return -EINVAL;
+	return 0;
+}
+
 int rephone_consys_memory_read(u32 offset, void *data, size_t size)
 {
-	int ret = 0;
+	int ret;
 
-	mutex_lock(&owner_lock);
-	if (!owner || !owner->active || !owner->rom_map || owner->quarantined)
-		ret = -ENOTCONN;
-	else if (!data || offset > owner->memory.size || size > owner->memory.size - offset)
-		ret = -EINVAL;
-	else if (size == sizeof(u32) && IS_ALIGNED(offset, sizeof(u32))) {
+	guard(mutex)(&owner_lock);
+	ret = check_memory_access(offset, data, size);
+	if (ret)
+		return ret;
+
+	if (size == sizeof(u32) && IS_ALIGNED(offset, sizeof(u32))) {
 		u32 value = readl(owner->rom_map + offset);
 
 		memcpy(data, &value, sizeof(value));
-	} else
+	} else {
 		memcpy_fromio(data, owner->rom_map + offset, size);
-	mutex_unlock(&owner_lock);
-	return ret;
+	}
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_memory_read);
 
 int rephone_consys_memory_write(u32 offset, const void *data, size_t size)
 {
-	int ret = 0;
+	int ret;
 
-	mutex_lock(&owner_lock);
-	if (!owner || !owner->active || !owner->rom_map || owner->quarantined)
-		ret = -ENOTCONN;
-	else if (!data || offset > owner->memory.size || size > owner->memory.size - offset)
-		ret = -EINVAL;
-	else if (size == sizeof(u32) && IS_ALIGNED(offset, sizeof(u32))) {
+	guard(mutex)(&owner_lock);
+	ret = check_memory_access(offset, data, size);
+	if (ret)
+		return ret;
+
+	if (size == sizeof(u32) && IS_ALIGNED(offset, sizeof(u32))) {
 		u32 value;
 
 		memcpy(&value, data, sizeof(value));
 		writel(value, owner->rom_map + offset);
 	} else {
 		memcpy_toio(owner->rom_map + offset, data, size);
+		/* Order the payload writes before the caller signals the MCU. */
 		wmb();
 	}
-	mutex_unlock(&owner_lock);
-	return ret;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rephone_consys_memory_write);
 
