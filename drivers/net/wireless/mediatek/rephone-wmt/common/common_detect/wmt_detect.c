@@ -23,6 +23,10 @@
 #include "wmt_detect.h"
 #include "wmt_gpio.h"
 #include "wmt_dev.h"
+#ifdef REPHONE_NATIVE_CONSYS
+#include "mtk_wcn_consys_hw.h"
+#include "wmt_core.h"
+#endif
 
 #if MTK_WCN_REMOVE_KO
 #include "conn_drv_init.h"
@@ -307,9 +311,6 @@ static int wmt_detect_driver_init(void)
 	int cdevErr = -1;
 	int ret = -1;
 
-	/*init SDIO-DETECT module */
-	/* Internal CONSYS is identified through the SoC platform device. */
-
 #ifdef MTK_WCN_COMBO_CHIP_SUPPORT
 	ret = platform_driver_register(&wmt_detect_driver);
 	if (ret)
@@ -369,8 +370,6 @@ err1:
 	}
 
 err0:
-
-
 #ifdef MTK_WCN_COMBO_CHIP_SUPPORT
 	platform_driver_unregister(&wmt_detect_driver);
 #endif
@@ -397,8 +396,6 @@ static void wmt_detect_driver_exit(void)
 	cdev_del(&gWmtDetectCdev);
 	unregister_chrdev_region(dev, WMT_DETECT_DEV_NUM);
 
-
-
 #ifdef MTK_WCN_COMBO_CHIP_SUPPORT
 	if (wmt_detect_driver.driver.p)
 		platform_driver_unregister(&wmt_detect_driver);
@@ -408,27 +405,38 @@ static void wmt_detect_driver_exit(void)
 }
 
 #ifdef REPHONE_NATIVE_CONSYS
-extern int rephone_wmt_configure_hif(void);
-extern int wmt_plat_consys_hw_init(void);
-extern int mtk_wcn_consys_hw_deinit(void);
-static int rephone_wmt_init(void)
+static int __init rephone_wmt_init(void)
 {
- int ret = wmt_detect_driver_init();
- if (ret) return ret;
- mtk_wcn_wmt_set_chipid(0x6768);
- wmt_detect_set_chip_type(0x6768);
- ret = wmt_plat_consys_hw_init();
- if (!ret) ret = mtk_wcn_common_drv_init();
- if (!ret) ret = rephone_wmt_configure_hif();
- if (ret) wmt_detect_driver_exit();
- return ret;
-}
-static void rephone_wmt_exit(void)
-{
- wmt_detect_driver_exit();
- mtk_wcn_consys_hw_deinit();
+	int ret;
+
+	ret = wmt_detect_driver_init();
+	if (ret)
+		return ret;
+
+	mtk_wcn_wmt_set_chipid(0x6768);
+	wmt_detect_set_chip_type(0x6768);
+	ret = wmt_plat_consys_hw_init();
+	if (ret)
+		goto exit_detect;
+	ret = mtk_wcn_common_drv_init();
+	if (ret)
+		goto exit_detect;
+	ret = rephone_wmt_configure_hif();
+	if (ret)
+		goto exit_detect;
+	return 0;
+
+exit_detect:
+	wmt_detect_driver_exit();
+	return ret;
 }
 module_init(rephone_wmt_init);
+
+static void __exit rephone_wmt_exit(void)
+{
+	wmt_detect_driver_exit();
+	mtk_wcn_consys_hw_deinit();
+}
 module_exit(rephone_wmt_exit);
 #else
 module_init(wmt_detect_driver_init);
