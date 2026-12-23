@@ -136,14 +136,9 @@ enum {
  * print information control
  *
  *******************************************/
-#define aw_dev_err(dev, format, ...) \
-		pr_err("[%s]" format, dev_name(dev), ##__VA_ARGS__)
-
-#define aw_dev_info(dev, format, ...) \
-		pr_info("[%s]" format, dev_name(dev), ##__VA_ARGS__)
-
-#define aw_dev_dbg(dev, format, ...) \
-		pr_debug("[%s]" format, dev_name(dev), ##__VA_ARGS__)
+#define aw_dev_err dev_err
+#define aw_dev_info dev_dbg
+#define aw_dev_dbg dev_dbg
 
 /********************************************
  *

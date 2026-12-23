@@ -3534,14 +3534,6 @@ static const struct attribute_group *aw881xx_groups[] = {
 	NULL,
 };
 
-#ifdef CONFIG_PRIZE_DDR_TEST
-extern int rtc_read_emmc_mode(void);
-#endif
-/******************************************************
- *
- * i2c driver
- *
- ******************************************************/
 static int aw881xx_i2c_probe(struct i2c_client *i2c)
 {
 	struct snd_soc_dai_driver *dai = NULL;
@@ -3551,13 +3543,6 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 	int irq_flags = 0;
 	int ret = -1;
 
-	aw_dev_info(&i2c->dev, "%s: enter\n", __func__);
-	printk("----------------wolf %s -------------\n",__func__);
-	#ifdef CONFIG_PRIZE_DDR_TEST
-	  if (1 == rtc_read_emmc_mode())
-		return -EIO;
-	#endif
-	printk("++++++++++++++wolf %s ++++++++++++++\n",__func__);
 	if (!i2c_check_functionality(i2c->adapter, I2C_FUNC_I2C)) {
 		aw_dev_err(&i2c->dev, "check_functionality failed\n");
 		return -EIO;
@@ -3575,17 +3560,12 @@ static int aw881xx_i2c_probe(struct i2c_client *i2c)
 	mutex_init(&aw881xx->i2c_lock);
 	mutex_init(&aw881xx->volume_lock);
 
-	/* aw881xx rst & int */
-	if (np) {
-		ret = aw881xx_parse_dt(&i2c->dev, aw881xx, np);
-		if (ret < 0) {
-			aw_dev_err(&i2c->dev, "%s:failed to parse device tree node\n",
-				__func__);
-			return ret;
-		}
-    } else {
-        return -EINVAL;
-    }
+	if (!np)
+		return -EINVAL;
+
+	ret = aw881xx_parse_dt(&i2c->dev, aw881xx, np);
+	if (ret)
+		return dev_err_probe(&i2c->dev, ret, "Failed to get amplifier properties\n");
 
 	/* hardware reset */
 	aw881xx_hw_reset(aw881xx);
@@ -3664,8 +3644,6 @@ err_irq_append_suffix:
 static void aw881xx_i2c_remove(struct i2c_client *i2c)
 {
 	struct aw881xx *aw881xx = i2c_get_clientdata(i2c);
-
-	pr_info("%s: enter\n", __func__);
 
 	aw_componet_codec_ops.aw_snd_soc_unregister_codec(&i2c->dev);
 	aw881xx_monitor_stop(&aw881xx->monitor);
