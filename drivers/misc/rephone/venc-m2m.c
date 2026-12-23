@@ -522,7 +522,7 @@ static int encode(u8 *input, u8 *output)
 	isolate = true;
 	guarded = 16;
 	control = 10;
-	reinit_completion(&idle_irq);
+	reinit_completion(&venc_irq.done);
 	job_input = input;
 	job_output = output + sizeof(small_headers);
 	job_crc = crc32_le(~0U, input, sizes[IN]) ^ ~0U;

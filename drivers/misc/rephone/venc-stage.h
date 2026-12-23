@@ -278,17 +278,31 @@ REPORT(wait_expired);
 REPORT(irq_snapshot);
 REPORT(line_open);
 REPORT(wait_failure);
-static DECLARE_COMPLETION(idle_irq);
+
+/*
+ * One serialized encoder. An uncertain stop retains both the mapping
+ * and IRQ registration, so the handler context must outlive the job.
+ */
+struct venc_irq_context {
+	void __iomem *base;
+	struct completion done;
+};
+
+static struct venc_irq_context venc_irq = {
+	.done = COMPLETION_INITIALIZER(venc_irq.done),
+};
+
 static int check_mask(int irq);
 
 static irqreturn_t idle_event(int irq, void *data)
 {
-	void __iomem *base = data;
+	struct venc_irq_context *ctx = data;
+	void __iomem *base = ctx->base;
 
 	disable_irq_nosync(irq);
 	irq_snapshot = readl(base + 0x5c);
 	interrupts++;
-	complete(&idle_irq);
+	complete(&ctx->done);
 	return IRQ_HANDLED;
 }
 
@@ -306,7 +320,7 @@ static int idle_wait(void __iomem *base, int irq)
 	enable_irq(irq);
 	if (!irq_get_irqchip_state(irq, IRQCHIP_STATE_MASKED, &masked) && !masked)
 		line_open = 1;
-	wait_expired = !wait_for_completion_timeout(&idle_irq, msecs_to_jiffies(500));
+	wait_expired = !wait_for_completion_timeout(&venc_irq.done, msecs_to_jiffies(500));
 	disable_irq(irq);
 	wait_us = ktime_us_delta(ktime_get(), start);
 	if (check_mask(irq) || !wait_expired || interrupts || !line_open ||
@@ -340,7 +354,8 @@ module_param(output_fd, int, 0);
 
 static irqreturn_t frame_event(int irq, void *data)
 {
-	void __iomem *base = data;
+	struct venc_irq_context *ctx = data;
+	void __iomem *base = ctx->base;
 
 	if (++interrupts == 1 && READ_ONCE(launched)) {
 		irq_snapshot = readl(base + 0x5c);
@@ -352,7 +367,7 @@ static irqreturn_t frame_event(int irq, void *data)
 	}
 	if (!acked || interrupts != 1)
 		disable_irq_nosync(irq);
-	complete(&idle_irq);
+	complete(&ctx->done);
 	return IRQ_HANDLED;
 }
 
@@ -372,9 +387,9 @@ static int single_frame(void __iomem *base, int irq)
 		WRITE_ONCE(launched, 1);
 		writel(4, base + 0x58);
 #ifdef REPHONE_M2M
-		wait_expired = !wait_frame_irq(&idle_irq);
+		wait_expired = !wait_frame_irq(&venc_irq.done);
 #else
-		wait_expired = !wait_for_completion_timeout(&idle_irq, msecs_to_jiffies(500));
+		wait_expired = !wait_for_completion_timeout(&venc_irq.done, msecs_to_jiffies(500));
 #endif
 	}
 	disable_irq(irq);
@@ -387,7 +402,7 @@ static int single_frame(void __iomem *base, int irq)
 	/* disable_irq() synchronized with the handler. Only consume a
 	 * completion it actually delivered. Pending or mixed status fails.
 	 */
-	if (wait_expired && try_wait_for_completion(&idle_irq)) {
+	if (wait_expired && try_wait_for_completion(&venc_irq.done)) {
 		final_irqs++;
 		wait_expired = 0;
 	}
@@ -1127,7 +1142,7 @@ static int next_picture(void)
 	first_wait_us = wait_us;
 	first_interrupts = interrupts;
 	input_crc = next_crc;
-	reinit_completion(&idle_irq);
+	reinit_completion(&venc_irq.done);
 	interrupts = launched = irq_snapshot = acked = produced = line_open = 0;
 	post_bytes = wait_us = address_checks = writes = extra_writes = 0;
 	preserved = cleared = reset_delta = extra_reset = extra_defaults = 0;
@@ -1244,6 +1259,8 @@ static int stage_probe(struct platform_device *pdev)
 	int n, frames = guarded == 18 ? 2 : 1;
 	int i, irq, ret = -EIO;
 
+	if (venc_irq.base)
+		return -EBUSY;
 	if (!of_machine_is_compatible("gigaset,rephone") ||
 	    of_property_read_string(of_root, "serial-number", &serial) ||
 	    strcmp(serial, "REPHONE_UART") || !res || res->start != 0x17020000 ||
@@ -1347,7 +1364,9 @@ static int stage_probe(struct platform_device *pdev)
 masked:
 	LAP(hash_before);
 	handler = guarded >= 16 ? frame_event : guarded >= 9 ? idle_event : unexpected;
-	ret = request_irq(irq, handler, IRQF_NO_AUTOEN, "rephone-venc-stage", base);
+	venc_irq.base = base;
+	ret = request_irq(irq, handler, IRQF_NO_AUTOEN, "rephone-venc-stage",
+			  &venc_irq);
 	if (!ret) {
 		/* Require hardware masking before the power reference is dropped.
 		 * free_irq clears this per-line setting on the last handler.
@@ -1366,10 +1385,11 @@ masked:
 				ret = -EIO;
 		}
 		LAP(suspend);
-		free_irq(irq, base);
+		free_irq(irq, &venc_irq);
 		if (interrupts != (guarded >= 16 && guarded <= 18))
 			ret = -EIO;
 	}
+	venc_irq.base = NULL;
 	if (control >= 2 && control != 10)
 		goto report;
 	if (guarded >= 13) {
