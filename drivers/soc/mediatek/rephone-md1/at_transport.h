@@ -1,14 +1,38 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* MT6293 ttyC0, from vendor port_cfg.c: queue 5, UART2 TX 12 / RX 10. */
 #include "ip_transport.h"
+
+static int md1_at_send(struct device *dev, void __iomem *ap,
+		       struct md1_ring *ring, struct md1_sequence *seq,
+		       unsigned int *sent, const u8 *command, u32 len)
+{
+	u8 frame[16 + MD1_AT_TX_MAX] = {};
+	u32 bytes = 16 + len;
+	int ret;
+
+	if (len > MD1_AT_TX_MAX)
+		return -EMSGSIZE;
+	md1_put32(frame + 4, bytes);
+	md1_put32(frame + 8, 12);
+	memcpy(frame + 16, command, len);
+	ret = md1_sequence_tx(seq, frame, bytes);
+	if (!ret)
+		ret = md1_ring_send(ap, ring, 5, frame, bytes);
+	if (ret)
+		return ret;
+
+	md1_sequence_tx_commit(seq, frame);
+	(*sent)++;
+	dev_dbg(dev, "MD1 AT TX q=5 channel=12 command=%u bytes=%u\n", *sent, len);
+	return 0;
+}
+
 static int md1_at_command(struct device *dev, struct socket *port,
 			  void __iomem *ap, struct md1_ring *rings,
 			  struct md1_sequence *seq, unsigned int *sent,
 			  struct md1_cldma *dma, u8 *command)
 {
 	struct md1_wwan *w = dma->wwan;
-	u8 frame[16 + MD1_AT_TX_MAX] = { 0 };
-	u32 bytes;
 	struct kvec data = { .iov_base = command, .iov_len = 1500 };
 	struct msghdr message = { 0 };
 	int ret;
@@ -39,16 +63,24 @@ static int md1_at_command(struct device *dev, struct socket *port,
 				consume_skb(skb);
 			}
 		}
-		skb = skb_dequeue(&w->commands);
+
+		guard(mutex)(&w->port_lock);
+		skb = skb_peek(&w->commands);
 		if (!skb)
 			return 0;
-		ret = skb->len;
-		if (skb_copy_bits(skb, 0, command, ret)) {
-			kfree_skb(skb);
+		if (skb_copy_bits(skb, 0, command, skb->len))
 			return -EIO;
-		}
-		consume_skb(skb);
-		goto send;
+
+		ret = md1_at_send(dev, ap, &rings[5], seq, sent, command, skb->len);
+		if (ret == -EBUSY || ret == -ENOSPC)
+			return 0;
+		if (ret)
+			return ret;
+
+		consume_skb(skb_dequeue(&w->commands));
+		if (skb_queue_len(&w->commands) == MD1_AT_TX_DEPTH - 1)
+			wwan_port_txon(w->port);
+		return 0;
 	}
 	if (ret < 0)
 		return ret;
@@ -151,24 +183,7 @@ static int md1_at_command(struct device *dev, struct socket *port,
 	    !(ret == 7 && !memcmp(command, "AT+CSQ\r", 7)) &&
 	    !(ret == 10 && !memcmp(command, "AT+ESIMS?\r", 10)))
 		return -EPROTO;
-send:
-	if (ret > MD1_AT_TX_MAX)
-		return -EMSGSIZE;
-	bytes = 16 + ret;
-	md1_put32(frame + 4, bytes);
-	md1_put32(frame + 8, 12);
-	for (int j = 0; j < ret; j++)
-		WRITE_ONCE(frame[16 + j], command[j]);
-	ret = md1_sequence_tx(seq, frame, bytes);
-	if (!ret)
-		ret = md1_ring_send(ap, &rings[5], 5, frame, bytes);
-	if (ret)
-		return ret;
-	md1_sequence_tx_commit(seq, frame);
-	(*sent)++;
-	dev_dbg(dev, "MD1 AT TX q=5 channel=12 command=%u bytes=%u\n", *sent,
-		bytes - 16);
-	return 0;
+	return md1_at_send(dev, ap, &rings[5], seq, sent, command, ret);
 }
 
 static int md1_at_receive(struct device *dev, struct socket *port,

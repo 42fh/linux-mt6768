@@ -8,10 +8,12 @@
 
 /* Allow a complete hexadecimal SMS PDU with SMSC, TPDU and Ctrl-Z. */
 #define MD1_AT_TX_MAX 512
+#define MD1_AT_TX_DEPTH 16
 
 struct md1_wwan {
 	struct wwan_port *port;
 	struct net_device *net;
+	struct mutex port_lock; /* Serialize port callbacks with the CCIF worker. */
 	struct sk_buff_head commands;
 	struct sk_buff_head packets;
 	bool listening;
@@ -21,7 +23,8 @@ static int md1_port_start(struct wwan_port *port)
 {
 	struct md1_wwan *w = wwan_port_get_drvdata(port);
 
-	WRITE_ONCE(w->listening, true);
+	guard(mutex)(&w->port_lock);
+	w->listening = true;
 	return 0;
 }
 
@@ -29,8 +32,10 @@ static void md1_port_stop(struct wwan_port *port)
 {
 	struct md1_wwan *w = wwan_port_get_drvdata(port);
 
-	WRITE_ONCE(w->listening, false);
+	guard(mutex)(&w->port_lock);
+	w->listening = false;
 	skb_queue_purge(&w->commands);
+	wwan_port_txon(port);
 }
 
 static int md1_port_tx(struct wwan_port *port, struct sk_buff *skb)
@@ -39,9 +44,13 @@ static int md1_port_tx(struct wwan_port *port, struct sk_buff *skb)
 
 	if (skb->len > MD1_AT_TX_MAX)
 		return -EMSGSIZE;
-	if (skb_queue_len(&w->commands) >= 16)
+
+	guard(mutex)(&w->port_lock);
+	if (skb_queue_len(&w->commands) >= MD1_AT_TX_DEPTH)
 		return -EAGAIN;
 	skb_queue_tail(&w->commands, skb);
+	if (skb_queue_len(&w->commands) == MD1_AT_TX_DEPTH)
+		wwan_port_txoff(port);
 	return 0;
 }
 
@@ -55,7 +64,8 @@ static int md1_port_rx(struct md1_wwan *w, const u8 *buf, size_t len)
 {
 	struct sk_buff *skb;
 
-	if (!READ_ONCE(w->listening))
+	guard(mutex)(&w->port_lock);
+	if (!w->listening)
 		return 0;
 	skb = alloc_skb(len, GFP_KERNEL);
 	if (!skb)
@@ -106,6 +116,7 @@ static int md1_wwan_create(struct md1_cldma *dma)
 	SET_NETDEV_DEV(net, dma->dev);
 	w = netdev_priv(net);
 	w->net = net;
+	mutex_init(&w->port_lock);
 	skb_queue_head_init(&w->packets);
 	skb_queue_head_init(&w->commands);
 	ret = register_netdev(net);
