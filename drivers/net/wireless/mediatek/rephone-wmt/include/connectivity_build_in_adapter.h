@@ -185,36 +185,41 @@ extern void __flush_dcache_area(void *addr, size_t len);
 extern void v7_flush_kern_dcache_area(void *addr, size_t len);
 #endif
 
-/* Mainline's exported task dump owns task-state/backtrace synchronization. */
-static inline void connectivity_export_show_stack(struct task_struct *tsk,
-                                                   unsigned long *sp)
+static inline void connectivity_export_show_stack(struct task_struct *tsk, unsigned long *sp)
 {
- (void)sp;
- sched_show_task(tsk ? tsk : current);
+	sched_show_task(tsk ?: current);
 }
+
+static inline struct task_struct *connectivity_find_thread(const char *name)
+{
+	struct task_struct *group, *task;
+	char comm[TASK_COMM_LEN];
+	size_t len;
+
+	if (!name)
+		return NULL;
+	len = strnlen(name, TASK_COMM_LEN);
+	if (!len || len == TASK_COMM_LEN)
+		return NULL;
+
+	guard(rcu)();
+	for_each_process_thread(group, task) {
+		get_task_comm(comm, task);
+		if (!strncmp(comm, name, len))
+			return get_task_struct(task);
+	}
+	return NULL;
+}
+
 static inline void connectivity_export_dump_thread_state(const char *name)
 {
- struct task_struct *group, *task, *found = NULL;
- char comm[TASK_COMM_LEN];
- size_t len;
- if (!name || !(len = strnlen(name, TASK_COMM_LEN)) || len == TASK_COMM_LEN)
-  return;
- rcu_read_lock();
- for_each_process_thread(group, task) {
-  get_task_comm(comm, task);
-  if (!strncmp(comm, name, len)) {
-   get_task_struct(task);
-   found = task;
-   goto unlock;
-  }
- }
-unlock:
- rcu_read_unlock();
- if (found) {
-  sched_show_task(found);
-  put_task_struct(found);
- }
+	/* Pin the matching thread so the stack dump can run outside RCU. */
+	struct task_struct *task __free(put_task) = connectivity_find_thread(name);
+
+	if (task)
+		sched_show_task(task);
 }
+
 void connectivity_export_tracing_record_cmdline(struct task_struct *tsk);
 
 
