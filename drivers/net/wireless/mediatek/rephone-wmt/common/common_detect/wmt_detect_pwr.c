@@ -47,11 +47,11 @@ static int wmt_detect_dump_pin_conf(void)
 	WMT_DETECT_PR_INFO("RST(GPIO%d), BGF_EINT(GPIO%d), BGF_EINT_NUM(%d)\n",
 			gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_RST_PIN].gpio_num,
 			gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_BGF_EINT_PIN].gpio_num,
-			gpiod_to_irq(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_BGF_EINT_PIN].gpio_num)));
+			gpiod_to_irq(wmt_gpio_desc(GPIO_COMBO_BGF_EINT_PIN)));
 
 	WMT_DETECT_PR_INFO("WIFI_EINT(GPIO%d), WIFI_EINT_NUM(%d)\n",
 			gpio_ctrl_info.gpio_ctrl_state[GPIO_WIFI_EINT_PIN].gpio_num,
-			gpiod_to_irq(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[GPIO_WIFI_EINT_PIN].gpio_num)));
+			gpiod_to_irq(wmt_gpio_desc(GPIO_WIFI_EINT_PIN)));
 
 	WMT_DETECT_PR_DBG("[WMT-PLAT]=>dump wmt pin configuration ends<=\n");
 
@@ -61,10 +61,10 @@ static int wmt_detect_dump_pin_conf(void)
 static int _wmt_detect_output_low(unsigned int id)
 {
 	if (gpio_ctrl_info.gpio_ctrl_state[id].gpio_num != INVALID_PIN_ID) {
-		gpiod_direction_output_raw(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num), 0);
+		gpiod_direction_output_raw(wmt_gpio_desc(id), 0);
 		WMT_DETECT_PR_INFO("WMT-DETECT: set GPIO%d to output %d\n",
 				gpio_ctrl_info.gpio_ctrl_state[id].gpio_num-280,
-				gpiod_get_raw_value(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num)));
+				gpiod_get_raw_value(wmt_gpio_desc(id)));
 	}
 
 	return 0;
@@ -73,10 +73,10 @@ static int _wmt_detect_output_low(unsigned int id)
 static int _wmt_detect_output_high(unsigned int id)
 {
 	if (gpio_ctrl_info.gpio_ctrl_state[id].gpio_num != INVALID_PIN_ID) {
-		gpiod_direction_output_raw(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num), 1);
+		gpiod_direction_output_raw(wmt_gpio_desc(id), 1);
 		WMT_DETECT_PR_INFO("WMT-DETECT: set GPIO%d to output %d\n",
 				gpio_ctrl_info.gpio_ctrl_state[id].gpio_num-280,
-				gpiod_get_raw_value(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num)));
+				gpiod_get_raw_value(wmt_gpio_desc(id)));
 	}
 
 	return 0;
@@ -87,7 +87,7 @@ static int _wmt_detect_read_gpio_input(unsigned int id)
 	int retval = 0;
 
 	if (gpio_ctrl_info.gpio_ctrl_state[id].gpio_num != INVALID_PIN_ID) {
-		retval = gpiod_get_raw_value(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[id].gpio_num));
+		retval = gpiod_get_raw_value(wmt_gpio_desc(id));
 		WMT_DETECT_PR_DBG("WMT-DETECT: get GPIO%d val%d\n",
 				  gpio_ctrl_info.gpio_ctrl_state[id].gpio_num, retval);
 	} else

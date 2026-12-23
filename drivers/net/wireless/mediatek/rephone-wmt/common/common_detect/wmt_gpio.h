@@ -77,6 +77,7 @@ typedef enum _ENUM_GPIO_STATE_ID {
 } ENUM_GPIO_STATE_ID, *P_ENUM_GPIO_STATE_ID;
 
 typedef struct _GPIO_CTRL_STATE {
+	struct gpio_desc *desc;
 	INT32 gpio_num;
 	struct pinctrl_state *gpio_state[GPIO_STATE_MAX];
 } GPIO_CTRL_STATE, *P_GPIO_CTRL_STATE;
@@ -104,6 +105,11 @@ typedef struct _GPIO_CTRL_INFO {
 extern const PUINT8 gpio_state_name[GPIO_PIN_ID_MAX][GPIO_STATE_MAX];
 extern const PUINT8 gpio_pin_name[GPIO_PIN_ID_MAX];
 extern GPIO_CTRL_INFO gpio_ctrl_info;
+
+static inline struct gpio_desc *wmt_gpio_desc(ENUM_GPIO_PIN_ID id)
+{
+	return gpio_ctrl_info.gpio_ctrl_state[id].desc;
+}
 
 extern int mt_get_gpio_mode_base(unsigned long pin);
 extern int mt_get_gpio_pull_select_base(unsigned long pin);

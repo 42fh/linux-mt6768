@@ -313,6 +313,8 @@ static int wmt_gpio_request_pin(struct device *dev, unsigned int id)
 	if (!desc)
 		return 0;
 
+	/* Keep the line number for the legacy pin diagnostics. */
+	pin->desc = desc;
 	pin->gpio_num = desc_to_gpio(desc);
 	if (pin->gpio_num < 0)
 		return pin->gpio_num;
@@ -376,10 +378,9 @@ INT32 wmt_gpio_init(struct platform_device *pdev)
 			pr_err("wmt_gpio:set GPIO_COMBO_PMU_EN_PIN to GPIO_PULL_DIS fail, is NULL!\n");
 
 		if (gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_PMU_EN_PIN].gpio_num != DEFAULT_PIN_ID) {
-			gpiod_direction_output_raw(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_PMU_EN_PIN].gpio_num),
-					0);
+			gpiod_direction_output_raw(wmt_gpio_desc(GPIO_COMBO_PMU_EN_PIN), 0);
 			pr_err("wmt_gpio:set GPIO_COMBO_PMU_EN_PIN out to 0: %d!\n",
-					gpiod_get_raw_value(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_PMU_EN_PIN].gpio_num)));
+					gpiod_get_raw_value(wmt_gpio_desc(GPIO_COMBO_PMU_EN_PIN)));
 		}
 
 		if (gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_RST_PIN].gpio_state[GPIO_PULL_DIS]) {
@@ -389,10 +390,9 @@ INT32 wmt_gpio_init(struct platform_device *pdev)
 			pr_err("wmt_gpio:set GPIO_COMBO_RST_PIN to GPIO_PULL_DIS fail, is NULL!\n");
 
 		if (gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_RST_PIN].gpio_num != DEFAULT_PIN_ID) {
-			gpiod_direction_output_raw(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_RST_PIN].gpio_num),
-					0);
+			gpiod_direction_output_raw(wmt_gpio_desc(GPIO_COMBO_RST_PIN), 0);
 			pr_err("wmt_gpio:set GPIO_COMBO_RST_PIN out to 0: %d!\n",
-					gpiod_get_raw_value(gpio_to_desc(gpio_ctrl_info.gpio_ctrl_state[GPIO_COMBO_RST_PIN].gpio_num)));
+					gpiod_get_raw_value(wmt_gpio_desc(GPIO_COMBO_RST_PIN)));
 		}
 
 		if (gpio_ctrl_info.gpio_ctrl_state[GPIO_WIFI_EINT_PIN].gpio_state[GPIO_IN_PULLUP]) {
