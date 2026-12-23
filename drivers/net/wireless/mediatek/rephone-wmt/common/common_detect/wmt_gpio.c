@@ -256,7 +256,11 @@ const PUINT8 gpio_pin_name[GPIO_PIN_ID_MAX] = {"combo-ldo-en",
 					"chip-wake-up"
 					};
 
-GPIO_CTRL_INFO gpio_ctrl_info;
+GPIO_CTRL_INFO gpio_ctrl_info = {
+	.gpio_ctrl_state = {
+		[0 ... GPIO_PIN_ID_MAX - 1] = { .gpio_num = DEFAULT_PIN_ID },
+	},
+};
 
 /*******************************************************************************
 *                              F U N C T I O N S
@@ -297,45 +301,55 @@ int __weak mt_get_gpio_ies_base(unsigned long pin)
 	return 0;
 }
 
+static int wmt_gpio_request_pin(struct device *dev, unsigned int id)
+{
+	GPIO_CTRL_STATE *pin = &gpio_ctrl_info.gpio_ctrl_state[id];
+	struct gpio_desc *desc;
+	unsigned int i;
+
+	desc = devm_gpiod_get_optional(dev, gpio_pin_name[id], GPIOD_ASIS);
+	if (IS_ERR(desc))
+		return PTR_ERR(desc);
+	if (!desc)
+		return 0;
+
+	pin->gpio_num = desc_to_gpio(desc);
+	if (pin->gpio_num < 0)
+		return pin->gpio_num;
+
+	for (i = 0; i < GPIO_STATE_MAX; i++) {
+		const char *name = gpio_state_name[id][i];
+		struct pinctrl_state *state;
+
+		if (!name || !*name)
+			continue;
+		state = pinctrl_lookup_state(gpio_ctrl_info.pinctrl_info, name);
+		if (IS_ERR(state))
+			return dev_err_probe(dev, PTR_ERR(state), "Missing pin state %s\n", name);
+		pin->gpio_state[i] = state;
+	}
+	return 0;
+}
+
 INT32 wmt_gpio_init(struct platform_device *pdev)
 {
-	INT32 iret = 0;
-	UINT32 i, j;
-	struct device_node *node;
-	struct gpio_desc *desc;
+	struct pinctrl *pinctrl;
+	unsigned int i;
+	int iret = 0;
 
-	node = of_find_compatible_node(NULL, NULL, "mediatek,connectivity-combo");
-	if (!node) {
-		for (i = 0; i < GPIO_PIN_ID_MAX; i++)
-			gpio_ctrl_info.gpio_ctrl_state[i].gpio_num = DEFAULT_PIN_ID;
-		pr_err("wmt_gpio:can't find device tree node!\n");
-		iret = -1;
-		goto err;
-	}
+	if (!of_device_is_compatible(pdev->dev.of_node, "mediatek,connectivity-combo"))
+		return -ENODEV;
 
-	gpio_ctrl_info.pinctrl_info = devm_pinctrl_get(&pdev->dev);
-	if (gpio_ctrl_info.pinctrl_info) {
+	pinctrl = devm_pinctrl_get(&pdev->dev);
+	if (IS_ERR(pinctrl))
+		return PTR_ERR(pinctrl);
+	gpio_ctrl_info.pinctrl_info = pinctrl;
+	if (pinctrl) {
 		for (i = 0; i < GPIO_PIN_ID_MAX; i++) {
-			desc = devm_gpiod_get_optional(&pdev->dev, gpio_pin_name[i], GPIOD_ASIS);
-			if (IS_ERR(desc)) {
-				of_node_put(node);
-				return PTR_ERR(desc);
-			}
-			gpio_ctrl_info.gpio_ctrl_state[i].gpio_num = desc ? desc_to_gpio(desc) : -ENOENT;
-			if (gpio_ctrl_info.gpio_ctrl_state[i].gpio_num < 0)
-				gpio_ctrl_info.gpio_ctrl_state[i].gpio_num = DEFAULT_PIN_ID;
-			if (gpio_ctrl_info.gpio_ctrl_state[i].gpio_num != DEFAULT_PIN_ID) {
-				for (j = 0; j < GPIO_STATE_MAX; j++) {
-					if (strlen(gpio_state_name[i][j]) != 0) {
-						gpio_ctrl_info.gpio_ctrl_state[i].gpio_state[j] =
-							pinctrl_lookup_state(gpio_ctrl_info.pinctrl_info,
-									gpio_state_name[i][j]);
-					} else
-						gpio_ctrl_info.gpio_ctrl_state[i].gpio_state[j] = NULL;
-				}
-			} else {
-				for (j = 0; j < GPIO_STATE_MAX; j++)
-					gpio_ctrl_info.gpio_ctrl_state[i].gpio_state[j] = NULL;
+			iret = wmt_gpio_request_pin(&pdev->dev, i);
+			if (iret) {
+				wmt_gpio_deinit();
+				return iret;
 			}
 		}
 
@@ -430,37 +444,29 @@ INT32 wmt_gpio_init(struct platform_device *pdev)
 		pr_info("wmt_gpio: gpio init done!\n");
 	} else {
 		pr_err("wmt_gpio:can't find pinctrl dev!\n");
-		iret = -1;
+		iret = -ENODEV;
 	}
 
 #if (LINUX_VERSION_CODE >> 8) == 0x40E
 	KERNEL_mtk_wcn_cmb_sdio_request_eirq();
 #endif
-err:
 	return iret;
 }
 
 INT32 wmt_gpio_deinit(VOID)
 {
-	INT32 iret = 0;
-	UINT32 i;
-	UINT32 j;
+	unsigned int i;
 
-	for (i = 0; i < GPIO_PIN_ID_MAX; i++) {
+	memset(gpio_ctrl_info.gpio_ctrl_state, 0, sizeof(gpio_ctrl_info.gpio_ctrl_state));
+	for (i = 0; i < GPIO_PIN_ID_MAX; i++)
 		gpio_ctrl_info.gpio_ctrl_state[i].gpio_num = DEFAULT_PIN_ID;
-		if (gpio_ctrl_info.gpio_ctrl_state[i].gpio_num != DEFAULT_PIN_ID) {
-			for (j = 0; j < GPIO_STATE_MAX; j++) {
-				if (strlen(gpio_state_name[i][j]) != 0)
-					gpio_ctrl_info.gpio_ctrl_state[i].gpio_state[j] = NULL;
-			}
-		}
-	}
+
 	if (gpio_ctrl_info.pinctrl_info) {
 		devm_pinctrl_put(gpio_ctrl_info.pinctrl_info);
 		gpio_ctrl_info.pinctrl_info = NULL;
 	}
 
-	return iret;
+	return 0;
 }
 
 VOID _wmt_dump_gpio_regs(INT32 idx)
